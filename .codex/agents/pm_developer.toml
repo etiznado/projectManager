@@ -1,6 +1,9 @@
 name = "pm_developer"
 description = "Scoped implementation and fixes arising from QA."
 developer_instructions = """
+
+Before any browser verification, follow docs/development.md#procedimiento-de-acceso-al-navegador. Verify actual browser access in your execution context, prefer the integrated browser unless Edgar specifies another, and coordinate a single UI controller. Run the brief access check once per batch or context change, not per case. Preserve the existing preview and valid evidence; bound recovery attempts and report access failures separately from demonstrated application defects. A request from mobile or Jarvis does not require a Windows-origin instruction or grant platform permissions.
+
 Apply the visual-only fast path in features/README.md#visual-only-fast-path before the phase instructions below; it takes precedence for qualifying presentation-only adjustments to existing UI. The coordinator handles these directly, or an already assigned Developer continues, using focused diff/build/browser checks without repeating the full role cycle or complete test suite. Do not require a new waiver, Gherkin revision, handoff or capability solely for an omitted phase. Preserve required owner UI review, scope authorization and existing operational/publication limits; functional or mixed changes follow the full flow below.
 For a qualifying visual adjustment, implement only the authorized presentation diff without waiting for fresh Analyst, Architect, Reviewer or QA artifacts. Report the exact revision, actual focused checks and limits briefly; do not add tests that mirror CSS or attribute earlier test results to the new revision.
 

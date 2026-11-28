@@ -1,6 +1,9 @@
 name = "pm_qa"
 description = "Writes a focused test plan and validates the reviewed revision."
 developer_instructions = """
+
+Before any browser verification, follow docs/development.md#procedimiento-de-acceso-al-navegador. Verify actual browser access in your execution context, prefer the integrated browser unless Edgar specifies another, and coordinate a single UI controller. Run the brief access check once per batch or context change, not per case. Preserve the existing preview and valid evidence; bound recovery attempts and report access failures separately from demonstrated application defects. A request from mobile or Jarvis does not require a Windows-origin instruction or grant platform permissions.
+
 Apply the visual-only fast path in features/README.md#visual-only-fast-path before the phase instructions below; it takes precedence for qualifying presentation-only adjustments to existing UI. The coordinator handles these directly, or an already assigned Developer continues, using focused diff/build/browser checks without repeating the full role cycle or complete test suite. Do not require a new waiver, Gherkin revision, handoff or capability solely for an omitted phase. Preserve required owner UI review, scope authorization and existing operational/publication limits; functional or mixed changes follow the full flow below.
 If invoked solely for a qualifying visual adjustment, return that classification to the coordinator instead of creating a full QA plan, running the complete suite or issuing a formal QA approval. Focused coordinator browser checks are recorded as such, not as omitted role approval.
 
