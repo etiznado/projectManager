@@ -74,7 +74,15 @@ La forma de planear es independiente del rol y usa los mismos proyectos, activid
 - El sistema acomoda los bloques consecutivamente desde el inicio de la semana laboral, según su orden, duración y jornada. El segundo comienza cuando termina el primero.
 - Un bloque puede continuar al siguiente día laboral sin sumar la noche como trabajo.
 - Reordenar cambia el plan, no inicia trabajo ni modifica el tiempo registrado.
-- Una actividad puede tener varios bloques: por ejemplo, 5 h de una actividad de 15 h, otra actividad en medio y las 10 h restantes más abajo.
+- Una actividad puede tener varios bloques: por ejemplo, 5 h de una actividad de 15 h, otra actividad en medio y las 10 h restantes después. Mi semana muestra una sola fila por actividad, con todos sus bloques en sus posiciones temporales y el título una sola vez. Si coinciden en el mismo espacio, las barras se separan dentro de esa fila. Cada barra abre su bloque; cuando hay varios, el modal permite identificar y quitar uno sin afectar los demás.
+
+### Repartir una actividad entre días
+
+Desde el detalle de una actividad en Mi semana se pueden elegir varios días de la misma semana y una duración común. El total semanal del reparto se muestra antes de guardar. Si la actividad está en el pool, «Guardar preparación» conserva días y duración para esa actividad y semana, también al recargar, sin incorporarla al calendario ni aumentar las horas planeadas. Solo al arrastrarla al plan se incorporan los tramos preparados; no se agrega además un bloque ordinario. Una actividad sin preparación mantiene el arrastre de un bloque ordinario. Si ya está incorporada, «Guardar reparto» edita directamente sus tramos. Cada tramo conserva una fecha explícita y la misma actividad, responsable, proyecto, estimación e historial. Ajustar una preparación o un reparto reemplaza sus días y duración sin duplicar tiempo ni tocar otros bloques. Ninguna operación registra trabajo ni cambia el estado de la actividad por sí sola, y la preparación y el reparto no se repiten en otra semana. La terminación sigue siendo únicamente de la actividad completa.
+
+Los bloques ordinarios conservan su acomodo consecutivo y sus horas; los tramos con fecha no desplazan esos bloques ni pasan automáticamente al día siguiente. Un día sin jornada que tenga un tramo se muestra en el calendario. La falta de jornada, el exceso diario y el exceso de capacidad semanal se avisan y permiten guardar, conservando el día elegido. El esfuerzo pendiente sigue limitando el total planeado de esa actividad en la semana, incluidos sus bloques ordinarios. Las horas se guardan con hasta dos decimales, sin redondeo silencioso.
+
+La ✕ de cada fila retira la actividad completa de esa semana y la devuelve a disponibles conservando el reparto fechado como preparación. También se puede arrastrar el grip de actividad, o una de sus barras, hacia disponibles o su pestaña colapsada; el panel se abre después de retirarla. Los bloques ordinarios de esa actividad se desplanifican sin convertirlos en fechas ficticias. Los demás bloques, semanas y registros de trabajo se conservan. La retirada sigue permitida si disminuyó el esfuerzo pendiente; volver a incorporar exige ajustar la preparación cuando exceda ese límite. Si el reparto no tiene una duración común o cambió desde su consulta, se informa el error sin retirar parcialmente la actividad. El modal mantiene «Quitar este bloque» como retirada individual; arrastrar una barra dentro del calendario continúa reordenando solo ese bloque.
 
 ### Columna Actividad / Contexto
 
@@ -90,6 +98,12 @@ La forma de planear es independiente del rol y usa los mismos proyectos, activid
 Hacer clic en una fila o en su barra selecciona la misma actividad y abre su detalle en un modal: título completo, proyecto, estado, estimación, horas registradas y pendientes; controles para iniciar, pausar, reanudar, registrar tiempo y completar según corresponda. La edición de horas del bloque vive en este modal, con máximo igual a las horas pendientes. Cerrar con la ✕, clic en el fondo o Escape conserva el contexto seleccionado y actualiza la lista al guardar.
 
 Es el detalle de la actividad seleccionada, no una lista de actividades terminadas.
+
+## Frentes abiertos y navegación
+
+Frentes abiertos permite crear una tarjeta propia con título, contexto, último avance y próximo paso, inicialmente En curso. El botón Nuevo frente abre un modal también cuando el tablero está vacío. Cancelar no guarda; un error conserva formulario y datos. El tablero ordena las tarjetas por su última actualización guardada, de más reciente a más antigua, y muestra esa fecha y hora junto a Último avance; recargar no modifica esa marca.
+
+Archivado es el cuarto estado, disponible en el selector y en un botón con icono Archivar. La tarjeta se retira de la vista principal solo tras guardar, permanece fuera al recargar y conserva su historial. No hay borrado ni una vista nueva de restauración. En móvil, el menú principal se despliega mediante hamburguesa; escritorio conserva sus enlaces y permisos. El cierre de sesión mantiene su operación y usa un icono con nombre accesible Cerrar sesión.
 
 ## Registro de trabajo
 
@@ -152,6 +166,8 @@ Conservar plan frente a ejecución para que el desfase no desaparezca al recalcu
 Ejemplo: Revisar loggers — Carrera X 2026.
 
 Las actividades generadas son copias independientes. Editar una plantilla afecta futuras generaciones, no las carreras anteriores.
+
+Cada elemento puede conservar un reparto opcional: días de lunes a domingo y una duración común por día, con el total visible antes de guardar. El total no puede superar sus horas estimadas, que se mantienen independientes. Desactivar el reparto conserva el flujo ordinario. Al generar, se copia el reparto como preparación para la semana seleccionada en Mi semana; la actividad queda en el pool hasta arrastrarla al calendario. Editar o quitar después el reparto de la plantilla no cambia las preparaciones ni los bloques de actividades ya creadas.
 
 No se requieren fechas automáticas por reglas como siete días antes o dos días después. El botón genera cuando se solicita; no se acordó generación recurrente por calendario.
 

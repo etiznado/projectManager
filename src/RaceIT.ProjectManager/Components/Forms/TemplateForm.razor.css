@@ -1,0 +1,8 @@
+.template-distribution { flex: 1 0 100%; }
+.template-distribution .distribution-toggle,
+.distribution-days label { display: flex; align-items: center; gap: .4rem; flex: 0 0 auto; }
+.template-distribution ::deep input[type="checkbox"] { width: auto; }
+.template-distribution fieldset { margin: .6rem 0; border: 1px solid var(--panel-border); border-radius: .5rem; padding: .8rem; }
+.template-distribution legend { padding: 0 .3rem; }
+.distribution-days { display: flex; flex-wrap: wrap; gap: .6rem 1rem; margin-bottom: .75rem; }
+.template-distribution fieldset > label { display: block; max-width: 10rem; margin-bottom: .6rem; }

@@ -14,6 +14,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     public DbSet<ActivityDependency> ActivityDependencies => Set<ActivityDependency>();
     public DbSet<WeeklyPlan> WeeklyPlans => Set<WeeklyPlan>();
     public DbSet<PlanBlock> PlanBlocks => Set<PlanBlock>();
+    public DbSet<WeeklyDistributionDraft> WeeklyDistributionDrafts => Set<WeeklyDistributionDraft>();
     public DbSet<WorkRecord> WorkRecords => Set<WorkRecord>();
     public DbSet<Template> Templates => Set<Template>();
     public DbSet<TemplateItem> TemplateItems => Set<TemplateItem>();
@@ -45,6 +46,23 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             .HasOne(x => x.ToActivity).WithMany(a => a.ContinuationsTo).HasForeignKey(x => x.ToActivityId);
 
         model.Entity<WeeklyPlan>().HasIndex(x => new { x.PersonId, x.WeekStart }).IsUnique();
+        model.Entity<TemplateItem>().Property(x => x.DistributionHoursPerDay).HasPrecision(10, 2);
+        model.Entity<TemplateItem>().ToTable(t => t.HasCheckConstraint("CK_TemplateItem_Distribution",
+            "([DistributionDaysMask] IS NULL AND [DistributionHoursPerDay] IS NULL) OR ([DistributionDaysMask] IS NOT NULL AND [DistributionHoursPerDay] IS NOT NULL AND [DistributionDaysMask] >= 1 AND [DistributionDaysMask] <= 127 AND [DistributionHoursPerDay] > 0)"));
+        model.Entity<WeeklyDistributionDraft>().HasKey(x => new { x.PersonId, x.ActivityId, x.WeekStart });
+        model.Entity<WeeklyDistributionDraft>().Property(x => x.HoursPerDay).HasPrecision(10, 2);
+        model.Entity<WeeklyDistributionDraft>().Property(x => x.Revision).IsConcurrencyToken();
+        model.Entity<WeeklyDistributionDraft>().HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.NoAction);
+        model.Entity<WeeklyDistributionDraft>().HasOne(x => x.Activity).WithMany().HasForeignKey(x => x.ActivityId).OnDelete(DeleteBehavior.NoAction);
+        model.Entity<WeeklyDistributionDraft>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_WeeklyDistributionDraft_Days", "[DaysMask] >= 1 AND [DaysMask] <= 127");
+            t.HasCheckConstraint("CK_WeeklyDistributionDraft_Hours", "[HoursPerDay] > 0");
+            t.HasCheckConstraint("CK_WeeklyDistributionDraft_Revision", "[Revision] > 0");
+        });
+        model.Entity<PlanBlock>().HasIndex(x => x.WeeklyPlanId);
+        model.Entity<PlanBlock>().HasIndex(x => new { x.WeeklyPlanId, x.ActivityId, x.ScheduledDate })
+            .IsUnique().HasFilter("[ScheduledDate] IS NOT NULL");
         model.Entity<GoogleIdentityLink>().HasIndex(x => new { x.Issuer, x.Subject }).IsUnique();
         model.Entity<GoogleIdentityLink>().HasIndex(x => x.PersonId).IsUnique();
         model.Entity<GoogleInvitation>().HasIndex(x => x.TokenHash).IsUnique();
@@ -54,7 +72,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<OpenFrontChange>().HasOne(x => x.OpenFront).WithMany().HasForeignKey(x => x.OpenFrontId);
         model.Entity<OpenFront>().ToTable(t =>
         {
-            t.HasCheckConstraint("CK_OpenFront_Status", "[Status] >= 0 AND [Status] <= 2");
+            t.HasCheckConstraint("CK_OpenFront_Status", "[Status] >= 0 AND [Status] <= 3");
             t.HasCheckConstraint("CK_OpenFront_Revision", "[Revision] >= 0");
         });
 

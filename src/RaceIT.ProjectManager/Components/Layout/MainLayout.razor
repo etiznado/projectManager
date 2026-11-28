@@ -5,7 +5,10 @@
     <Authorized Context="session">
         <header class="app-header">
             <span class="brand">RaceIT · Project Manager</span>
-            <nav>
+            <button type="button" class="navigation-toggle" aria-label="Menú principal" aria-controls="app-navigation" aria-expanded="@(menuOpen ? "true" : "false")" @ref="menuToggle" @onclick="() => menuOpen = !menuOpen">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+            </button>
+            <nav id="app-navigation" class="app-navigation @(menuOpen ? "is-open" : "")" aria-label="Navegación principal" @onkeydown="NavigationKeyDown">
                 <a href="/mi-semana">Mi semana</a>
                 <a href="/frentes-abiertos">Frentes abiertos</a>
                 @if (session.User.IsInRole("Usuario"))
@@ -42,7 +45,7 @@
                 <span class="user">@session.User.Identity?.Name</span>
                 <form method="post" action="/session/logout" data-enhance="false">
                     <AntiforgeryToken />
-                    <button type="submit" class="secondary">Salir</button>
+                    <button type="submit" class="secondary logout-button" aria-label="Cerrar sesión" title="Cerrar sesión"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 20H4V4h5M14 4h-4v16h4M14 12h7m-3-3 3 3-3 3" /></svg></button>
                 </form>
             </nav>
         </header>
@@ -56,3 +59,14 @@
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    private bool menuOpen;
+    private ElementReference menuToggle;
+    private async Task NavigationKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape") return;
+        menuOpen = false;
+        await menuToggle.FocusAsync();
+    }
+}

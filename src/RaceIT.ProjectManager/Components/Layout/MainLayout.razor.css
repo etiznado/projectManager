@@ -15,6 +15,21 @@
     transition: background .2s ease, box-shadow .2s ease, color .2s ease;
 }
 
+.navigation-toggle { display: none; }
+.navigation-toggle svg, .logout-button svg { display: block; width: 24px; height: 24px; }
+.logout-button { padding: .45rem .6rem; }
+
+@media (max-width: 760px) {
+    .app-header { flex-wrap: wrap; gap: .6rem; }
+    .app-header .brand { flex: 1; font-size: .92rem; }
+    .navigation-toggle { display: block; margin: 0; padding: .45rem; }
+    .app-header .app-navigation { display: none; flex-basis: 100%; align-items: stretch; gap: .35rem; }
+    .app-header .app-navigation.is-open { display: flex; flex-direction: column; }
+    .app-navigation a { display: block; padding: .6rem .35rem; }
+    .app-navigation form { align-self: flex-end; }
+    .app-navigation .theme-toggle { align-self: flex-start; }
+}
+
 .theme-toggle-copy {
     position: absolute;
     inset: 0 8px 0 51px;

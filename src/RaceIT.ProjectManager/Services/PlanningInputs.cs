@@ -89,6 +89,9 @@ public sealed class TemplateEditorInput : IValidatableObject
             yield return new ValidationResult("La plantilla debe conservar al menos un elemento.", [nameof(Items)]);
         if (Items.Any(x => string.IsNullOrWhiteSpace(x.Title) || x.Title.Length > 200 || x.EstimatedHours <= 0 || x.EstimatedHours > 1000000))
             yield return new ValidationResult("Cada elemento necesita un título de hasta 200 caracteres y horas mayores a cero.", [nameof(Items)]);
+        foreach (var item in Items.Where(x => x.HasDistribution))
+            if (TemplateRules.DistributionError(item.DistributionDaysMask, item.DistributionHoursPerDay, item.EstimatedHours) is { } error)
+                yield return new ValidationResult(error, [nameof(Items)]);
     }
 }
 
@@ -97,6 +100,9 @@ public sealed class TemplateItemEditInput
     public int? Id { get; set; }
     public string Title { get; set; } = "";
     public decimal EstimatedHours { get; set; } = 1;
+    public bool HasDistribution { get; set; }
+    public int DistributionDaysMask { get; set; }
+    public decimal DistributionHoursPerDay { get; set; } = .25m;
 }
 
 public sealed class ManualTimeInput : IValidatableObject

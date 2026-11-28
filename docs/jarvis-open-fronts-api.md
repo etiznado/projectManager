@@ -4,6 +4,8 @@ Contrato para un conector de Jarvis. Se ejecuta dentro de Project Manager y perm
 
 ## Requisito de esquema y activación
 
+El estado `3` (Archivado) requiere además la migración `WeeklyDistributionAndArchivedFronts`, que amplía `CK_OpenFront_Status`; revisar y aplicar el delta solo al destino permitido antes de usar la revisión nueva. El rollback rechaza bases que ya tengan repartos fechados o frentes archivados. No se convierten ni borran esos registros automáticamente.
+
 El modelo agrega `OpenFrontChanges`, el historial de cambios. La migración `20261126001849_JarvisOpenFrontHistory` y su snapshot están preparados. Edgar autorizó después una base local nueva y sintética de QA; allí se verificaron la actualización con datos previos, la API HTTPS, el historial y la pantalla. Evidencia y límites en [QA del issue #16](https://github.com/etiznado/projectManager/issues/16#issuecomment-7179486840). **Esta prueba no autoriza aplicar migraciones ni usar la base habitual del dueño.** No arrancar esta versión contra otra base existente antes de revisar/aplicar el esquema al destino expresamente autorizado: también los cambios de estado desde la pantalla guardan historial. No hay migración automática ni carga de datos de ejemplo al arrancar.
 
 La publicación, conexión de Jarvis y configuración de credenciales reales se autorizan y realizan por separado. No se abre un endpoint de emisión de credenciales ni una pantalla de permisos.
@@ -43,7 +45,9 @@ Prefijo: `/api/jarvis/v1/fronts`.
 | `POST /{frontId}/advances` | `{"expectedRevision":0,"text":"Prueba terminada"}` | `200`, ficha guardada |
 | `PUT /{frontId}/next-step` | `{"expectedRevision":0,"text":"Revisar resultado"}` | `200`, ficha guardada |
 
-Estados numéricos: `0` En curso, `1` Necesita decisión, `2` En espera. Cada actualización cambia un solo campo y conserva los demás. Un avance reemplaza el último avance visible; el historial conserva todos los valores anteriores. El próximo paso puede vaciarse con `""`. Registrar un avance posterior requiere texto no blanco; ambos textos admiten hasta 2000 caracteres y se conservan sin truncamiento. Todos los campos indicados para las actualizaciones son obligatorios; las propiedades JSON adicionales se rechazan.
+Estados numéricos: `0` En curso, `1` Necesita decisión, `2` En espera, `3` Archivado. Cada actualización cambia un solo campo y conserva los demás. Un avance reemplaza el último avance visible; el historial conserva todos los valores anteriores. El próximo paso puede vaciarse con `""`. Registrar un avance posterior requiere texto no blanco; ambos textos admiten hasta 2000 caracteres y se conservan sin truncamiento. Todos los campos indicados para las actualizaciones son obligatorios; las propiedades JSON adicionales se rechazan.
+
+Archivado usa `status: 3` mediante el mismo `PUT /{frontId}/status`, con autenticación, permisos, `expectedRevision` e historial vigentes. Los estados 0, 1 y 2 conservan sus valores. La lista del conector sigue incluyendo todos sus frentes autorizados, incluidos archivados; la vista principal interactiva los excluye. Archivar no elimina tarjeta ni historial y no agrega endpoints de borrado, consulta de archivados o restauración.
 
 ### Crear una tarjeta
 
