@@ -27,6 +27,29 @@ namespace RaceIT.ProjectManager.Tests;
 public sealed class JarvisOpenFrontApiTests
 {
     [Fact]
+    public async Task Archive_uses_existing_endpoint_revision_and_grants_and_person_creation_does_not_grant_connector_access()
+    {
+        await using var fixture = await Fixture.CreateAsync([1]);
+        var response = await fixture.StatusAsync(1, 0, 3);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var saved = (await response.Content.ReadFromJsonAsync<OpenFrontDto>())!;
+        Assert.Equal(OpenFrontStatus.Archived, saved.Status);
+        Assert.Equal(1, saved.Revision);
+        Assert.DoesNotContain(await new OpenFrontService(fixture.Factory).ListAsync(Fixture.Person()), x => x.Id == 1);
+        Assert.Contains((await fixture.Client.GetFromJsonAsync<OpenFrontDto[]>(JarvisOpenFrontEndpoints.Prefix))!, x => x.Id == 1);
+        Assert.Equal(HttpStatusCode.Conflict, (await fixture.StatusAsync(1, 0, 3)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await fixture.StatusAsync(1, 1, 4)).StatusCode);
+        foreach (var id in new[] { 2, 3, 999 }) Assert.Equal(HttpStatusCode.NotFound, (await fixture.StatusAsync(id, 0, 3)).StatusCode);
+        var own = await new OpenFrontService(fixture.Factory).CreateOwnAsync(Fixture.Person(), "Personal creation");
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.StatusAsync(own.Id, 1, 3)).StatusCode);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var change = Assert.Single(await db.OpenFrontChanges.Where(c => c.OpenFrontId == 1).ToListAsync());
+        Assert.Equal("3", change.NewValue);
+        Assert.Equal("connector", change.ActorKind);
+        Assert.Equal("Avance original", (await db.OpenFronts.SingleAsync(x => x.Id == 1)).LastAdvance);
+    }
+
+    [Fact]
     public async Task List_is_limited_to_explicit_grants_and_active_configured_owner()
     {
         await using var fixture = await Fixture.CreateAsync([1, 3]);

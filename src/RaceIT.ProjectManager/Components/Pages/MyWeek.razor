@@ -9,15 +9,15 @@
 @inject TemplateService Templates
 
 <PageTitle>Mi semana | RaceIT</PageTitle>
-<div class="week-workspace">
+<div class="week-workspace" @onkeydown="OnWorkspaceKeyDown">
 @if (error is not null) { <p role="alert">@error</p> }
 
 <div class="week-toolbar">
 <div class="week-nav">
-    <button class="secondary" disabled="@savingDrop" @onclick="PrevWeek">← Anterior</button>
+    <button class="secondary" disabled="@(savingDrop || generatingTemplate)" @onclick="PrevWeek">← Anterior</button>
     <strong>@weekStart.ToString("ddd d MMM") – @weekStart.AddDays(6).ToString("ddd d MMM yyyy")</strong>
-    <button class="secondary" disabled="@savingDrop" @onclick="NextWeek">Siguiente →</button>
-    <button class="secondary" disabled="@savingDrop" @onclick="ThisWeek">Esta semana</button>
+    <button class="secondary" disabled="@(savingDrop || generatingTemplate)" @onclick="NextWeek">Siguiente →</button>
+    <button class="secondary" disabled="@(savingDrop || generatingTemplate)" @onclick="ThisWeek">Esta semana</button>
 </div>
 @if (view is not null)
 {
@@ -27,6 +27,7 @@
         <div class="metric-unassigned"><span>Sin asignar</span><strong>@Format(view.Layout.FreeHours)</strong></div>
         <div class="metric-completed"><span>Completadas</span><strong>@Format(registeredTotal)</strong></div>
     </div>
+    @foreach (var warning in view.Layout.Warnings) { <p class="planning-warning" role="status">⚠ @warning</p> }
 }
 </div>
 
@@ -35,13 +36,18 @@
     <div class="week-layout">
         @if (poolCollapsed)
         {
-            <button class="pool-expand" aria-label="Expandir actividades disponibles" aria-expanded="false" @onclick="() => poolCollapsed = false">
-                <svg class="pool-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 6 6-6 6M13 6l6 6-6 6" /></svg>
-            </button>
+            <div class="pool-collapsed-drop @(CanReturnDrag ? "pool-can-return" : "") @(poolDropActive ? "pool-return-active" : "")"
+                 title="Devolver actividad y conservar reparto" @ref="collapsedPoolDropElement"
+                 @ondragover:preventDefault @ondragenter="EnterPoolDrop" @ondragleave="e => LeavePoolDropAsync(collapsedPoolDropElement, e)" @ondrop="DropToPoolAsync" @ondrop:stopPropagation>
+                <button class="pool-expand" aria-label="Expandir actividades disponibles" aria-expanded="false" disabled="@savingDrop" @onclick="() => poolCollapsed = false" title="Expandir actividades disponibles">
+                    <svg class="pool-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 6 6-6 6M13 6l6 6-6 6" /></svg>
+                </button>
+            </div>
         }
         else
         {
-        <section class="panel pool">
+        <section class="panel pool @(poolDropActive ? "pool-return-active" : "")" @ref="poolDropElement"
+                 @ondragover:preventDefault @ondragenter="EnterPoolDrop" @ondragleave="e => LeavePoolDropAsync(poolDropElement, e)" @ondrop="DropToPoolAsync" @ondrop:stopPropagation>
             <div class="pool-heading">
                 <h2>Actividades disponibles</h2>
                 <button class="secondary pool-create" title="Nueva actividad" aria-label="Nueva actividad" @onclick="OpenCreateActivity">+</button>
@@ -49,6 +55,7 @@
                     <svg class="pool-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 6-6 6 6 6M18 6l-6 6 6 6" /></svg>
                 </button>
             </div>
+            @if (poolDropActive) { <p class="pool-return-hint" role="status">Devolver actividad y conservar reparto</p> }
             @if (poolGroups.Count == 0) { <p class="muted">Sin actividades abiertas.</p> }
             @foreach (var group in poolGroups)
             {
@@ -69,6 +76,10 @@
                                         <div class="link" @onclick="() => SelectAsync(row.Activity.Id)"><strong>@row.Activity.Title</strong></div>
                                     </div>
                                     <div class="muted">@Format(row.Activity.CurrentEstimateHours) · quedan @Format(row.RemainingHours)</div>
+                                    @if (preparations.TryGetValue(row.Activity.Id, out var prepared))
+                                    {
+                                        <div class="pool-preparation">Preparado: @prepared.Dates.Count días · @Format(prepared.Dates.Count * prepared.HoursPerDay)</div>
+                                    }
                                 </div>
                             }
                         </div>
@@ -88,43 +99,50 @@
                         <div class="schedule-day" style="width:@Pct(1, workingDays.Count)%"><strong>@day.Date.ToString("ddd d")</strong><span>@Format(day.WorkingHours)</span></div>
                     }
                 </div>
-                @foreach (var block in blocks)
+                @foreach (var activityRow in activityRows)
                 {
-                    var segments = view.Layout.Segments(block.StartOffset, block.Hours);
-                    <div @key="block.BlockId" class="schedule-row @(dropBeforeId == block.BlockId ? "drop-before" : "")"
-                         @ref="block.DropElement" @ondragover:preventDefault @ondragenter="() => EnterDropTarget(block.BlockId)" @ondragleave="e => LeaveDropTargetAsync(block.BlockId, block.DropElement, e)" @ondrop="() => DropAsync(block.BlockId)">
+                    var firstBlock = activityRow.Blocks[0];
+                    var overflowHours = activityRow.Blocks.Sum(b => b.OverflowHours);
+                    var rowWeek = weekStart;
+                    var rowSnapshot = CaptureActivityBlocks(activityRow.ActivityId);
+                    <div @key="activityRow.ActivityId" class="schedule-row @(dropBeforeId == firstBlock.BlockId ? "drop-before" : "")" style="--block-lanes:@activityRow.LaneCount"
+                         @ref="firstBlock.DropElement" @ondragover:preventDefault @ondragenter="() => EnterDropTarget(firstBlock.BlockId)" @ondragleave="e => LeaveDropTargetAsync(firstBlock.BlockId, firstBlock.DropElement, e)" @ondrop="() => DropAsync(firstBlock.BlockId)" @ondrop:stopPropagation>
                         <div class="schedule-context">
-                            <span class="drag-grip" draggable="true" title="Arrastrar para reordenar" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag">⠿</span>
-                            <button class="activity-select" @onclick="() => SelectAsync(block.ActivityId)"><strong>@block.Title</strong><span class="muted">@(block.ProjectName ?? "Sin proyecto")</span></button>
-                            @if (block.OverflowHours > 0) { <span class="badge risk overflow-badge" title="@($"{Format(block.OverflowHours)} fuera de jornada")">⚠ @Format(block.OverflowHours) fuera de jornada</span> }
-                            <button class="secondary remove-block" title="Quitar del plan" aria-label="@($"Quitar {block.Title} del plan")" @onclick="() => RemoveAsync(block)">✕</button>
+                            <span class="drag-grip activity-return-grip" draggable="true" title="Arrastrar actividad a disponibles" @ondragstart="() => BeginActivityDrag(activityRow.ActivityId)" @ondragend="EndDrag">⠿</span>
+                            <button class="activity-select" disabled="@savingDrop" @onclick="() => SelectAsync(firstBlock.ActivityId, firstBlock.BlockId)"><strong>@firstBlock.Title</strong><span class="muted">@(firstBlock.ProjectName ?? "Sin proyecto")</span></button>
+                            @if (overflowHours > 0) { <span class="badge risk overflow-badge" title="@($"{Format(overflowHours)} fuera de jornada")">⚠ @Format(overflowHours) fuera de jornada</span> }
+                            <button type="button" class="secondary remove-block" disabled="@(savingDrop || removingDetailBlock || savingDistribution)" title="Devuelve la actividad a disponibles y conserva el reparto" aria-label="@($"Quitar {firstBlock.Title} de esta semana")" @onclick="() => ReturnActivityToPoolAsync(activityRow.ActivityId, rowWeek, rowSnapshot)">✕</button>
                         </div>
-                        <div class="schedule-track">
+                        <div class="schedule-track grouped-track">
                             @for (var i = 1; i < workingDays.Count; i++)
                             {
                                 <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
                             }
                             @if (nowPct is not null) { <div class="now-line" style="left:@nowPct%"></div> }
-                            @if (segments.Count == 0)
+                            @foreach (var block in activityRow.Blocks)
                             {
-                                <button class="schedule-bar overflow-only @BarClass(block)" draggable="true" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag"
-                                        style="left:100%;width:0" @onclick="() => SelectAsync(block.ActivityId)" title="@($"{block.Title} · {Format(block.Hours)} planeadas · fuera de jornada")"></button>
-                            }
-                            @for (var i = 0; i < segments.Count; i++)
-                            {
-                                var segment = segments[i];
-                                var isFirst = i == 0;
-                                var isLast = i == segments.Count - 1;
-                                <button class="schedule-bar @SegmentClass(isFirst, isLast) @BarClass(block)" draggable="true" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag"
-                                        style="left:@Pct(segment.DayIndex + segment.FromFraction, workingDays.Count)%;width:@Pct(segment.ToFraction - segment.FromFraction, workingDays.Count)%"
-                                        @onclick="() => SelectAsync(block.ActivityId)" title="@($"{block.Title} · {Format(block.Hours)} planeadas")"
-                                        aria-hidden="@(isFirst ? null : "true")" tabindex="@(isFirst ? null : "-1")">
-                                    <span class="schedule-progress" style="width:@Pct(WeekLayoutCalculator.SegmentFillFraction(block.Progress * block.Hours, segment), 1m)%" aria-hidden="true"></span>
-                                </button>
-                            }
-                            @if (block.SpanPercent > 0)
-                            {
-                                <span class="schedule-hours" style="left:@Pct(block.LeftPercent, 100m)%;width:@Pct(block.SpanPercent, 100m)%" aria-hidden="true">@Format(block.Hours)</span>
+                                var segments = block.Segments;
+                                @if (segments.Count == 0)
+                                {
+                                    <button class="schedule-bar overflow-only @BarClass(block)" draggable="true" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag"
+                                            style="left:100%;width:0;top:@LaneTop(block)" @onclick="() => SelectAsync(block.ActivityId, block.BlockId)" title="@($"{BlockLabel(block)} · fuera de jornada")" aria-label="@($"{BlockLabel(block)} · fuera de jornada")"></button>
+                                }
+                                @for (var i = 0; i < segments.Count; i++)
+                                {
+                                    var segment = segments[i];
+                                    var isFirst = i == 0;
+                                    var isLast = i == segments.Count - 1;
+                                    <button class="schedule-bar @SegmentClass(isFirst, isLast) @BarClass(block)" draggable="true" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag"
+                                            style="left:@Pct(segment.DayIndex + segment.FromFraction, workingDays.Count)%;width:@Pct(segment.ToFraction - segment.FromFraction, workingDays.Count)%;top:@LaneTop(block)"
+                                            @onclick="() => SelectAsync(block.ActivityId, block.BlockId)" title="@BlockLabel(block)" aria-label="@(isFirst ? BlockLabel(block) : null)"
+                                            aria-hidden="@(isFirst ? null : "true")" tabindex="@(isFirst ? null : "-1")">
+                                        <span class="schedule-progress" style="width:@Pct(WeekLayoutCalculator.SegmentFillFraction(block.Progress * block.Hours, segment), 1m)%" aria-hidden="true"></span>
+                                    </button>
+                                }
+                                @if (block.SpanPercent > 0)
+                                {
+                                    <span class="schedule-hours" style="left:@Pct(block.LeftPercent, 100m)%;width:@Pct(block.SpanPercent, 100m)%;top:@LaneTop(block)" aria-hidden="true">@Format(block.Hours)</span>
+                                }
                             }
                         </div>
                     </div>
@@ -149,14 +167,15 @@
 <section class="panel">
     <h2>Generar desde plantilla</h2>
     <label>Plantilla
-        <select @bind="templateId">
+        <select @bind="templateId" disabled="@generatingTemplate">
             <option value="0">Selecciona una plantilla</option>
             @foreach (var t in templates) { <option value="@t.Id">@t.Name</option> }
         </select>
     </label>
-    <label>Nombre de la carrera<InputText @bind-Value="raceName" /></label>
-    <label>Año<InputNumber @bind-Value="raceYear" /></label>
-    <button @onclick="GenerateAsync">Crear actividades</button>
+    <label>Nombre de la carrera<InputText @bind-Value="raceName" disabled="@generatingTemplate" /></label>
+    <label>Año<InputNumber @bind-Value="raceYear" disabled="@generatingTemplate" /></label>
+    <p class="muted">El reparto de la plantilla quedará preparado en el pool para la semana seleccionada. Arrastra la actividad para incorporarla al calendario.</p>
+    <button disabled="@(generatingTemplate || savingDrop)" @onclick="GenerateAsync">@(generatingTemplate ? "Creando…" : "Crear actividades")</button>
 </section>
 
 @if (showCreateActivity)
@@ -205,6 +224,22 @@
                     }
                 </div>
 
+                @if (DetailBlocks.Count > 1)
+                {
+                    <div class="planned-blocks">
+                        <h3>Bloques planeados esta semana</h3>
+                        <ul>
+                            @foreach (var plannedBlock in DetailBlocks)
+                            {
+                                <li @key="plannedBlock.BlockId">
+                                    <button type="button" class="secondary planned-block-select" aria-pressed="@(selectedBlockId == plannedBlock.BlockId ? "true" : "false")" disabled="@(removingDetailBlock || savingDrop)" @onclick="() => SelectAsync(plannedBlock.ActivityId, plannedBlock.BlockId)">@BlockDescription(plannedBlock) · @Format(plannedBlock.Hours)</button>
+                                    <button type="button" class="secondary" disabled="@(removingDetailBlock || savingDrop)" aria-label="@($"Quitar {BlockDescription(plannedBlock)} del plan")" @onclick="() => RemoveDetailBlockAsync(plannedBlock)">Quitar este bloque</button>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                }
+
                 @if (detailBlockId is not null)
                 {
                     <div class="block-hours">
@@ -231,6 +266,29 @@
                         }
                     </div>
                 }
+
+                <div class="block-hours distribution-editor">
+                    <h3>@(distributionIsPreparation ? "Preparar reparto para esta semana" : "Repartir en días de esta semana")</h3>
+                    <p class="muted">@(distributionIsPreparation ? "La misma duración en cada día elegido. Guardar conserva la actividad en el pool; arrástrala para incorporarla al plan." : "La misma duración en cada día elegido. Solo cambia el plan; no registra trabajo.")</p>
+                    <EditForm @key="distributionInput" Model="distributionInput" OnValidSubmit="SaveDistributionAsync" FormName="weekly-distribution">
+                    <ValidationSummary />
+                    <fieldset disabled="@savingDistribution">
+                        <legend>Días</legend>
+                        <div class="distribution-days">
+                            @for (var i = 0; i < 7; i++)
+                            {
+                                var date = weekStart.AddDays(i);
+                                <label><input type="checkbox" checked="@distributionDates.Contains(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d")</label>
+                            }
+                        </div>
+                        <label>Horas por día (0.25 h = 15 min)<InputNumber @bind-Value="distributionInput.Hours" step="0.01" min="0.01" ParsingErrorMessage="La duración debe ser un número válido." /></label>
+                        <p><strong>Total del reparto: @(ValidDistributionDuration ? Format(distributionInput.Hours * distributionDates.Count) : "Duración inválida")</strong></p>
+                        @foreach (var warning in DistributionWarnings) { <p class="planning-warning" role="status">⚠ @warning Puedes guardar.</p> }
+                        <button type="submit" disabled="@savingDistribution">@(distributionIsPreparation ? "Guardar preparación" : "Guardar reparto")</button>
+                    </fieldset>
+                    </EditForm>
+                    @if (distributionFeedback is not null) { <p role="status">@distributionFeedback</p> }
+                </div>
 
                 @if (showManual)
                 {
@@ -270,17 +328,30 @@
 }
 
 @code {
-    private sealed class BlockVm { public int BlockId; public int ActivityId; public string Title = ""; public string? ProjectName; public decimal Hours; public decimal Progress; public decimal StartOffset; public decimal EndOffset; public decimal LeftPercent; public decimal SpanPercent; public decimal OverflowHours; public ActivityStatus Status; public bool HasOpenSession; public ElementReference DropElement; }
+    private sealed class BlockVm { public int BlockId; public int ActivityId; public string Title = ""; public string? ProjectName; public decimal Hours; public decimal Progress; public decimal StartOffset; public decimal EndOffset; public decimal LeftPercent; public decimal SpanPercent; public decimal OverflowHours; public DateOnly? ScheduledDate; public IReadOnlyList<WeekBarSegment> Segments = []; public ActivityStatus Status; public bool HasOpenSession; public ElementReference DropElement; public int Lane; }
+    private sealed record ActivityRowVm(int ActivityId, IReadOnlyList<BlockVm> Blocks, int LaneCount);
+    private sealed class DistributionInput { public decimal Hours { get; set; } = 0.25m; }
 
     private List<ActivityService.ActivityRow> pool = [];
     private IReadOnlyList<ActivityPoolGroup> poolGroups = [];
     private readonly HashSet<int?> collapsedProjects = [];
     private IReadOnlyList<WeekDayInfo> workingDays = [];
     private List<BlockVm> blocks = [];
+    private IReadOnlyList<ActivityRowVm> activityRows = [];
+    private bool removingDetailBlock;
+    private IReadOnlyList<BlockVm> DetailBlocks => detail is null ? [] : blocks.Where(b => b.ActivityId == detail.Activity.Id).ToList();
 
     private WeeklyPlanService.WeekView? view;
     private WorkRecordService.ActivityDetail? detail;
     private int? selectedId;
+    private int? selectedBlockId;
+    private readonly HashSet<DateOnly> distributionDates = [];
+    private DistributionInput distributionInput = new();
+    private bool savingDistribution;
+    private bool distributionIsPreparation;
+    private long expectedPreparationRevision;
+    private Dictionary<int, WeeklyPlanService.DistributionPreparation> preparations = [];
+    private string? distributionFeedback;
     private bool showManual;
     private readonly ManualTimeInput manualInput = new();
     private int? detailBlockId;
@@ -299,28 +370,43 @@
     private int raceYear = DateTime.Today.Year;
     private List<Continuation> continuations = [];
     private string? error;
-    private int? draggedActivityId;
-    private int? draggedBlockId;
+    private enum DragOrigin { Pool, CalendarActivity, CalendarBlock }
+    private sealed record WeekDrag(DragOrigin Origin, int ActivityId, int? BlockId, DateOnly SourceWeek, IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> Snapshot, long PreparationRevision = 0);
+    private WeekDrag? dragged;
+    private bool poolDropActive;
     private int? dropBeforeId;
     private bool appendAtHeading;
     private long dropTargetVersion;
     private ElementReference headingDropElement;
     private ElementReference tailDropElement;
+    private ElementReference poolDropElement;
+    private ElementReference collapsedPoolDropElement;
     private IJSObjectReference? dropModule;
     private bool savingDrop;
+    private bool generatingTemplate;
     private bool poolCollapsed;
 
     private void BeginDrag(int? activityId, int? blockId)
     {
         if (savingDrop) return;
-        draggedActivityId = activityId;
-        draggedBlockId = blockId;
-        ClearDropTarget();
+        EndDrag();
+        if (activityId is int id)
+            dragged = new(DragOrigin.Pool, id, null, weekStart, [], preparations.TryGetValue(id, out var prepared) ? prepared.Revision : 0);
+        else if (blocks.FirstOrDefault(b => b.BlockId == blockId) is { } block)
+            dragged = new(DragOrigin.CalendarBlock, block.ActivityId, block.BlockId, weekStart, CaptureActivityBlocks(block.ActivityId));
+    }
+
+    private void BeginActivityDrag(int activityId)
+    {
+        if (savingDrop) return;
+        EndDrag();
+        dragged = new(DragOrigin.CalendarActivity, activityId, null, weekStart, CaptureActivityBlocks(activityId));
     }
 
     private void EnterDropTarget(int target, bool heading = false)
     {
-        if (draggedActivityId is null && draggedBlockId is null) return;
+        poolDropActive = false;
+        if (dragged is null || dragged.SourceWeek != weekStart || dragged.Origin == DragOrigin.CalendarActivity) { ClearDropTarget(); return; }
         dropTargetVersion++;
         dropBeforeId = target;
         appendAtHeading = heading;
@@ -353,29 +439,62 @@
 
     private void EndDrag()
     {
-        draggedActivityId = null;
-        draggedBlockId = null;
+        dragged = null;
+        poolDropActive = false;
         ClearDropTarget();
     }
 
+    private IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> CaptureActivityBlocks(int activityId) => blocks.Where(b => b.ActivityId == activityId)
+        .Select(b => new WeeklyPlanService.ActivityBlockSnapshot(b.BlockId, b.ScheduledDate, b.Hours)).ToArray();
+
+    private bool CanReturnDrag => dragged is not null && dragged.SourceWeek == weekStart && dragged.Origin != DragOrigin.Pool;
+
+    private void EnterPoolDrop()
+    {
+        ClearDropTarget();
+        poolDropActive = CanReturnDrag && !savingDrop;
+    }
+
+    private async Task LeavePoolDropAsync(ElementReference element, DragEventArgs e)
+    {
+        // Leaving the source pool is how incorporation starts; only a return target can cancel a return drag.
+        if (!poolDropActive || dragged?.Origin == DragOrigin.Pool) return;
+        var version = dropTargetVersion;
+        try
+        {
+            dropModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./weekDrop.js");
+            var stillInside = await dropModule.InvokeAsync<bool>("containsPoint", element, e.ClientX, e.ClientY);
+            if (!stillInside && dropTargetVersion == version) EndDrag();
+        }
+        catch (JSDisconnectedException) { EndDrag(); }
+    }
+
+    private async Task DropToPoolAsync()
+    {
+        var payload = dragged;
+        EndDrag();
+        if (payload is null || payload.Origin == DragOrigin.Pool || payload.SourceWeek != weekStart) return;
+        await ReturnActivityToPoolAsync(payload.ActivityId, payload.SourceWeek, payload.Snapshot);
+    }
+
+    private void OnWorkspaceKeyDown(KeyboardEventArgs e) { if (e.Key == "Escape") EndDrag(); }
+
     private async Task DropAsync(int? beforeBlockId)
     {
-        if (savingDrop) return;
-        var activityId = draggedActivityId;
-        var blockId = draggedBlockId;
+        var payload = dragged;
         EndDrag();
-        if (activityId is null && blockId is null) return;
+        if (savingDrop || payload is null || payload.SourceWeek != weekStart || payload.Origin == DragOrigin.CalendarActivity) return;
         savingDrop = true;
         error = null;
         try
         {
-            if (activityId is int id)
+            if (payload.Origin == DragOrigin.Pool)
             {
-                var row = pool.FirstOrDefault(r => r.Activity.Id == id);
+                var row = pool.FirstOrDefault(r => r.Activity.Id == payload.ActivityId);
                 if (row is null) return;
-                await Plan.AddBlockAsync(id, row.RemainingHours > 0 ? row.RemainingHours : 1m, weekStart, beforeBlockId);
+                await Plan.AddFromPoolAsync(payload.ActivityId, weekStart, payload.PreparationRevision, beforeBlockId);
             }
-            else if (blockId is int sourceId && sourceId != beforeBlockId && view is not null)
+            else if (payload.BlockId is int sourceId && sourceId != beforeBlockId && view is not null)
             {
                 var order = blocks.Select(b => b.BlockId).ToList();
                 if (!order.Remove(sourceId)) return;
@@ -387,10 +506,15 @@
             await RefreshWeekAsync();
         }
         catch (Exception ex) { error = ex.Message; await RefreshWeekAsync(); }
-        finally { savingDrop = false; }
+        finally { savingDrop = false; EndDrag(); }
     }
 
-    private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", blocks.Count)) + " minmax(44px, 1fr);";
+    private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count)) + " minmax(44px, 1fr);";
+
+    private static string LaneTop(BlockVm block) => $"calc(5px + {Num(block.Lane + .5m)} * 2.4rem)";
+    private string BlockDescription(BlockVm block) => block.ScheduledDate is DateOnly date ? date.ToString("ddd d")
+        : $"Bloque {blocks.Where(b => b.ActivityId == block.ActivityId && b.ScheduledDate is null).TakeWhile(b => b.BlockId != block.BlockId).Count() + 1}";
+    private string BlockLabel(BlockVm block) => $"{block.Title} · {BlockDescription(block)} · {Format(block.Hours)} planeadas";
 
 
     private string? nowPct
@@ -421,10 +545,24 @@
         try
         {
             view = await Plan.GetWeekAsync(weekStart);
+            preparations = view.Preparations.ToDictionary(p => p.ActivityId);
             var layout = view.Layout;
-            workingDays = layout.WorkingDays;
-            var trackHours = layout.TrackHours;
-            blocks = layout.Blocks.Select(b => new BlockVm { BlockId = b.BlockId, ActivityId = b.ActivityId, Title = b.Title, ProjectName = b.ProjectName, Hours = b.PlannedHours, StartOffset = b.StartOffset, EndOffset = b.EndOffset, LeftPercent = layout.PositionPercent(b.StartOffset), SpanPercent = layout.PositionPercent(b.EndOffset) - layout.PositionPercent(b.StartOffset), OverflowHours = Math.Max(0m, b.EndOffset - trackHours) }).ToList();
+            workingDays = layout.VisibleDays;
+            blocks = layout.Blocks.Select(b =>
+            {
+                var segments = layout.Segments(b);
+                var left = segments.Count > 0 ? (segments[0].DayIndex + segments[0].FromFraction) * 100m / workingDays.Count : 100m;
+                var right = segments.Count > 0 ? (segments[^1].DayIndex + segments[^1].ToFraction) * 100m / workingDays.Count : 100m;
+                return new BlockVm { BlockId = b.BlockId, ActivityId = b.ActivityId, Title = b.Title, ProjectName = b.ProjectName, Hours = b.PlannedHours, StartOffset = b.StartOffset, EndOffset = b.EndOffset, ScheduledDate = b.ScheduledDate, Segments = segments, LeftPercent = left, SpanPercent = right - left, OverflowHours = layout.BlockOverflow(b) };
+            }).ToList();
+            var blocksById = blocks.ToDictionary(b => b.BlockId);
+            activityRows = WeekActivityRows.Build(layout).Select(row => new ActivityRowVm(row.ActivityId,
+                row.Blocks.Select(placement =>
+                {
+                    var block = blocksById[placement.Block.BlockId];
+                    block.Lane = placement.Lane;
+                    return block;
+                }).ToList(), row.LaneCount)).ToList();
             var personId = await Access.PersonIdAsync();
             var allRows = await Activities.ListRowsAsync(personId);
             var rowsById = allRows.ToDictionary(r => r.Activity.Id);
@@ -447,21 +585,66 @@
         catch (Exception ex) { error = ex.Message; }
     }
 
-    private async Task RemoveAsync(BlockVm block)
+    private async Task ReturnActivityToPoolAsync(int activityId, DateOnly sourceWeek, IReadOnlyCollection<WeeklyPlanService.ActivityBlockSnapshot> snapshot)
     {
-        try { await Plan.RemoveBlockAsync(block.BlockId); await RefreshWeekAsync(); }
-        catch (Exception ex) { error = ex.Message; }
+        EndDrag();
+        if (savingDrop || removingDetailBlock || savingDistribution || sourceWeek != weekStart) return;
+        savingDrop = true;
+        error = null;
+        try
+        {
+            await Plan.RemoveActivityFromWeekAsync(activityId, sourceWeek, snapshot);
+            await RefreshWeekAsync();
+            poolCollapsed = false;
+            var returned = pool.FirstOrDefault(row => row.Activity.Id == activityId);
+            if (returned is not null) collapsedProjects.Remove(returned.Activity.ProjectId);
+            if (selectedId == activityId)
+            {
+                selectedBlockId = null;
+                detailBlockId = null;
+                showBlockHours = false;
+                distributionIsPreparation = true;
+                expectedPreparationRevision = preparations.GetValueOrDefault(activityId)?.Revision ?? 0;
+                await LoadDetailAsync(activityId);
+                focusModal = true;
+            }
+        }
+        catch (Exception ex) { error = ex.Message; await RefreshWeekAsync(); }
+        finally { savingDrop = false; EndDrag(); }
     }
 
-    private async Task PrevWeek() { EndDrag(); weekStart = weekStart.AddDays(-7); await RefreshWeekAsync(); }
-    private async Task NextWeek() { EndDrag(); weekStart = weekStart.AddDays(7); await RefreshWeekAsync(); }
-    private async Task ThisWeek() { EndDrag(); weekStart = StartOfWeek(DateOnly.FromDateTime(DateTime.Today)); await RefreshWeekAsync(); }
+    private async Task RemoveDetailBlockAsync(BlockVm block)
+    {
+        if (removingDetailBlock || savingDrop) return;
+        removingDetailBlock = true;
+        error = null;
+        try
+        {
+            await Plan.RemoveBlockAsync(block.BlockId);
+            if (selectedBlockId == block.BlockId) selectedBlockId = null;
+            showBlockHours = false;
+            await RefreshAfterDetailAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { removingDetailBlock = false; }
+    }
 
-    private async Task SelectAsync(int id)
+    private async Task PrevWeek() { if (savingDrop || generatingTemplate) return; EndDrag(); weekStart = weekStart.AddDays(-7); await RefreshWeekAsync(); }
+    private async Task NextWeek() { if (savingDrop || generatingTemplate) return; EndDrag(); weekStart = weekStart.AddDays(7); await RefreshWeekAsync(); }
+    private async Task ThisWeek() { if (savingDrop || generatingTemplate) return; EndDrag(); weekStart = StartOfWeek(DateOnly.FromDateTime(DateTime.Today)); await RefreshWeekAsync(); }
+
+    private async Task SelectAsync(int id, int? blockId = null)
     {
         selectedId = id;
+        selectedBlockId = blockId;
+        error = null;
+        distributionFeedback = null;
         showManual = false;
         showBlockHours = false;
+        // Read the server before capturing the mode and revision for this modal session.
+        await RefreshWeekAsync();
+        distributionIsPreparation = !blocks.Any(b => b.ActivityId == id);
+        expectedPreparationRevision = preparations.TryGetValue(id, out var prepared) ? prepared.Revision : 0;
         await LoadDetailAsync(id);
         focusModal = true;
     }
@@ -513,6 +696,7 @@
     {
         detail = null;
         selectedId = null;
+        selectedBlockId = null;
         showManual = false;
         showBlockHours = false;
         detailBlockId = null;
@@ -521,7 +705,7 @@
 
     private void OnDetailKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape") CloseDetail();
+        if (e.Key == "Escape") { EndDrag(); CloseDetail(); }
     }
 
     private async Task LoadDetailAsync(int id)
@@ -530,8 +714,23 @@
         {
             detail = await Time.GetDetailAsync(id);
             continuations = await Activities.ListContinuationsAsync(id);
-            var block = blocks.FirstOrDefault(b => b.ActivityId == id);
-            detailBlockId = block?.BlockId;
+            var block = selectedBlockId is int clicked ? blocks.FirstOrDefault(b => b.BlockId == clicked && b.ActivityId == id)
+                : blocks.FirstOrDefault(b => b.ActivityId == id && b.ScheduledDate is null);
+            detailBlockId = block?.ScheduledDate is null ? block?.BlockId : null;
+            var distribution = blocks.Where(b => b.ActivityId == id && b.ScheduledDate is not null).ToList();
+            distributionDates.Clear();
+            if (distributionIsPreparation)
+            {
+                var prepared = preparations.GetValueOrDefault(id);
+                expectedPreparationRevision = prepared?.Revision ?? 0;
+                if (prepared is not null) foreach (var date in prepared.Dates) distributionDates.Add(date);
+                distributionInput = new() { Hours = prepared?.HoursPerDay ?? 0.25m };
+            }
+            else
+            {
+                foreach (var dated in distribution) distributionDates.Add(dated.ScheduledDate!.Value);
+                distributionInput = new() { Hours = distribution.FirstOrDefault()?.Hours ?? 0.25m };
+            }
             if (block is not null && detail is not null)
             {
                 blockHoursInput.Hours = block.Hours;
@@ -574,6 +773,48 @@
         catch (Exception ex) { error = ex.Message; }
     }
 
+    private void ToggleDistributionDay(DateOnly date, bool selected)
+    {
+        if (selected) distributionDates.Add(date); else distributionDates.Remove(date);
+        distributionFeedback = null;
+    }
+
+    private IReadOnlyList<string> DistributionWarnings
+    {
+        get
+        {
+            if (view is null || detail is null || !ValidDistributionDuration) return [];
+            var source = view.Layout.Blocks.Where(b => b.ActivityId != detail.Activity.Id || b.ScheduledDate is null)
+                .Select(b => (b.BlockId, b.ActivityId, b.Title, b.ProjectName, b.PlannedHours, b.ScheduledDate)).ToList();
+            source.AddRange(distributionDates.Order().Select(date => (0, detail.Activity.Id, detail.Activity.Title, detail.Activity.Project?.Name, distributionInput.Hours, (DateOnly?)date)));
+            return WeekLayoutCalculator.CalculateScheduled(weekStart, view.Layout.WeeklyCapacityHours,
+                view.Layout.Days.ToDictionary(d => d.DayOfWeek, d => d.WorkingHours), source).Warnings;
+        }
+    }
+
+    private bool ValidDistributionDuration => distributionInput.Hours > 0 && distributionInput.Hours <= 99999999.99m && decimal.Round(distributionInput.Hours, 2) == distributionInput.Hours;
+
+    private async Task SaveDistributionAsync()
+    {
+        if (detail is null || savingDistribution) return;
+        savingDistribution = true;
+        error = null;
+        distributionFeedback = null;
+        try
+        {
+            if (distributionIsPreparation)
+            {
+                var prepared = await Plan.PrepareDistributionAsync(detail.Activity.Id, weekStart, distributionDates.ToArray(), distributionInput.Hours, expectedPreparationRevision);
+                expectedPreparationRevision = prepared.Revision;
+            }
+            else await Plan.SaveDistributionAsync(detail.Activity.Id, weekStart, distributionDates.ToArray(), distributionInput.Hours);
+            await RefreshAfterDetailAsync();
+            distributionFeedback = distributionIsPreparation ? "Preparación guardada. Arrastra la actividad a esta semana." : "Reparto guardado.";
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { savingDistribution = false; }
+    }
+
     private async Task CompleteAsync()
     {
         if (detail is null) return;
@@ -589,9 +830,14 @@
 
     private async Task GenerateAsync()
     {
+        if (generatingTemplate || savingDrop) return;
         if (templateId == 0) { error = "Selecciona una plantilla."; return; }
-        try { await Templates.GenerateAsync(templateId, raceName, raceYear); raceName = ""; await RefreshWeekAsync(); }
+        generatingTemplate = true;
+        EndDrag();
+        error = null;
+        try { await Templates.GenerateAsync(templateId, raceName, raceYear, weekStart); raceName = ""; await RefreshWeekAsync(); }
         catch (Exception ex) { error = ex.Message; }
+        finally { generatingTemplate = false; }
     }
 
     private async Task ContinueAsync()

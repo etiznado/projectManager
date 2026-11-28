@@ -12,6 +12,68 @@ namespace RaceIT.ProjectManager.Tests;
 
 public sealed class OpenFrontServiceTests
 {
+    [Fact]
+    public async Task Archive_is_hidden_after_reload_but_retains_card_content_and_history()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var before = await fixture.PlanningSnapshotAsync();
+        var saved = await fixture.Service.ChangeStatusAsync(Actor(1), 1, OpenFrontStatus.Archived, 0);
+        Assert.Equal(OpenFrontStatus.Archived, saved.Status);
+        Assert.Empty(await new OpenFrontService(fixture.Factory).ListAsync(Actor(1)));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var row = await db.OpenFronts.SingleAsync(x => x.Id == 1);
+        Assert.Equal("Frente propio", row.Title);
+        Assert.Equal("Avance original", row.LastAdvance);
+        var change = Assert.Single(await db.OpenFrontChanges.ToListAsync());
+        Assert.Equal("status", change.Field);
+        Assert.Equal("0", change.OldValue);
+        Assert.Equal("3", change.NewValue);
+        Assert.Equal("person", change.ActorKind);
+        Assert.Equal(1, change.Revision);
+        Assert.Equal(before, await fixture.PlanningSnapshotAsync());
+    }
+
+    [Fact]
+    public async Task Own_creation_is_person_history_and_list_orders_by_saved_timestamp()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var created = await fixture.Service.CreateOwnAsync(Actor(1), "Created", "Context", "Advance", "Next");
+        Assert.Equal(1, created.PersonId);
+        Assert.Equal(1, created.Revision);
+        Assert.Equal(OpenFrontStatus.InProgress, created.Status);
+        Assert.Equal(created.Id, (await fixture.Service.ListAsync(Actor(1)))[0].Id);
+        var newest = await fixture.Service.ChangeStatusAsync(Actor(1), 1, OpenFrontStatus.Waiting, 0);
+        var ordered = await new OpenFrontService(fixture.Factory).ListAsync(Actor(1));
+        Assert.Equal(1, ordered[0].Id);
+        Assert.Equal(newest.UpdatedAtUtc, ordered[0].UpdatedAtUtc);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var creation = await db.OpenFrontChanges.SingleAsync(c => c.OpenFrontId == created.Id);
+        Assert.Equal("person", creation.ActorKind);
+        Assert.Equal("created", creation.Field);
+        Assert.Equal("1", creation.ActorId);
+    }
+
+    [Fact]
+    public async Task Invalid_or_failed_own_creation_leaves_no_card_or_history()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        foreach (var (title, context, advance, next) in new (string, string?, string, string)[]
+        {
+            (" ", null, "", ""), (new string('x', 201), null, "", ""), ("Valid", new string('x', 201), "", ""),
+            ("Valid", null, new string('x', 2001), ""), ("Valid", null, "", new string('x', 2001))
+        })
+            await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.CreateOwnAsync(Actor(1), title, context, advance, next));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Service.CreateOwnAsync(Actor(3), "Inactive"));
+        fixture.Failure.RejectSave = true;
+        await Assert.ThrowsAsync<DbUpdateException>(() => fixture.Service.CreateOwnAsync(Actor(1), "Rejected"));
+        await Assert.ThrowsAsync<DbUpdateException>(() => fixture.Service.ChangeStatusAsync(Actor(1), 1, OpenFrontStatus.Archived, 0));
+        fixture.Failure.RejectSave = false;
+        Assert.Single(await fixture.Service.ListAsync(Actor(1)));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(2, await db.OpenFronts.CountAsync());
+        Assert.Empty(await db.OpenFrontChanges.ToListAsync());
+    }
+
     private static ClaimsPrincipal Actor(int id, string role = "Administrador", string source = "google") =>
         new(new ClaimsIdentity([new("PersonId", id.ToString()), new(ClaimTypes.Role, role), new("auth_source", source)], "test"));
 

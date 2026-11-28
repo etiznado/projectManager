@@ -3,7 +3,7 @@ using RaceIT.ProjectManager.Domain;
 namespace RaceIT.ProjectManager.Services;
 
 public sealed record WeekDayInfo(DayOfWeek DayOfWeek, DateOnly Date, decimal WorkingHours, decimal CumulativeStart);
-public sealed record WeekBlockInfo(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, decimal StartOffset, decimal EndOffset);
+public sealed record WeekBlockInfo(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, decimal StartOffset, decimal EndOffset, DateOnly? ScheduledDate = null);
 
 // Tramo de un bloque dentro de un carril de día: fracciones dentro del día y horas del bloque que cubre.
 public sealed record WeekBarSegment(int DayIndex, decimal FromFraction, decimal ToFraction, decimal FromHours, decimal ToHours);
@@ -14,18 +14,66 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
 
     // Días con horas de jornada: cada uno recibe un carril de igual ancho en el timeline.
     public IReadOnlyList<WeekDayInfo> WorkingDays => WeekLayoutCalculator.WorkingDays(Days);
+    public IReadOnlyList<WeekDayInfo> VisibleDays => Days.Where(d => d.WorkingHours > 0 || Blocks.Any(b => b.ScheduledDate == d.Date)).ToList();
 
     // Horas que caben en los carriles; lo planeado por encima queda fuera de jornada.
     public decimal TrackHours => WorkingDays.Sum(d => d.WorkingHours);
 
-    public decimal OverflowHours => Math.Max(0m, PlannedHours - TrackHours);
+    public decimal OverflowHours => Math.Max(0m, Blocks.Where(b => b.ScheduledDate is null).Sum(b => b.PlannedHours) - TrackHours)
+        + Days.Sum(d => Math.Max(0m, Blocks.Where(b => b.ScheduledDate == d.Date).Sum(b => b.PlannedHours) - Math.Max(0m, d.WorkingHours - ConsecutiveHours(d))));
+
+    public IReadOnlyList<string> Warnings
+    {
+        get
+        {
+            var warnings = new List<string>();
+            foreach (var day in Days)
+            {
+                var assigned = Blocks.Where(b => b.ScheduledDate == day.Date).Sum(b => b.PlannedHours);
+                if (assigned == 0) continue;
+                if (day.WorkingHours == 0) warnings.Add($"{day.Date:ddd d}: día sin jornada ({assigned:0.##} h planeadas).");
+                else if (assigned + ConsecutiveHours(day) > day.WorkingHours)
+                    warnings.Add($"{day.Date:ddd d}: exceso de jornada del día ({assigned + ConsecutiveHours(day):0.##} h / {day.WorkingHours:0.##} h).");
+            }
+            if (PlannedHours > WeeklyCapacityHours) warnings.Add($"Exceso de capacidad semanal ({PlannedHours:0.##} h / {WeeklyCapacityHours:0.##} h).");
+            return warnings;
+        }
+    }
+
+    private decimal ConsecutiveHours(WeekDayInfo day) => Blocks.Where(b => b.ScheduledDate is null)
+        .Sum(b => Math.Max(0m, Math.Min(b.EndOffset, day.CumulativeStart + day.WorkingHours) - Math.Max(b.StartOffset, day.CumulativeStart)));
 
     // Posición 0-100 de una hora del eje lineal sobre la pista de carriles uniformes.
-    public decimal PositionPercent(decimal hourOffset) => WeekLayoutCalculator.TrackPercent(WorkingDays, hourOffset);
+    public decimal PositionPercent(decimal hourOffset)
+    {
+        if (VisibleDays.Count == WorkingDays.Count) return WeekLayoutCalculator.TrackPercent(WorkingDays, hourOffset);
+        var day = WorkingDays.LastOrDefault(d => d.CumulativeStart <= hourOffset);
+        if (day is null) return 0m;
+        var index = VisibleDays.ToList().FindIndex(d => d.Date == day.Date);
+        return (index + Math.Clamp((hourOffset - day.CumulativeStart) / day.WorkingHours, 0m, 1m)) * 100m / VisibleDays.Count;
+    }
 
     // Reparte un bloque entre los carriles de los días que toca.
     public IReadOnlyList<WeekBarSegment> Segments(decimal startHour, decimal hours) =>
         WeekLayoutCalculator.SplitIntoDays(WorkingDays, startHour, hours);
+
+    public IReadOnlyList<WeekBarSegment> Segments(WeekBlockInfo block)
+    {
+        var visible = VisibleDays;
+        if (block.ScheduledDate is DateOnly date)
+        {
+            var index = visible.ToList().FindIndex(d => d.Date == date);
+            if (index < 0) return [];
+            var dayHours = visible[index].WorkingHours;
+            return [new WeekBarSegment(index, 0m, dayHours > 0 ? Math.Min(1m, block.PlannedHours / dayHours) : 1m, 0m, block.PlannedHours)];
+        }
+        return Segments(block.StartOffset, block.PlannedHours).Select(s => s with
+        { DayIndex = visible.ToList().FindIndex(d => d.Date == WorkingDays[s.DayIndex].Date) }).ToList();
+    }
+
+    public decimal BlockOverflow(WeekBlockInfo block) => block.ScheduledDate is DateOnly date
+        ? Math.Max(0m, block.PlannedHours - Days.Single(d => d.Date == date).WorkingHours)
+        : Math.Max(0m, block.EndOffset - Math.Max(block.StartOffset, TrackHours));
 }
 
 // Regla pura: coloca los bloques consecutivamente sobre el eje de horas laborables de la semana.
@@ -36,6 +84,14 @@ public static class WeekLayoutCalculator
         decimal weeklyCapacityHours,
         IReadOnlyDictionary<DayOfWeek, decimal> workdays,
         IReadOnlyList<(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours)> blocks)
+        => CalculateScheduled(weekStart, weeklyCapacityHours, workdays,
+            blocks.Select(b => (b.BlockId, b.ActivityId, b.Title, b.ProjectName, b.PlannedHours, (DateOnly?)null)).ToList());
+
+    public static WeekLayout CalculateScheduled(
+        DateOnly weekStart,
+        decimal weeklyCapacityHours,
+        IReadOnlyDictionary<DayOfWeek, decimal> workdays,
+        IReadOnlyList<(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, DateOnly? ScheduledDate)> blocks)
     {
         var days = new List<WeekDayInfo>();
         var acc = 0m;
@@ -50,12 +106,12 @@ public static class WeekLayoutCalculator
         var cursor = 0m;
         foreach (var block in blocks)
         {
-            var start = cursor;
-            var end = cursor + block.PlannedHours;
-            result.Add(new WeekBlockInfo(block.BlockId, block.ActivityId, block.Title, block.ProjectName, block.PlannedHours, start, end));
-            cursor = end;
+            var start = block.ScheduledDate is DateOnly date ? days.Single(d => d.Date == date).CumulativeStart : cursor;
+            var end = start + block.PlannedHours;
+            result.Add(new WeekBlockInfo(block.BlockId, block.ActivityId, block.Title, block.ProjectName, block.PlannedHours, start, end, block.ScheduledDate));
+            if (block.ScheduledDate is null) cursor = end;
         }
-        return new WeekLayout(weeklyCapacityHours, cursor, days, result);
+        return new WeekLayout(weeklyCapacityHours, blocks.Sum(b => b.PlannedHours), days, result);
     }
 
     // Carriles: solo los días con jornada mayor a cero, en orden cronológico.

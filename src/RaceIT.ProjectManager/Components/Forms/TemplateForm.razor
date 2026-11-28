@@ -18,6 +18,24 @@
             <label>Título<InputText @bind-Value="item.Title" /></label>
             <label>Horas estimadas<InputNumber @bind-Value="item.EstimatedHours" step="0.25" /></label>
             <button type="button" class="secondary" disabled="@(saving || input.Items.Count == 1)" @onclick="() => RemoveItem(item)">Quitar</button>
+            <div class="template-distribution">
+                <label class="distribution-toggle"><InputCheckbox @bind-Value="item.HasDistribution" disabled="@saving" /> Repartir en días de la semana</label>
+                @if (item.HasDistribution)
+                {
+                    <fieldset disabled="@saving">
+                        <legend>Días del reparto de @(string.IsNullOrWhiteSpace(item.Title) ? "este elemento" : item.Title)</legend>
+                        <div class="distribution-days">
+                            @for (var day = 0; day < DayNames.Length; day++)
+                            {
+                                var selectedDay = day;
+                                <label><input type="checkbox" checked="@((item.DistributionDaysMask & (1 << selectedDay)) != 0)" @onchange="e => SetDay(item, selectedDay, e)" /> @DayNames[selectedDay]</label>
+                            }
+                        </div>
+                        <label>Horas por día<InputNumber @bind-Value="item.DistributionHoursPerDay" step="0.25" /></label>
+                        <strong>Total del reparto: @DistributionTotalText(item)</strong>
+                    </fieldset>
+                }
+            </div>
         </div>
     }
     <p class="muted">Los cambios de plantilla afectan futuras generaciones; las actividades ya creadas permanecen.</p>
@@ -40,6 +58,18 @@
     private int? initializedTemplateId;
     private bool saving;
     private string? error;
+    private static readonly string[] DayNames = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+    private static string DistributionTotalText(TemplateItemEditInput item) =>
+        item.DistributionHoursPerDay is >= 0 and <= 99999999.99m
+            ? TemplateRules.DistributionTotal(item.DistributionDaysMask, item.DistributionHoursPerDay).ToString("0.##") + " h"
+            : "—";
+
+    private static void SetDay(TemplateItemEditInput item, int day, ChangeEventArgs e)
+    {
+        if (e.Value is true) item.DistributionDaysMask |= 1 << day;
+        else item.DistributionDaysMask &= ~(1 << day);
+    }
 
     protected override void OnParametersSet()
     {
@@ -50,7 +80,13 @@
             Name = ExistingTemplate.Name,
             Category = ExistingTemplate.Category,
             Items = ExistingTemplate.Items.OrderBy(x => x.Order).ThenBy(x => x.Id)
-                .Select(x => new TemplateItemEditInput { Id = x.Id, Title = x.Title, EstimatedHours = x.EstimatedHours })
+                .Select(x => new TemplateItemEditInput
+                {
+                    Id = x.Id, Title = x.Title, EstimatedHours = x.EstimatedHours,
+                    HasDistribution = x.DistributionDaysMask is not null || x.DistributionHoursPerDay is not null,
+                    DistributionDaysMask = x.DistributionDaysMask ?? 0,
+                    DistributionHoursPerDay = x.DistributionHoursPerDay ?? .25m
+                })
                 .ToList()
         };
         error = null;

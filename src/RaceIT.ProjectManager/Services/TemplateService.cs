@@ -26,7 +26,12 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
         var template = new Template { Name = input.Name.Trim(), Category = input.Category };
         var order = 1;
         foreach (var item in input.Items)
-            template.Items.Add(new TemplateItem { Title = item.Title.Trim(), EstimatedHours = item.EstimatedHours, Order = order++ });
+            template.Items.Add(new TemplateItem
+            {
+                Title = item.Title.Trim(), EstimatedHours = item.EstimatedHours, Order = order++,
+                DistributionDaysMask = item.HasDistribution ? item.DistributionDaysMask : null,
+                DistributionHoursPerDay = item.HasDistribution ? item.DistributionHoursPerDay : null
+            });
         db.Templates.Add(template);
         await db.SaveChangesAsync();
         return template;
@@ -55,6 +60,8 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
             var item = source.Id is int id ? existing[id] : new TemplateItem { TemplateId = templateId };
             item.Title = source.Title.Trim();
             item.EstimatedHours = source.EstimatedHours;
+            item.DistributionDaysMask = source.HasDistribution ? source.DistributionDaysMask : null;
+            item.DistributionHoursPerDay = source.HasDistribution ? source.DistributionHoursPerDay : null;
             item.Order = i + 1;
             if (source.Id is null)
             {
@@ -85,16 +92,25 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
         await db.SaveChangesAsync();
     }
 
-    public async Task<List<Activity>> GenerateAsync(int templateId, string raceName, int year)
+    public async Task<List<Activity>> GenerateAsync(int templateId, string raceName, int year, DateOnly weekStart)
     {
         await access.RequireAuthenticatedAsync();
         var personId = await access.PersonIdAsync() ?? throw new ArgumentException("Selecciona un usuario válido.");
         if (string.IsNullOrWhiteSpace(raceName)) throw new ArgumentException("Captura el nombre de la carrera.");
+        if (weekStart.DayOfWeek != DayOfWeek.Monday || weekStart.DayNumber > DateOnly.MaxValue.DayNumber - 6)
+            throw new ArgumentException("Selecciona una semana válida que comience en lunes.");
         await using var db = await factory.CreateDbContextAsync();
         var template = await db.Templates.Include(x => x.Items).SingleOrDefaultAsync(x => x.Id == templateId)
             ?? throw new ArgumentException("Selecciona una plantilla válida.");
         var items = template.Items.OrderBy(x => x.Order).ThenBy(x => x.Id).ToList();
         if (items.Count == 0) throw new ArgumentException("La plantilla no tiene actividades.");
+        foreach (var item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || item.EstimatedHours <= 0 || item.EstimatedHours > 1000000)
+                throw new ArgumentException("La plantilla contiene un elemento inválido. Revisa su título y horas estimadas.");
+            if (TemplateRules.DistributionError(item.DistributionDaysMask, item.DistributionHoursPerDay, item.EstimatedHours) is { } distributionError)
+                throw new ArgumentException(distributionError);
+        }
         var activities = items.Select(item => new Activity
         {
             Title = TemplateRules.GenerateTitle(item.Title, raceName, year),
@@ -104,6 +120,14 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
             Status = ActivityStatus.Pending
         }).ToList();
         db.Activities.AddRange(activities);
+        for (var i = 0; i < items.Count; i++)
+            if (items[i].DistributionDaysMask is int daysMask)
+                db.WeeklyDistributionDrafts.Add(new WeeklyDistributionDraft
+                {
+                    PersonId = personId, Activity = activities[i], WeekStart = weekStart,
+                    DaysMask = daysMask, HoursPerDay = items[i].DistributionHoursPerDay!.Value,
+                    Revision = DateTime.UtcNow.Ticks
+                });
         await db.SaveChangesAsync();
         return activities;
     }

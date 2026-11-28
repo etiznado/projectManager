@@ -19,7 +19,7 @@ public sealed class InitiativeDeliveryMigrationTests
             .AddInterceptors(blocker).Options);
         var assembly = db.GetService<IMigrationsAssembly>();
         const string current = "20261126182000_ProjectEstimatedDate";
-        Assert.Equal(current, assembly.Migrations.Last().Key);
+        Assert.Contains(current, assembly.Migrations.Keys);
         var migration = assembly.CreateMigration(assembly.Migrations[current], "Microsoft.EntityFrameworkCore.SqlServer");
         AssertColumn(Assert.Single(migration.UpOperations));
         var drop = Assert.IsType<DropColumnOperation>(Assert.Single(migration.DownOperations));

@@ -1,0 +1,18 @@
+.distribution-editor fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.distribution-days { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: .75rem; }
+.distribution-days label { display: flex; align-items: center; gap: .35rem; margin: 0; }
+.distribution-days input { width: auto; }
+.planning-warning { color: var(--warning, #e5bd66); font-size: .9rem; }
+.pool-preparation { color: var(--accent); font-size: .78rem; margin-top: .2rem; }
+.pool-return-active { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--tint-info, #20304a); }
+.pool-return-hint { color: var(--accent); font-size: .85rem; margin: 0 0 .65rem; }
+.activity-return-grip { cursor: grab; }
+.pool-collapsed-drop { flex: 0 0 32px; align-self: flex-start; min-height: 48px; border-radius: 6px; }
+.pool-collapsed-drop > .pool-expand { width: 32px; margin: 0; padding: .6rem .2rem; background: var(--panel); border: 1px solid var(--panel-border); color: var(--text); border-radius: 6px; }
+.pool-collapsed-drop .pool-toggle-icon { pointer-events: none; }
+.pool-collapsed-drop.pool-can-return > .pool-expand { pointer-events: none; }
+.schedule-row .schedule-track.grouped-track { min-height: calc(var(--block-lanes) * 2.4rem + 10px); }
+.planned-blocks ul { list-style: none; padding: 0; display: grid; gap: .4rem; }
+.planned-blocks li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.planned-blocks button { margin: 0; padding: .35rem .5rem; font-size: .85rem; }
+.planned-blocks .planned-block-select[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

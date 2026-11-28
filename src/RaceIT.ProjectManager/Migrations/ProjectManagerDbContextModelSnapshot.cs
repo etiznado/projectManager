@@ -399,7 +399,7 @@ namespace RaceIT.ProjectManager.Migrations
                         {
                             t.HasCheckConstraint("CK_OpenFront_Revision", "[Revision] >= 0");
 
-                            t.HasCheckConstraint("CK_OpenFront_Status", "[Status] >= 0 AND [Status] <= 2");
+                            t.HasCheckConstraint("CK_OpenFront_Status", "[Status] >= 0 AND [Status] <= 3");
                         });
                 });
 
@@ -589,6 +589,9 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<int>("Position")
                         .HasColumnType("int");
 
+                    b.Property<DateOnly?>("ScheduledDate")
+                        .HasColumnType("date");
+
                     b.Property<int>("WeeklyPlanId")
                         .HasColumnType("int");
 
@@ -598,6 +601,10 @@ namespace RaceIT.ProjectManager.Migrations
 
                     b.HasIndex("WeeklyPlanId");
 
+                    b.HasIndex("WeeklyPlanId", "ActivityId", "ScheduledDate")
+                        .IsUnique()
+                        .HasFilter("[ScheduledDate] IS NOT NULL");
+
                     b.ToTable("PlanBlocks", t =>
                         {
                             t.HasCheckConstraint("CK_PlanBlock_Hours", "[PlannedHours] > 0");
@@ -606,14 +613,14 @@ namespace RaceIT.ProjectManager.Migrations
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.Project", b =>
                 {
-                    b.Property<DateOnly?>("EstimatedDate")
-                        .HasColumnType("date");
-
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateOnly?>("EstimatedDate")
+                        .HasColumnType("date");
 
                     b.Property<int?>("InitiativeId")
                         .HasColumnType("int");
@@ -667,6 +674,13 @@ namespace RaceIT.ProjectManager.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("DistributionDaysMask")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("DistributionHoursPerDay")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
                     b.Property<decimal>("EstimatedHours")
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
@@ -686,7 +700,46 @@ namespace RaceIT.ProjectManager.Migrations
 
                     b.HasIndex("TemplateId");
 
-                    b.ToTable("TemplateItems");
+                    b.ToTable("TemplateItems", t =>
+                        {
+                            t.HasCheckConstraint("CK_TemplateItem_Distribution", "([DistributionDaysMask] IS NULL AND [DistributionHoursPerDay] IS NULL) OR ([DistributionDaysMask] IS NOT NULL AND [DistributionHoursPerDay] IS NOT NULL AND [DistributionDaysMask] >= 1 AND [DistributionDaysMask] <= 127 AND [DistributionHoursPerDay] > 0)");
+                        });
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.WeeklyDistributionDraft", b =>
+                {
+                    b.Property<int>("PersonId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ActivityId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date");
+
+                    b.Property<int>("DaysMask")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("HoursPerDay")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("PersonId", "ActivityId", "WeekStart");
+
+                    b.HasIndex("ActivityId");
+
+                    b.ToTable("WeeklyDistributionDrafts", t =>
+                        {
+                            t.HasCheckConstraint("CK_WeeklyDistributionDraft_Days", "[DaysMask] >= 1 AND [DaysMask] <= 127");
+
+                            t.HasCheckConstraint("CK_WeeklyDistributionDraft_Hours", "[HoursPerDay] > 0");
+
+                            t.HasCheckConstraint("CK_WeeklyDistributionDraft_Revision", "[Revision] > 0");
+                        });
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.WeeklyPlan", b =>
@@ -909,6 +962,25 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsRequired();
 
                     b.Navigation("Template");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.WeeklyDistributionDraft", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Activity", "Activity")
+                        .WithMany()
+                        .HasForeignKey("ActivityId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", "Person")
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Activity");
+
+                    b.Navigation("Person");
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.WeeklyPlan", b =>

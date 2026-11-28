@@ -12,8 +12,8 @@ public sealed class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> 
     {
         await using var db = await factory.CreateDbContextAsync();
         var personId = await RequireActiveActorAsync(db, actor);
-        return await db.OpenFronts.AsNoTracking().Where(x => x.PersonId == personId)
-            .OrderBy(x => x.Id).ToListAsync();
+        var fronts = await db.OpenFronts.AsNoTracking().Where(x => x.PersonId == personId && x.Status != OpenFrontStatus.Archived).ToListAsync();
+        return fronts.OrderByDescending(x => x.UpdatedAtUtc).ThenByDescending(x => x.Id).ToList();
     }
 
     public Task<OpenFront> ChangeStatusAsync(ClaimsPrincipal actor, int frontId, OpenFrontStatus status, long expectedRevision) =>
@@ -32,6 +32,21 @@ public sealed class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> 
     {
         await using var db = await factory.CreateDbContextAsync();
         var personId = await RequireConnectorAsync(db, actor);
+        return await CreateAsync(db, personId, "connector", connector!.ConnectorId, title, context, status, lastAdvance, nextStep);
+    }
+
+    public async Task<OpenFront> CreateOwnAsync(ClaimsPrincipal actor, string title, string? context = null,
+        string lastAdvance = "", string nextStep = "")
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var personId = await RequireActiveActorAsync(db, actor);
+        return await CreateAsync(db, personId, "person", personId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            title, context, OpenFrontStatus.InProgress, lastAdvance, nextStep);
+    }
+
+    private static async Task<OpenFront> CreateAsync(ProjectManagerDbContext db, int personId, string actorKind, string actorId,
+        string title, string? context, OpenFrontStatus status, string lastAdvance, string nextStep)
+    {
         if (string.IsNullOrWhiteSpace(title) || title.Length > 200 || context?.Length > 200 || !Enum.IsDefined(status) ||
             lastAdvance is null || lastAdvance.Length > 2000 || nextStep is null || nextStep.Length > 2000)
             throw new ArgumentException("Los campos de la tarjeta no son válidos.");
@@ -43,7 +58,7 @@ public sealed class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> 
         db.OpenFronts.Add(front);
         db.OpenFrontChanges.Add(new OpenFrontChange
         {
-            OpenFront = front, PersonId = personId, ActorKind = "connector", ActorId = connector!.ConnectorId,
+            OpenFront = front, PersonId = personId, ActorKind = actorKind, ActorId = actorId,
             Field = "created", OldValue = "", NewValue = title, AtUtc = front.UpdatedAtUtc, Revision = 1
         });
         await db.SaveChangesAsync();
@@ -148,6 +163,7 @@ public static class OpenFrontPresentation
         OpenFrontStatus.InProgress => "En curso",
         OpenFrontStatus.NeedsDecision => "Necesita decisión",
         OpenFrontStatus.Waiting => "En espera",
+        OpenFrontStatus.Archived => "Archivado",
         _ => "Desconocido"
     };
 
@@ -156,6 +172,7 @@ public static class OpenFrontPresentation
         OpenFrontStatus.InProgress => "fronts-in-progress",
         OpenFrontStatus.NeedsDecision => "fronts-needs-decision",
         OpenFrontStatus.Waiting => "fronts-waiting",
+        OpenFrontStatus.Archived => "fronts-archived",
         _ => ""
     };
 }

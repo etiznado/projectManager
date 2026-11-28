@@ -126,6 +126,19 @@ public sealed class PlanBlock
     public Activity Activity { get; set; } = null!;
     public int Position { get; set; }
     public decimal PlannedHours { get; set; }
+    public DateOnly? ScheduledDate { get; set; }
+}
+
+public sealed class WeeklyDistributionDraft
+{
+    public int PersonId { get; set; }
+    public Person Person { get; set; } = null!;
+    public int ActivityId { get; set; }
+    public Activity Activity { get; set; } = null!;
+    public DateOnly WeekStart { get; set; }
+    public int DaysMask { get; set; }
+    public decimal HoursPerDay { get; set; }
+    public long Revision { get; set; }
 }
 
 public sealed class WorkRecord
@@ -157,6 +170,8 @@ public sealed class TemplateItem
     public Template Template { get; set; } = null!;
     public string Title { get; set; } = "";
     public decimal EstimatedHours { get; set; }
+    public int? DistributionDaysMask { get; set; }
+    public decimal? DistributionHoursPerDay { get; set; }
     public int Order { get; set; }
 }
 

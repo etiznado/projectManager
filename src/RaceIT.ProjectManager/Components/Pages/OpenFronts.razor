@@ -1,6 +1,6 @@
 @page "/frentes-abiertos"
 @attribute [Authorize]
-@layout OpenFrontsLayout
+@layout MainLayout
 @implements IAsyncDisposable
 @inject OpenFrontService Service
 @inject WorkAccess Access
@@ -8,7 +8,7 @@
 
 <PageTitle>Frentes abiertos | RaceIT</PageTitle>
 
-<main class="fronts-board" aria-label="Frentes abiertos">
+<section class="fronts-board" aria-label="Frentes abiertos">
     <header class="fronts-heading">
         <h1>Frentes abiertos</h1>
         <div class="fronts-refresh" role="img" aria-label="Consulta automática cada 30 segundos" title="Consulta automática cada 30 segundos">
@@ -17,7 +17,9 @@
                 <span class="fronts-refresh-fill" @key="refreshCycle" style="animation-duration: @(OpenFrontRefreshController.Interval.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))s"></span>
             }
         </div>
-        <a class="fronts-return" href="/mi-semana">Volver a Project Manager</a>
+        <button type="button" class="secondary fronts-new fronts-icon-button" aria-label="Nuevo frente" title="Nuevo frente" @onclick="OpenCreate">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
     </header>
     @if (feedback is not null) { <p class="fronts-feedback" role="status">@feedback</p> }
 
@@ -45,7 +47,7 @@
                     </div>
                     <h2><span class="fronts-id">#@front.Id</span> · @front.Title</h2>
                     <div class="fronts-detail">
-                        <span class="fronts-detail-label">Último avance</span>
+                        <div class="fronts-advance-heading"><span class="fronts-detail-label">Último avance</span><time datetime="@front.UpdatedAtUtc.ToString("O")">@front.UpdatedAtUtc.ToLocalTime().ToString("dd/MM/yy HH:mm")</time></div>
                         <p>@front.LastAdvance</p>
                     </div>
                     <div class="fronts-detail fronts-next">
@@ -70,13 +72,34 @@
                         {
                             <button type="button" class="fronts-filter" disabled="@card.Saving" @onclick="() => ReloadAsync(card)">Recargar ficha</button>
                         }
+                        <button type="button" class="secondary fronts-archive fronts-icon-button" aria-label="Archivar" title="Archivar" disabled="@(card.Saving || card.Conflict)" @onclick="() => SaveAsync(card, OpenFrontStatus.Archived)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3zM9 13h6" /></svg>
+                        </button>
                     </div>
                 </article>
             }
         </section>
     }
 
-</main>
+</section>
+
+@if (showCreate)
+{
+    <div class="modal-backdrop" tabindex="-1" @ref="createModal" @onclick="CloseCreate" @onkeydown="CreateKeyDown">
+        <section class="modal fronts-create-modal" role="dialog" aria-modal="true" aria-labelledby="new-front-title" @onclick:stopPropagation>
+            <div class="modal-head"><h2 id="new-front-title">Nuevo frente</h2><button type="button" class="modal-close" aria-label="Cerrar nuevo frente" disabled="@createSaving" @onclick="CloseCreate">✕</button></div>
+            <EditForm Model="createInput" OnSubmit="CreateAsync" FormName="new-front">
+                @if (createError is not null) { <p class="fronts-error" role="alert">@createError</p> }
+                <label>Título<InputText @bind-Value="createInput.Title" /></label>
+                <label>Contexto<InputText @bind-Value="createInput.Context" /></label>
+                <label>Último avance<InputTextArea @bind-Value="createInput.LastAdvance" /></label>
+                <label>Próximo paso<InputTextArea @bind-Value="createInput.NextStep" /></label>
+                <p class="muted">Estado inicial: En curso</p>
+                <div class="form-actions"><button type="submit" disabled="@createSaving">Guardar frente</button><button type="button" class="secondary" disabled="@createSaving" @onclick="CloseCreate">Cancelar</button></div>
+            </EditForm>
+        </section>
+    </div>
+}
 
 @code {
     private List<CardEdit> cards = [];
@@ -85,6 +108,12 @@
     private string? feedback;
     private OpenFrontRefreshController refresh = null!;
     private long refreshCycle;
+    private bool showCreate;
+    private bool createSaving;
+    private bool focusCreate;
+    private string? createError;
+    private CreateInput createInput = new();
+    private ElementReference createModal;
 
     protected override Task OnInitializedAsync()
     {
@@ -97,7 +126,7 @@
         return LoadAsync();
     }
 
-    protected override Task OnAfterRenderAsync(bool firstRender)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
         {
@@ -105,7 +134,11 @@
             refresh.Start();
             StateHasChanged();
         }
-        return Task.CompletedTask;
+        if (focusCreate)
+        {
+            focusCreate = false;
+            await createModal.FocusAsync();
+        }
     }
 
     private void ApplyBackgroundRefresh(IReadOnlyList<OpenFront> fronts)
@@ -156,7 +189,12 @@
             try
             {
                 var saved = await Service.ChangeStatusAsync(await Access.UserAsync(), card.Front.Id, status, card.Front.Revision);
-                if (!token.IsCancellationRequested) card.Front = saved;
+                if (!token.IsCancellationRequested)
+                {
+                    if (saved.Status == OpenFrontStatus.Archived) cards.Remove(card);
+                    else card.Front = saved;
+                    SortCards();
+                }
             }
             catch (OpenFrontConflictException ex) when (!token.IsCancellationRequested) { card.Error = ex.Message; card.Conflict = true; }
             catch (ArgumentException) when (!token.IsCancellationRequested) { card.Error = "No se pudo aplicar ese estado. Vuelve a intentarlo."; }
@@ -182,7 +220,7 @@
                 var fresh = (await Service.ListAsync(await Access.UserAsync())).SingleOrDefault(x => x.Id == card.Front.Id);
                 if (token.IsCancellationRequested) return;
                 if (fresh is null) { cards.Remove(card); feedback = "El frente ya no está disponible."; }
-                else { card.Front = fresh; card.Error = null; card.Conflict = false; }
+                else { card.Front = fresh; card.Error = null; card.Conflict = false; SortCards(); }
             }
             catch (Exception ex)
             {
@@ -195,6 +233,56 @@
     }
 
     public ValueTask DisposeAsync() => refresh?.DisposeAsync() ?? ValueTask.CompletedTask;
+
+    private void SortCards() => cards = cards.OrderByDescending(c => c.Front.UpdatedAtUtc).ThenByDescending(c => c.Front.Id).ToList();
+
+    private void OpenCreate()
+    {
+        createInput = new();
+        createError = null;
+        showCreate = true;
+        focusCreate = true;
+    }
+
+    private void CloseCreate() { if (!createSaving) showCreate = false; }
+    private void CreateKeyDown(KeyboardEventArgs e) { if (e.Key == "Escape") CloseCreate(); }
+
+    private async Task CreateAsync()
+    {
+        if (createSaving) return;
+        await refresh.TryRunAsync(async token =>
+        {
+            createSaving = true;
+            createError = null;
+            try
+            {
+                var saved = await Service.CreateOwnAsync(await Access.UserAsync(), createInput.Title, createInput.Context, createInput.LastAdvance, createInput.NextStep);
+                if (token.IsCancellationRequested) return;
+                cards.Add(new CardEdit(saved));
+                SortCards();
+                loading = false;
+                loadError = null;
+                showCreate = false;
+                feedback = "Frente creado.";
+            }
+            catch (ArgumentException ex) { if (!token.IsCancellationRequested) createError = ex.Message; }
+            catch (UnauthorizedAccessException) { if (!token.IsCancellationRequested) createError = "Vuelve a iniciar sesión para crear un frente."; }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Unable to create personal front.");
+                if (!token.IsCancellationRequested) createError = "No se pudo guardar el frente. Vuelve a intentarlo.";
+            }
+            finally { if (!token.IsCancellationRequested) createSaving = false; }
+        });
+    }
+
+    private sealed class CreateInput
+    {
+        public string Title { get; set; } = "";
+        public string? Context { get; set; }
+        public string LastAdvance { get; set; } = "";
+        public string NextStep { get; set; } = "";
+    }
 
     private sealed class CardEdit(OpenFront front)
     {

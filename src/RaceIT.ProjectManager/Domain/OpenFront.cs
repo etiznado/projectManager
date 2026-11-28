@@ -1,6 +1,6 @@
 namespace RaceIT.ProjectManager.Domain;
 
-public enum OpenFrontStatus { InProgress = 0, NeedsDecision = 1, Waiting = 2 }
+public enum OpenFrontStatus { InProgress = 0, NeedsDecision = 1, Waiting = 2, Archived = 3 }
 
 public sealed class OpenFront
 {

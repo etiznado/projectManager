@@ -6,7 +6,12 @@ namespace RaceIT.ProjectManager.Services;
 
 public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
 {
-    public sealed record WeekView(int PlanId, WeekLayout Layout);
+    public sealed record DistributionPreparation(int ActivityId, DateOnly WeekStart, int DaysMask, decimal HoursPerDay, long Revision)
+    {
+        public IReadOnlyList<DateOnly> Dates => Enumerable.Range(0, 7).Where(day => (DaysMask & (1 << day)) != 0).Select(WeekStart.AddDays).ToArray();
+    }
+    public sealed record WeekView(int PlanId, WeekLayout Layout, IReadOnlyList<DistributionPreparation> Preparations);
+    public sealed record ActivityBlockSnapshot(int BlockId, DateOnly? ScheduledDate, decimal PlannedHours);
 
     public async Task<WeekView> GetWeekAsync(DateOnly weekStart)
     {
@@ -18,15 +23,82 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         var plan = await db.WeeklyPlans.AsNoTracking()
             .Include(x => x.Blocks).ThenInclude(x => x.Activity).ThenInclude(x => x.Project)
             .SingleOrDefaultAsync(x => x.PersonId == personId && x.WeekStart == weekStart);
-        List<(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours)> blocks = [];
+        List<(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, DateOnly? ScheduledDate)> blocks = [];
         if (plan is not null)
         {
             blocks = plan.Blocks.OrderBy(x => x.Position).ThenBy(x => x.Id)
-                .Select(x => (x.Id, x.ActivityId, x.Activity.Title, x.Activity.Project?.Name, x.PlannedHours))
+                .Select(x => (x.Id, x.ActivityId, x.Activity.Title, x.Activity.Project?.Name, x.PlannedHours, x.ScheduledDate))
                 .ToList();
         }
-        var layout = WeekLayoutCalculator.Calculate(weekStart, person.WeeklyCapacityHours, workdays, blocks);
-        return new WeekView(plan?.Id ?? 0, layout);
+        var layout = WeekLayoutCalculator.CalculateScheduled(weekStart, person.WeeklyCapacityHours, workdays, blocks);
+        var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
+            .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId && d.Activity.Status != ActivityStatus.Completed)
+            .Select(d => new DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision)).ToListAsync();
+        return new WeekView(plan?.Id ?? 0, layout, preparations);
+    }
+
+    public async Task<DistributionPreparation> PrepareDistributionAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<DateOnly> dates, decimal hoursPerDay, long expectedRevision)
+    {
+        await access.RequireAuthenticatedAsync();
+        ValidateDistribution(weekStart, dates, hoursPerDay);
+        if (expectedRevision < 0) throw new ArgumentException("La revisión de la preparación no es válida.");
+        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var activity = await OwnedActivityAsync(db, activityId, personId);
+        if (activity.Status == ActivityStatus.Completed) throw new ArgumentException("La actividad ya está completada.");
+        if (await db.PlanBlocks.AnyAsync(b => b.ActivityId == activityId && b.WeeklyPlan.PersonId == personId && b.WeeklyPlan.WeekStart == weekStart))
+            throw new ArgumentException("La actividad ya está incorporada. Cierra y vuelve a abrir su detalle.");
+        var draft = await db.WeeklyDistributionDrafts.SingleOrDefaultAsync(d => d.PersonId == personId && d.ActivityId == activityId && d.WeekStart == weekStart);
+        RequireDraftRevision(draft, expectedRevision);
+        await RequirePendingAsync(db, activity, hoursPerDay * dates.Count);
+        if (draft is null)
+        {
+            draft = new WeeklyDistributionDraft { PersonId = personId, ActivityId = activityId, WeekStart = weekStart };
+            db.WeeklyDistributionDrafts.Add(draft);
+        }
+        draft.DaysMask = dates.Aggregate(0, (mask, day) => mask | (1 << day.DayNumber - weekStart.DayNumber));
+        draft.HoursPerDay = hoursPerDay;
+        // A consumed/recreated draft must not reuse a token still observed by another tab.
+        draft.Revision = Math.Max(DateTime.UtcNow.Ticks, checked(draft.Revision + 1));
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return new DistributionPreparation(activityId, weekStart, draft.DaysMask, hoursPerDay, draft.Revision);
+    }
+
+    public async Task AddFromPoolAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, int? beforeBlockId = null)
+    {
+        await access.RequireAuthenticatedAsync();
+        if (expectedPreparationRevision < 0) throw new ArgumentException("La revisión de la preparación no es válida.");
+        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var activity = await OwnedActivityAsync(db, activityId, personId);
+        var plan = await db.WeeklyPlans.Include(p => p.Blocks).SingleOrDefaultAsync(p => p.PersonId == personId && p.WeekStart == weekStart);
+        if (plan?.Blocks.Any(b => b.ActivityId == activityId) == true) return;
+        if (activity.Status == ActivityStatus.Completed) throw new ArgumentException("La actividad ya está completada.");
+        var draft = await db.WeeklyDistributionDrafts.SingleOrDefaultAsync(d => d.PersonId == personId && d.ActivityId == activityId && d.WeekStart == weekStart);
+        RequireDraftRevision(draft, expectedPreparationRevision);
+        var recorded = await db.WorkRecords.Where(r => r.ActivityId == activityId).SumAsync(r => (decimal?)r.Hours) ?? 0m;
+        var pending = PlanningRules.RemainingHours(activity.CurrentEstimateHours, recorded);
+        var dates = draft is null ? [] : new DistributionPreparation(activityId, weekStart, draft.DaysMask, draft.HoursPerDay, draft.Revision).Dates;
+        if (draft is not null) ValidateDistribution(weekStart, dates, draft.HoursPerDay);
+        var hours = draft?.HoursPerDay ?? (pending > 0 ? pending : 1m);
+        var count = draft is null ? 1 : dates.Count;
+        if (draft is not null && (hours <= 0 || hours * count > pending))
+            throw new ArgumentException($"El plan de esta actividad no puede superar las horas pendientes ({pending:0.##} h).");
+        plan ??= new WeeklyPlan { PersonId = personId, WeekStart = weekStart };
+        if (plan.Id == 0) db.WeeklyPlans.Add(plan);
+        var ordered = plan.Blocks.OrderBy(b => b.Position).ThenBy(b => b.Id).ToList();
+        var insertion = beforeBlockId is int targetId ? ordered.FindIndex(b => b.Id == targetId) : ordered.Count;
+        if (insertion < 0) throw new ArgumentException("El bloque de destino ya no existe en este plan.");
+        for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index < insertion ? index + 1 : index + count + 1;
+        for (var index = 0; index < count; index++)
+            db.PlanBlocks.Add(new PlanBlock { WeeklyPlan = plan, ActivityId = activityId, PlannedHours = hours,
+                Position = insertion + index + 1, ScheduledDate = draft is null ? null : dates[index] });
+        if (draft is not null) db.WeeklyDistributionDrafts.Remove(draft);
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     public async Task AddBlockAsync(int activityId, decimal hours, DateOnly weekStart, int? beforeBlockId = null)
@@ -62,6 +134,45 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         await db.SaveChangesAsync();
     }
 
+    public async Task RemoveActivityFromWeekAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks)
+    {
+        await access.RequireAuthenticatedAsync();
+        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        await OwnedActivityAsync(db, activityId, personId);
+        var current = await db.PlanBlocks.Where(b => b.ActivityId == activityId && b.WeeklyPlan.PersonId == personId && b.WeeklyPlan.WeekStart == weekStart).ToListAsync();
+        // A retry after a completed withdrawal must not refresh or overwrite the preserved draft.
+        if (current.Count == 0) return;
+        var actual = current.Select(b => new ActivityBlockSnapshot(b.Id, b.ScheduledDate, b.PlannedHours)).OrderBy(b => b.BlockId);
+        if (!actual.SequenceEqual(observedBlocks.OrderBy(b => b.BlockId)))
+            throw new ArgumentException("Los bloques de esta actividad cambiaron. Recarga la semana antes de retirarla.");
+        var dated = current.Where(b => b.ScheduledDate is not null).ToList();
+        if (dated.Count > 0)
+        {
+            var dates = dated.Select(b => b.ScheduledDate!.Value).ToArray();
+            var hours = dated[0].PlannedHours;
+            ValidateDistribution(weekStart, dates, hours);
+            if (dated.Any(b => b.PlannedHours != hours))
+                throw new ArgumentException("El reparto tiene duraciones diferentes y no se puede conservar como una preparación común. Ajusta el reparto antes de retirar la actividad.");
+            var mask = dates.Aggregate(0, (value, date) => value | (1 << (date.DayNumber - weekStart.DayNumber)));
+            var draft = await db.WeeklyDistributionDrafts.SingleOrDefaultAsync(d => d.PersonId == personId && d.ActivityId == activityId && d.WeekStart == weekStart);
+            if (draft is not null && (draft.DaysMask != mask || draft.HoursPerDay != hours))
+                throw new ArgumentException("Ya existe una preparación diferente. Recarga y revisa el reparto antes de retirar la actividad.");
+            if (draft is null)
+            {
+                draft = new WeeklyDistributionDraft { PersonId = personId, ActivityId = activityId, WeekStart = weekStart };
+                db.WeeklyDistributionDrafts.Add(draft);
+            }
+            draft.DaysMask = mask;
+            draft.HoursPerDay = hours;
+            draft.Revision = Math.Max(DateTime.UtcNow.Ticks, checked(draft.Revision + 1));
+        }
+        db.PlanBlocks.RemoveRange(current);
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+
     public async Task SetBlockHoursAsync(int blockId, decimal hours)
     {
         await access.RequireAuthenticatedAsync();
@@ -73,12 +184,44 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
             ?? throw new ArgumentException("El bloque no existe.");
         if (block.WeeklyPlan.PersonId != personId && !await access.IsAdminAsync())
             throw new UnauthorizedAccessException("El plan no es tuyo.");
+        if (block.ScheduledDate is not null)
+            throw new ArgumentException("Edita los días y la duración desde el reparto de la actividad.");
         var recorded = await db.WorkRecords.Where(x => x.ActivityId == block.ActivityId).SumAsync(x => (decimal?)x.Hours) ?? 0;
         var pending = PlanningRules.RemainingHours(block.Activity.CurrentEstimateHours, recorded);
         if (hours > pending)
             throw new ArgumentException($"Las horas planeadas no pueden superar las horas pendientes ({pending:0.##} h).");
         block.PlannedHours = hours;
         await db.SaveChangesAsync();
+    }
+
+    public async Task SaveDistributionAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<DateOnly> dates, decimal hoursPerDay)
+    {
+        await access.RequireAuthenticatedAsync();
+        ValidateDistribution(weekStart, dates, hoursPerDay);
+        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var activity = await OwnedActivityAsync(db, activityId, personId);
+        var plan = await db.WeeklyPlans.Include(p => p.Blocks).SingleOrDefaultAsync(p => p.PersonId == personId && p.WeekStart == weekStart);
+        if (plan is null || !plan.Blocks.Any(b => b.ActivityId == activityId))
+            throw new ArgumentException("La actividad ya no está incorporada. Cierra y vuelve a abrir su detalle para preparar el reparto.");
+        var previous = plan.Blocks.Where(x => x.ActivityId == activityId && x.ScheduledDate != null).ToList();
+        var otherHours = plan.Blocks.Where(x => x.ActivityId == activityId && x.ScheduledDate == null).Sum(x => x.PlannedHours);
+        var recorded = await db.WorkRecords.Where(x => x.ActivityId == activityId).SumAsync(x => (decimal?)x.Hours) ?? 0;
+        var pending = PlanningRules.RemainingHours(activity.CurrentEstimateHours, recorded);
+        if (otherHours + hoursPerDay * dates.Count > pending)
+            throw new ArgumentException($"El plan de esta actividad no puede superar las horas pendientes ({pending:0.##} h).");
+        var nextPosition = plan.Blocks.Select(x => x.Position).DefaultIfEmpty(0).Max();
+        foreach (var old in previous.Where(x => !dates.Contains(x.ScheduledDate!.Value))) db.PlanBlocks.Remove(old);
+        foreach (var date in dates.Order())
+        {
+            var block = previous.SingleOrDefault(x => x.ScheduledDate == date);
+            if (block is null)
+                db.PlanBlocks.Add(new PlanBlock { WeeklyPlan = plan, ActivityId = activityId, ScheduledDate = date, PlannedHours = hoursPerDay, Position = ++nextPosition });
+            else block.PlannedHours = hoursPerDay;
+        }
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     public async Task ReorderAsync(int planId, IReadOnlyList<int> orderedBlockIds)
@@ -108,6 +251,33 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
             db.WeeklyPlans.Add(plan);
         }
         return plan;
+    }
+
+    private static void ValidateDistribution(DateOnly weekStart, IReadOnlyCollection<DateOnly> dates, decimal hoursPerDay)
+    {
+        if (dates.Count == 0 || dates.Distinct().Count() != dates.Count)
+            throw new ArgumentException("Selecciona al menos un día, sin repetir fechas.");
+        if (dates.Any(date => date < weekStart || date > weekStart.AddDays(6)))
+            throw new ArgumentException("Todos los días deben pertenecer a la semana seleccionada.");
+        if (hoursPerDay <= 0 || hoursPerDay > 99999999.99m || decimal.Round(hoursPerDay, 2) != hoursPerDay)
+            throw new ArgumentException("Las horas por día deben ser positivas y tener como máximo dos decimales.");
+    }
+
+    private static void RequireDraftRevision(WeeklyDistributionDraft? draft, long expectedRevision)
+    {
+        if ((draft?.Revision ?? 0) != expectedRevision)
+            throw new ArgumentException("La preparación cambió o ya fue incorporada. Recarga la semana antes de continuar.");
+    }
+
+    private static async Task<Activity> OwnedActivityAsync(ProjectManagerDbContext db, int activityId, int personId) =>
+        await db.Activities.SingleOrDefaultAsync(a => a.Id == activityId && a.PersonId == personId)
+        ?? throw new UnauthorizedAccessException("La actividad no está asignada a ti.");
+
+    private static async Task RequirePendingAsync(ProjectManagerDbContext db, Activity activity, decimal hours)
+    {
+        var recorded = await db.WorkRecords.Where(r => r.ActivityId == activity.Id).SumAsync(r => (decimal?)r.Hours) ?? 0m;
+        var pending = PlanningRules.RemainingHours(activity.CurrentEstimateHours, recorded);
+        if (hours > pending) throw new ArgumentException($"El reparto no puede superar las horas pendientes ({pending:0.##} h).");
     }
 
     private static async Task<Dictionary<DayOfWeek, decimal>> LoadWorkdaysAsync(ProjectManagerDbContext db, int personId)
