@@ -9,7 +9,7 @@ Punto de consulta para las reglas del producto, la arquitectura y la operación.
 | [Entorno de desarrollo](development.md) | Stack, build, pruebas, SQL y límites al trabajar con una instancia en uso |
 | [Arranque local privado](local-test.md) | Perfil sintético, scripts, TLS, credencial existente y configuración privada |
 | [API de Frentes abiertos](jarvis-open-fronts-api.md) | Contrato y autorización del conector existente |
-| [API de planificación](jarvis-planning-api.md) | Iniciativas, proyectos, actividades, planes y aprobaciones sensibles |
+| [API de planificación](jarvis-planning-api.md) | Lecturas, escrituras e historial de iniciativas, proyectos y actividades |
 | [Flujo de features](../features/README.md) | Roles, artefactos, aprobaciones y publicaciones permitidas |
 
 ## Fuentes y mantenimiento

@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace RaceIT.ProjectManager.Services;
 
-/// <summary>Operator-owned approval evidence. Never populated by an API request.</summary>
+/// <summary>Legacy operator-owned configuration for restricted history reads. Never authorizes writes.</summary>
 public sealed class JarvisPlanningAccess
 {
     public bool Enabled { get; private init; }
@@ -57,7 +57,7 @@ public sealed class JarvisPlanningAccess
     // Their representation must not invalidate an otherwise current fingerprint.
     internal static string SerializeValues(object value) => JsonSerializer.Serialize(value, CanonicalOptions);
 
-    // Public deterministic helper lets the private operator calculate exact approval payloads offline.
+    // Deterministic hash for entity snapshots and their context.
     public static string ValuesHash(object value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(SerializeValues(value))));
 
     private sealed class CanonicalDecimalConverter : JsonConverter<decimal>

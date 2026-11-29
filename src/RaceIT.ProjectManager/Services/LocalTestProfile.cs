@@ -134,7 +134,7 @@ public sealed class LocalTestProfile
             }.Concat(settings.AllowedFrontIds.Select((id, index) => new KeyValuePair<string, string?>("Authentication:Jarvis:AllowedFrontIds:" + index, id.ToString()))));
             if (planningConfigurationPath is not null && File.Exists(planningConfigurationPath))
             {
-                // This operator file can configure only Planning, never the pinned target or credential.
+                // This legacy history file can configure only Planning, never the pinned target or credential.
                 var planning = new ConfigurationBuilder().AddJsonFile(planningConfigurationPath, optional: false, reloadOnChange: false).Build();
                 builder.Configuration.AddInMemoryCollection(planning.AsEnumerable()
                     .Where(entry => entry.Value is not null)
@@ -167,11 +167,10 @@ public sealed class LocalTestProfile
                 throw new InvalidOperationException(Invalid);
             _ = await db.OpenFrontChanges.AsNoTracking().Take(1).ToListAsync();
             _ = await db.OpenFronts.AsNoTracking().Where(x => x.PersonId == settings.PersonId).Take(1).ToListAsync();
-            // The approved profile enables the connector, so global entity reads
-            // need these states even when restricted planning operations are off.
+            // The approved connector always supports global planning writes;
+            // metadata and audit tables are required independently of legacy history-read settings.
             _ = await db.JarvisPlanningStates.AsNoTracking().Take(1).ToListAsync();
-            if (services.GetRequiredService<JarvisPlanningAccess>().Enabled)
-                _ = await db.JarvisPlanningChanges.AsNoTracking().Take(1).ToListAsync();
+            _ = await db.JarvisPlanningChanges.AsNoTracking().Take(1).ToListAsync();
             var certificate = services.GetRequiredService<X509Certificate2>();
             await File.WriteAllTextAsync(settings.PublicCertificatePath, certificate.ExportCertificatePem());
         }
