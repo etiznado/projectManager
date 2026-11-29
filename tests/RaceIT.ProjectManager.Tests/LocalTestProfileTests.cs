@@ -11,6 +11,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using RaceIT.ProjectManager.Api;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
@@ -311,7 +312,7 @@ public sealed class LocalTestProfileTests
     [InlineData("{\"Enabled\":false}", false)]
     [InlineData("{\"Enabled\":true}", true)]
     [InlineData("{\"Enabled\":\"invalid\"}", true)]
-    public void Missing_or_invalid_private_planning_configuration_never_grants_restricted_access(string? json, bool throws)
+    public void Missing_or_invalid_legacy_planning_configuration_never_grants_history_access(string? json, bool throws)
     {
         using var fixture = new PrivateProfileFiles();
         if (json is not null) File.WriteAllText(fixture.PlanningPath, json);
@@ -339,30 +340,40 @@ public sealed class LocalTestProfileTests
     }
 
     [Theory]
-    [InlineData(false, "both", false)]
-    [InlineData(false, "state", false)]
-    [InlineData(false, "changes", true)]
-    [InlineData(false, "none", true)]
-    [InlineData(true, "state", false)]
-    [InlineData(true, "changes", false)]
-    [InlineData(true, "both", false)]
-    [InlineData(true, "none", true)]
-    public async Task Schema_preflight_requires_read_states_and_enabled_history_without_repair_or_migration(bool enabled, string missing, bool succeeds)
+    [InlineData("missing", "both", false)]
+    [InlineData("missing", "state", false)]
+    [InlineData("missing", "changes", false)]
+    [InlineData("missing", "none", true)]
+    [InlineData("false", "changes", false)]
+    [InlineData("false", "none", true)]
+    [InlineData("true", "state", false)]
+    [InlineData("true", "changes", false)]
+    [InlineData("true", "both", false)]
+    [InlineData("true", "none", true)]
+    [InlineData("invalid", "changes", false)]
+    [InlineData("invalid", "none", true)]
+    public async Task Schema_preflight_requires_both_planning_tables_independently_of_legacy_history_configuration(string enabled, string missing, bool succeeds)
     {
         using var fixture = new PrivateProfileFiles();
         var profile = LocalTestProfile.Validate("PrivateQa", fixture.Settings, fixture.Settings, Configuration());
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var values = new Dictionary<string, string?>
         {
             ["Authentication:Jarvis:Enabled"] = "true", ["Authentication:Jarvis:ConnectorId"] = fixture.Settings.ConnectorId,
-            ["Authentication:Jarvis:PersonId"] = "1", ["Authentication:Jarvis:TokenSha256"] = fixture.Settings.TokenSha256,
-            ["Authentication:Jarvis:Planning:Enabled"] = enabled.ToString(),
-            ["Authentication:Jarvis:Planning:Plans:0:Id"] = "synthetic-plan", ["Authentication:Jarvis:Planning:Plans:0:ApprovalReference"] = "synthetic approval"
-        }).Build();
+            ["Authentication:Jarvis:PersonId"] = "1", ["Authentication:Jarvis:TokenSha256"] = fixture.Settings.TokenSha256
+        };
+        if (enabled != "missing") values["Authentication:Jarvis:Planning:Enabled"] = enabled;
+        if (enabled == "true")
+        {
+            values["Authentication:Jarvis:Planning:Plans:0:Id"] = "synthetic-plan";
+            values["Authentication:Jarvis:Planning:Plans:0:ApprovalReference"] = "synthetic approval";
+        }
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var services = new ServiceCollection();
         services.AddDbContextFactory<ProjectManagerDbContext>(options => options.UseSqlite(connection));
-        services.AddSingleton(JarvisPlanningAccess.Read(configuration, JarvisConnectorAccess.Read(configuration)));
+        services.AddSingleton(JarvisConnectorAccess.Read(configuration));
+        services.AddJarvisPlanning(configuration);
         services.AddSingleton(fixture.Certificate);
         using var provider = services.BuildServiceProvider();
         var factory = provider.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();

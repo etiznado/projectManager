@@ -13,7 +13,10 @@ public static class JarvisPlanningEndpoints
 
     public static IServiceCollection AddJarvisPlanning(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddSingleton(provider => JarvisPlanningAccess.Read(configuration, provider.GetRequiredService<JarvisConnectorAccess>()));
+        // The legacy configuration governs history reads only. Resolve it on that path,
+        // not when constructing the service for ordinary entity reads or writes.
+        services.AddSingleton(provider => new Lazy<JarvisPlanningAccess>(() =>
+            JarvisPlanningAccess.Read(configuration, provider.GetRequiredService<JarvisConnectorAccess>())));
         services.AddScoped<JarvisPlanningService>();
         return services;
     }
@@ -42,17 +45,17 @@ public static class JarvisPlanningEndpoints
             if (kind != "activity")
             {
                 group.MapPut("/{id:int}/target-date", async (int id, PlanningDateRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-                    Results.Ok(await service.MutateAsync(user, kind, id, "target-date", request.Command() with { TargetDate = request.TargetDate, ApprovalId = request.ApprovalId })));
+                    Results.Ok(await service.MutateAsync(user, kind, id, "target-date", request.Command() with { TargetDate = request.TargetDate })));
                 group.MapPost("/{id:int}/close", async (int id, PlanningCloseRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-                    Results.Ok(await service.MutateAsync(user, kind, id, "close", request.Command() with { ApprovalId = request.ApprovalId })));
+                    Results.Ok(await service.MutateAsync(user, kind, id, "close", request.Command())));
             }
         }
         endpoints.MapPost(Prefix + "/initiatives", async (CreateInitiativeRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "initiative", new(request.PlanId, request.Name, request.Description, null, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "initiative", new(request.Name, request.Description, null, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPost(Prefix + "/projects", async (CreateProjectRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "project", new(request.PlanId, request.Name, null, request.InitiativeId, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "project", new(request.Name, null, request.InitiativeId, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPost(Prefix + "/activities", async (CreateActivityRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "activity", new(request.PlanId, request.Title, null, request.ProjectId, null, request.InitialEstimateHours)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "activity", new(request.Title, null, request.ProjectId, null, request.InitialEstimateHours)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         // Creation uses the same typed error contract as other operations without changing /fronts.
         endpoints.MapPut(Prefix + "/initiatives/{id:int}", async (int id, EditInitiativeRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
             await service.ResultAsync(() => service.MutateAsync(user, "initiative", id, "edit", request.Command() with { Name = request.Name, Description = request.Description, DescriptionSpecified = true }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
@@ -63,7 +66,7 @@ public static class JarvisPlanningEndpoints
         endpoints.MapPut(Prefix + "/activities/{id:int}/status", async (int id, PlanningStatusRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
             await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "status", request.Command() with { Status = request.Status }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}/dependencies", async (int id, PlanningDependenciesRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "dependencies", request.Command() with { PredecessorIds = request.PredecessorIds, ApprovalId = request.ApprovalId }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "dependencies", request.Command() with { PredecessorIds = request.PredecessorIds }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         return endpoints;
     }
 
@@ -72,17 +75,18 @@ public static class JarvisPlanningEndpoints
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateInitiativeRequest { public required string PlanId { get; init; } public required string Name { get; init; } public string? Description { get; init; } public DateOnly? TargetDate { get; init; } }
+public sealed record CreateInitiativeRequest { public string? PlanId { get; init; } public required string Name { get; init; } public string? Description { get; init; } public DateOnly? TargetDate { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateProjectRequest { public required string PlanId { get; init; } public required string Name { get; init; } public int? InitiativeId { get; init; } public DateOnly? TargetDate { get; init; } }
+public sealed record CreateProjectRequest { public string? PlanId { get; init; } public required string Name { get; init; } public int? InitiativeId { get; init; } public DateOnly? TargetDate { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateActivityRequest { public required string PlanId { get; init; } public required string Title { get; init; } public int? ProjectId { get; init; } public required decimal InitialEstimateHours { get; init; } }
+public sealed record CreateActivityRequest { public string? PlanId { get; init; } public required string Title { get; init; } public int? ProjectId { get; init; } public required decimal InitialEstimateHours { get; init; } }
 public abstract record PlanningPreconditions
 {
-    public required string PlanId { get; init; }
+    // Accepted only for older clients; never used by the write command.
+    public string? PlanId { get; init; }
     public required long ExpectedRevision { get; init; }
     public required string ExpectedFingerprint { get; init; }
-    internal PlanningWrite Command() => new(PlanId, ExpectedRevision, ExpectedFingerprint);
+    internal PlanningWrite Command() => new(ExpectedRevision, ExpectedFingerprint);
 }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EditInitiativeRequest : PlanningPreconditions { public required string Name { get; init; } public string? Description { get; init; } }
@@ -93,15 +97,15 @@ public sealed record EditActivityRequest : PlanningPreconditions { public requir
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanningAdvanceRequest : PlanningPreconditions { public required string Text { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record PlanningDateRequest : PlanningPreconditions { public required DateOnly? TargetDate { get; init; } public required string ApprovalId { get; init; } }
+public sealed record PlanningDateRequest : PlanningPreconditions { public required DateOnly? TargetDate { get; init; } public string? ApprovalId { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record PlanningCloseRequest : PlanningPreconditions { public required string ApprovalId { get; init; } }
+public sealed record PlanningCloseRequest : PlanningPreconditions { public string? ApprovalId { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanningStatusRequest : PlanningPreconditions { public required ActivityStatus Status { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanningDependenciesRequest : PlanningPreconditions { public required int[] PredecessorIds { get; init; } public string? ApprovalId { get; init; } }
 
-public sealed record PlanningCreate(string PlanId, string Name, string? Description = null, int? ParentId = null, DateOnly? TargetDate = null, decimal InitialEstimateHours = 0);
-public sealed record PlanningWrite(string PlanId, long ExpectedRevision, string ExpectedFingerprint,
+public sealed record PlanningCreate(string Name, string? Description = null, int? ParentId = null, DateOnly? TargetDate = null, decimal InitialEstimateHours = 0);
+public sealed record PlanningWrite(long ExpectedRevision, string ExpectedFingerprint,
     string? Name = null, string? Description = null, bool DescriptionSpecified = false, bool ParentSpecified = false, int? ParentId = null,
-    ActivityStatus? Status = null, string? Text = null, DateOnly? TargetDate = null, IReadOnlyList<int>? PredecessorIds = null, string? ApprovalId = null);
+    ActivityStatus? Status = null, string? Text = null, DateOnly? TargetDate = null, IReadOnlyList<int>? PredecessorIds = null);
