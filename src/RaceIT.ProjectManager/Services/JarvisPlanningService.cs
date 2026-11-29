@@ -20,32 +20,32 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
 {
     public async Task<IReadOnlyList<PlanningItemDto>> ListAsync(ClaimsPrincipal actor, string kind)
     {
-        Require(actor);
+        connector.RequireIdentity(actor);
         await using var db = await factory.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         await ActiveAsync(db);
         var graph = await Graph.LoadAsync(db, access, connector.PersonId);
-        var result = graph.Ids(kind).Where(id => graph.Visible(kind, id)).Select(id => graph.Dto(kind, id)).ToArray();
+        var result = graph.Ids(kind).Select(id => graph.GlobalReadDto(kind, id)).ToArray();
         await tx.CommitAsync();
         return result;
     }
 
     public async Task<PlanningItemDto> GetAsync(ClaimsPrincipal actor, string kind, int id)
     {
-        Require(actor);
+        connector.RequireIdentity(actor);
         await using var db = await factory.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         await ActiveAsync(db);
         var graph = await Graph.LoadAsync(db, access, connector.PersonId);
-        graph.RequireVisible(kind, id);
-        var result = graph.Dto(kind, id);
+        if (!graph.Exists(kind, id)) throw new PlanningUnavailableException();
+        var result = graph.GlobalReadDto(kind, id);
         await tx.CommitAsync();
         return result;
     }
 
     public async Task<IReadOnlyList<PlanningHistoryDto>> HistoryAsync(ClaimsPrincipal actor, string kind, int id)
     {
-        Require(actor);
+        RequireRestricted(actor);
         await using var db = await factory.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         await ActiveAsync(db);
@@ -63,7 +63,7 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
 
     public async Task<PlanningItemDto> CreateAsync(ClaimsPrincipal actor, string kind, PlanningCreate input)
     {
-        Require(actor);
+        RequireRestricted(actor);
         ValidateName(input.Name);
         if (input.Description?.Length > 2000 || input.InitialEstimateHours < 0 || input.InitialEstimateHours > 99999999.99m ||
             decimal.Round(input.InitialEstimateHours, 2) != input.InitialEstimateHours) throw new ArgumentException("Entrada inválida.");
@@ -106,14 +106,14 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         db.JarvisPlanningStates.Add(state);
         AddHistory(db, graph, kind, id, "created", "", plan, null);
         await db.SaveChangesAsync();
-        var dto = graph.Dto(kind, id);
+        var dto = graph.RestrictedDto(kind, id);
         await tx.CommitAsync();
         return dto;
     }
 
     public async Task<PlanningItemDto> MutateAsync(ClaimsPrincipal actor, string kind, int id, string operation, PlanningWrite input)
     {
-        Require(actor);
+        RequireRestricted(actor);
         if (input.ExpectedRevision < 0 || input.ExpectedRevision == long.MaxValue || !JarvisPlanningAccess.Hash(input.ExpectedFingerprint)) throw new ArgumentException("Precondición inválida.");
         var plan = Plan(input.PlanId);
         await using var db = await factory.CreateDbContextAsync();
@@ -125,7 +125,7 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         graph.RequireVisible(kind, id);
         RequireScope(graph, plan, kind, id);
         RequireContext(graph, plan, kind, id);
-        var before = graph.Dto(kind, id);
+        var before = graph.RestrictedDto(kind, id);
         if (before.Revision != input.ExpectedRevision || !string.Equals(before.Fingerprint, input.ExpectedFingerprint, StringComparison.OrdinalIgnoreCase)) throw new PlanningConflictException();
         var oldValue = graph.Snapshot(kind, id);
         PlanningApproval? approval = null;
@@ -202,7 +202,7 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         state.Revision = checked(state.Revision + 1);
         AddHistory(db, graph, kind, id, operation, oldValue, plan, approval);
         await db.SaveChangesAsync();
-        var result = graph.Dto(kind, id);
+        var result = graph.RestrictedDto(kind, id);
         await tx.CommitAsync();
         return result;
     }
@@ -220,7 +220,7 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         catch (System.Data.Common.DbException) { return Results.Json(new { error = "persistence_failed" }, statusCode: 503); }
     }
 
-    private void Require(ClaimsPrincipal actor) { connector.RequireIdentity(actor); if (!access.Enabled) throw new UnauthorizedAccessException(); }
+    private void RequireRestricted(ClaimsPrincipal actor) { connector.RequireIdentity(actor); if (!access.Enabled) throw new UnauthorizedAccessException(); }
     private async Task ActiveAsync(ProjectManagerDbContext db) { if (!await db.People.AnyAsync(x => x.Id == connector.PersonId && x.IsActive)) throw new UnauthorizedAccessException(); }
     private PlanningPlan Plan(string id) => id is not null && access.Plans.TryGetValue(id, out var plan) ? plan : throw new UnauthorizedAccessException();
     private static void ValidateName(string? value) { if (string.IsNullOrWhiteSpace(value) || value.Length > 200) throw new ArgumentException("Nombre inválido."); }
@@ -299,6 +299,13 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
             Dependencies = await db.ActivityDependencies.ToListAsync(), Records = await db.WorkRecords.ToListAsync()
         };
         public IEnumerable<int> Ids(string kind) => (kind switch { "initiative" => Initiatives.Keys.AsEnumerable(), "project" => Projects.Keys, "activity" => Activities.Keys, _ => [] }).Order();
+        public bool Exists(string kind, int id) => kind switch
+        {
+            "initiative" => Initiatives.ContainsKey(id),
+            "project" => Projects.ContainsKey(id),
+            "activity" => Activities.ContainsKey(id),
+            _ => false
+        };
         public bool Visible(string kind, int id)
         {
             if (States.TryGetValue((kind, id), out var state) && state.PersonId != owner) return false;
@@ -334,17 +341,21 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
                 }
             if (kind == "project") foreach (var activity in Activities.Values.Where(x => x.ProjectId == id)) yield return ("activity", activity.Id);
         }
-        public PlanningItemDto Dto(string kind, int id)
+        // Global entity queries do not grant authority over those entities. Keep the
+        // restricted projection for mutation preconditions and responses.
+        public PlanningItemDto GlobalReadDto(string kind, int id) => Dto(kind, id, Exists);
+        public PlanningItemDto RestrictedDto(string kind, int id) => Dto(kind, id, Visible);
+        private PlanningItemDto Dto(string kind, int id, Func<string, int, bool> includeRelation)
         {
             var state = States.GetValueOrDefault((kind, id));
             var parent = Parent(kind, id);
-            if (parent is int parentId && !Visible(kind == "activity" ? "project" : "initiative", parentId)) parent = null;
+            if (parent is int parentId && !includeRelation(kind == "activity" ? "project" : "initiative", parentId)) parent = null;
             return new(kind, id, kind switch { "initiative" => Initiatives[id].Name, "project" => Projects[id].Name, _ => Activities[id].Title },
                 kind == "initiative" ? Initiatives[id].Description : null, parent,
                 kind switch { "initiative" => Initiatives[id].TargetDate, "project" => Projects[id].TargetDate, _ => null },
                 kind == "activity" ? Activities[id].CurrentEstimateHours : null, kind == "activity" ? Activities[id].Status : null,
                 state?.IsClosed ?? false, state?.LastAdvance ?? "", state?.Revision ?? 0, JarvisPlanningAccess.ValuesHash(SnapshotObject(kind, id)),
-                kind == "activity" ? Dependencies.Where(x => x.SuccessorId == id && Visible("activity", x.PredecessorId)).Select(x => x.PredecessorId).Order().ToArray() : []);
+                kind == "activity" ? Dependencies.Where(x => x.SuccessorId == id && includeRelation("activity", x.PredecessorId)).Select(x => x.PredecessorId).Order().ToArray() : []);
         }
         public string Snapshot(string kind, int id) => JarvisPlanningAccess.SerializeValues(SnapshotObject(kind, id));
         private object SnapshotObject(string kind, int id)

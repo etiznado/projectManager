@@ -311,7 +311,7 @@ public sealed class LocalTestProfileTests
     [InlineData("{\"Enabled\":false}", false)]
     [InlineData("{\"Enabled\":true}", true)]
     [InlineData("{\"Enabled\":\"invalid\"}", true)]
-    public void Missing_or_invalid_private_planning_configuration_never_grants_access(string? json, bool throws)
+    public void Missing_or_invalid_private_planning_configuration_never_grants_restricted_access(string? json, bool throws)
     {
         using var fixture = new PrivateProfileFiles();
         if (json is not null) File.WriteAllText(fixture.PlanningPath, json);
@@ -339,11 +339,15 @@ public sealed class LocalTestProfileTests
     }
 
     [Theory]
-    [InlineData(false, "both", true)]
+    [InlineData(false, "both", false)]
+    [InlineData(false, "state", false)]
+    [InlineData(false, "changes", true)]
+    [InlineData(false, "none", true)]
     [InlineData(true, "state", false)]
     [InlineData(true, "changes", false)]
+    [InlineData(true, "both", false)]
     [InlineData(true, "none", true)]
-    public async Task Schema_preflight_requires_enabled_planning_tables_without_repair_or_migration(bool enabled, string missing, bool succeeds)
+    public async Task Schema_preflight_requires_read_states_and_enabled_history_without_repair_or_migration(bool enabled, string missing, bool succeeds)
     {
         using var fixture = new PrivateProfileFiles();
         var profile = LocalTestProfile.Validate("PrivateQa", fixture.Settings, fixture.Settings, Configuration());

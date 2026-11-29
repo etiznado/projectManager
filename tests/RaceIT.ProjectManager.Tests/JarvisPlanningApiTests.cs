@@ -39,49 +39,158 @@ public sealed class JarvisPlanningApiTests
         Assert.Equal(HttpStatusCode.OK, (await f.Post("activities", before, "/advances", new { text = "Same numeric state" })).StatusCode);
     }
 
-    [Fact]
-    public async Task Authentication_and_owner_boundaries_cover_collections_details_relationships_and_history()
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("disabled")]
+    [InlineData("enabled")]
+    public async Task Global_entity_reads_include_all_responsibles_and_relationships_without_changing_state(string planning)
     {
-        await using var f = await Fixture.CreateAsync();
-        Assert.Equal(new[] { 1 }, (await f.List("initiatives")).Select(x => x.Id));
-        Assert.DoesNotContain(await f.List("projects"), x => x.Id is 2 or 4);
-        Assert.Null((await f.Get("projects", 6)).ParentId);
-        Assert.DoesNotContain(await f.List("activities"), x => x.Id is 2 or 6);
-        foreach (var (collection, ids) in new[] { ("initiatives", new[] { 2, 3, 4, 999 }), ("projects", new[] { 2, 4, 999 }), ("activities", new[] { 2, 6, 999 }) })
-        {
-            foreach (var suffix in new[] { "", "/history" })
-            {
-                string? body = null;
-                foreach (var id in ids)
-                {
-                    var response = await f.Client.GetAsync(Fixture.Path(collection, id) + suffix);
-                    Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-                    body ??= await response.Content.ReadAsStringAsync();
-                    Assert.Equal(body, await response.Content.ReadAsStringAsync());
-                }
-            }
-        }
+        await using var f = await Fixture.CreateAsync(config => Fixture.ConfigurePlanning(config, planning));
         await using (var db = await f.Factory.CreateDbContextAsync())
         {
-            db.ActivityDependencies.Add(new ActivityDependency { PredecessorId = 2, SuccessorId = 1 });
+            db.People.Add(new Person { Id = 3, Name = "Synthetic third responsible", IsActive = true });
+            db.Projects.Add(new Project { Id = 7, Name = "Third responsible independent", PersonId = 3 });
+            db.Activities.Add(new Activity { Id = 9, Title = "Third responsible loose", PersonId = 3 });
+            db.ActivityDependencies.AddRange(new ActivityDependency { PredecessorId = 2, SuccessorId = 1 },
+                new ActivityDependency { PredecessorId = 9, SuccessorId = 1 });
+            db.JarvisPlanningStates.Add(new JarvisPlanningState { EntityKind = "activity", EntityId = 2, PersonId = 2,
+                CreatedInPlanId = "other-plan", Revision = 3, LastAdvance = "Synthetic advance" });
             await db.SaveChangesAsync();
         }
-        Assert.Empty((await f.Get("activities", 1)).PredecessorIds);
+        var before = await f.PlanningSnapshot();
+        foreach (var (collection, count) in new[] { ("initiatives", 4), ("projects", 7), ("activities", 9) })
+        {
+            using var response = await f.Client.GetAsync(Fixture.Path(collection));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+            var list = (await response.Content.ReadFromJsonAsync<PlanningItemDto[]>())!;
+            Assert.Equal(Enumerable.Range(1, count), list.Select(x => x.Id));
+            foreach (var item in list)
+            {
+                using var detail = await f.Client.GetAsync(Fixture.Path(collection, item.Id));
+                Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+                Assert.Equal("no-store", detail.Headers.CacheControl!.ToString());
+                var dto = (await detail.Content.ReadFromJsonAsync<PlanningItemDto>())!;
+                Assert.Equal(JsonSerializer.Serialize(item), JsonSerializer.Serialize(dto));
+            }
+        }
+        Assert.Equal(2, (await f.Get("projects", 6)).ParentId);
+        Assert.Equal(3, (await f.Get("projects", 4)).ParentId);
+        Assert.Null((await f.Get("projects", 7)).ParentId);
+        Assert.Equal(4, (await f.Get("activities", 6)).ParentId);
+        Assert.Null((await f.Get("activities", 9)).ParentId);
+        Assert.Equal(new[] { 2, 9 }, (await f.Get("activities", 1)).PredecessorIds);
+        var other = await f.Get("activities", 2);
+        Assert.Equal(3, other.Revision);
+        Assert.Equal("Synthetic advance", other.LastAdvance);
+        Assert.Equal(before, await f.PlanningSnapshot());
+    }
+
+    [Fact]
+    public async Task Authentication_and_active_identity_are_required_for_global_collections_and_details()
+    {
+        await using var f = await Fixture.CreateAsync(config => Fixture.ConfigurePlanning(config, "missing"));
+        async Task AssertReadsDenied(HttpStatusCode status, bool http = false)
+        {
+            foreach (var collection in new[] { "initiatives", "projects", "activities" })
+            foreach (var id in new int?[] { null, 1 })
+            {
+                using var response = await f.Client.GetAsync((http ? "http://localhost" : "") + Fixture.Path(collection, id));
+                Assert.Equal(status, response.StatusCode);
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                Assert.Equal(status == HttpStatusCode.Unauthorized ? "unauthenticated" : "forbidden", body.RootElement.GetProperty("error").GetString());
+                Assert.Single(body.RootElement.EnumerateObject());
+            }
+        }
         f.Client.DefaultRequestHeaders.Authorization = null;
         f.Client.DefaultRequestHeaders.Add("Cookie", f.BrowserCookie());
         Assert.Equal(HttpStatusCode.OK, (await f.Client.GetAsync("/browser-only")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await f.Client.GetAsync(Fixture.Path("activities"))).StatusCode);
+        await AssertReadsDenied(HttpStatusCode.Unauthorized);
         f.Client.DefaultRequestHeaders.Remove("Cookie");
         foreach (var authorization in new AuthenticationHeaderValue?[] { null, new("Bearer", "invalid") })
         {
             f.Client.DefaultRequestHeaders.Authorization = authorization;
-            Assert.Equal(HttpStatusCode.Unauthorized, (await f.Client.GetAsync(Fixture.Path("initiatives"))).StatusCode);
+            await AssertReadsDenied(HttpStatusCode.Unauthorized);
             Assert.Equal(HttpStatusCode.Unauthorized, (await f.Client.PostAsJsonAsync(Fixture.Path("activities"), new { planId = "plan-a", title = "x", initialEstimateHours = 1 })).StatusCode);
         }
         f.Authenticate();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await f.Client.GetAsync("http://localhost" + Fixture.Path("projects"))).StatusCode);
+        await AssertReadsDenied(HttpStatusCode.Unauthorized, http: true);
         await using (var db = await f.Factory.CreateDbContextAsync()) { (await db.People.SingleAsync(x => x.Id == 1)).IsActive = false; await db.SaveChangesAsync(); }
-        Assert.Equal(HttpStatusCode.Forbidden, (await f.Client.GetAsync(Fixture.Path("activities"))).StatusCode);
+        await AssertReadsDenied(HttpStatusCode.Forbidden);
+        await f.RestartAsync(config => config["Authentication:Jarvis:PersonId"] = "999");
+        await AssertReadsDenied(HttpStatusCode.Forbidden);
+        await f.RestartAsync(config => config["Authentication:Jarvis:Enabled"] = "false");
+        await AssertReadsDenied(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Missing_entity_details_return_not_found_and_do_not_create_records()
+    {
+        await using var f = await Fixture.CreateAsync(config => Fixture.ConfigurePlanning(config, "missing"));
+        var before = await f.PlanningSnapshot();
+        foreach (var collection in new[] { "initiatives", "projects", "activities" })
+        {
+            using var response = await f.Client.GetAsync(Fixture.Path(collection, 999));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("item_unavailable", body.RootElement.GetProperty("error").GetString());
+        }
+        Assert.Equal(before, await f.PlanningSnapshot());
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("disabled")]
+    [InlineData("enabled")]
+    public async Task Global_reads_do_not_authorize_creations_without_an_approved_creation_plan(string planning)
+    {
+        await using var f = await Fixture.CreateAsync(config =>
+        {
+            Fixture.ConfigurePlanning(config, planning);
+            if (planning != "enabled") return;
+            foreach (var name in new[] { "AllowCreateInitiatives", "AllowCreateProjects", "AllowCreateActivities", "AllowIndependentProjects", "AllowLooseActivities" })
+                config["Authentication:Jarvis:Planning:Plans:0:" + name] = "false";
+        });
+        var before = await f.PlanningSnapshot();
+        Assert.Equal(4, (await f.List("initiatives")).Length);
+        foreach (var plan in new[] { "plan-a", "not-an-approved-plan" })
+        foreach (var (collection, request) in new (string, object)[]
+        {
+            ("initiatives", new { planId = plan, name = "Denied" }),
+            ("projects", new { planId = plan, name = "Denied" }),
+            ("activities", new { planId = plan, title = "Denied", initialEstimateHours = 1 })
+        })
+            Assert.Equal(HttpStatusCode.Forbidden, (await f.Client.PostAsJsonAsync(Fixture.Path(collection), request)).StatusCode);
+        if (planning != "enabled")
+        {
+            var activity = await f.Get("activities", 1);
+            Assert.Equal(HttpStatusCode.Forbidden, (await f.Put("activities", activity, "/status", new { status = 1 })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await f.Client.GetAsync(Fixture.Path("activities", 1) + "/history")).StatusCode);
+        }
+        Assert.Equal(before, await f.PlanningSnapshot());
+    }
+
+    [Fact]
+    public async Task Global_read_visibility_does_not_widen_restricted_writes()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var before = await f.PlanningSnapshot();
+        foreach (var collection in new[] { "initiatives", "projects", "activities" })
+        {
+            var foreign = await f.Get(collection, 2);
+            Assert.Equal(HttpStatusCode.NotFound, (await f.Post(collection, foreign, "/advances", new { text = "Denied" })).StatusCode);
+        }
+        foreach (var (collection, id) in new[] { ("projects", 5), ("activities", 8) })
+        {
+            var outside = await f.Get(collection, id);
+            Assert.Equal(HttpStatusCode.Forbidden, (await f.Post(collection, outside, "/advances", new { text = "Denied" })).StatusCode);
+        }
+        var project = await f.Get("projects", 1);
+        Assert.Equal(HttpStatusCode.NotFound, (await f.Put("projects", project, "", new { name = "Denied", initiativeId = 2 })).StatusCode);
+        var activity = await f.Get("activities", 1);
+        Assert.Equal(HttpStatusCode.NotFound, (await f.Put("activities", activity, "", new { title = "Denied", projectId = 2 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await f.Put("activities", activity, "/dependencies", new { predecessorIds = new[] { 5 } })).StatusCode);
+        Assert.Equal(before, await f.PlanningSnapshot());
     }
 
     [Fact]
@@ -262,35 +371,73 @@ public sealed class JarvisPlanningApiTests
     }
 
     [Fact]
-    public async Task Reassignment_removes_access_and_prevents_history_relationship_leaks()
+    public async Task Reassignment_preserves_global_reads_but_prevents_restricted_history_and_writes()
     {
         await using var f = await Fixture.CreateAsync();
         var activity = await f.Get("activities", 1);
         await f.Approve(activity, "dependencies", new { predecessorIds = new[] { 5 } }, "dep");
         Assert.Equal(HttpStatusCode.OK, (await f.Put("activities", activity, "/dependencies", new { predecessorIds = new[] { 5 }, approvalId = "dep" })).StatusCode);
         await using (var db = await f.Factory.CreateDbContextAsync()) { (await db.Activities.SingleAsync(x => x.Id == 5)).PersonId = 2; await db.SaveChangesAsync(); }
-        Assert.Empty((await f.Get("activities", 1)).PredecessorIds);
+        Assert.Equal(new[] { 5 }, (await f.Get("activities", 1)).PredecessorIds);
         Assert.Empty((await f.Client.GetFromJsonAsync<PlanningHistoryDto[]>(Fixture.Path("activities", 1) + "/history"))!);
-        Assert.Equal(HttpStatusCode.NotFound, (await f.Client.GetAsync(Fixture.Path("activities", 5))).StatusCode);
-        Assert.DoesNotContain(await f.List("initiatives"), x => x.Id == 1);
+        Assert.Equal(5, (await f.Get("activities", 5)).Id);
+        Assert.Equal(HttpStatusCode.NotFound, (await f.Client.GetAsync(Fixture.Path("activities", 5) + "/history")).StatusCode);
+        Assert.Contains(await f.List("initiatives"), x => x.Id == 1);
+        Assert.Equal(HttpStatusCode.NotFound, (await f.Client.GetAsync(Fixture.Path("initiatives", 1) + "/history")).StatusCode);
         var fresh = await f.Get("activities", 1);
         Assert.Equal(HttpStatusCode.NotFound, (await f.Put("activities", fresh, "/status", new { status = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await f.Post("activities", await f.Get("activities", 5), "/advances", new { text = "Denied" })).StatusCode);
     }
 
     [Fact]
-    public async Task Planning_is_closed_by_default_and_cannot_change_fronts_configuration_or_existing_contract()
+    public async Task Global_reads_do_not_expand_history_or_front_access_and_preserve_existing_operations()
     {
         await using var f = await Fixture.CreateAsync();
-        Assert.Equal(HttpStatusCode.OK, (await f.Client.GetAsync(JarvisOpenFrontEndpoints.Prefix)).StatusCode);
-        var front = await f.Client.GetFromJsonAsync<OpenFrontDto[]>(JarvisOpenFrontEndpoints.Prefix);
-        Assert.Equal(1, Assert.Single(front!).Id);
-        Assert.Equal(HttpStatusCode.OK, (await f.Client.PutAsJsonAsync(JarvisOpenFrontEndpoints.Prefix + "/1/status", new { expectedRevision = 0, status = 1 })).StatusCode);
-        await f.RestartAsync(config => config.Remove("Authentication:Jarvis:Planning:Enabled"));
-        Assert.Equal(HttpStatusCode.Forbidden, (await f.Client.GetAsync(Fixture.Path("activities"))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await f.Client.GetAsync(JarvisOpenFrontEndpoints.Prefix)).StatusCode);
-        await using var db = await f.Factory.CreateDbContextAsync();
-        Assert.Single(await db.OpenFrontChanges.ToListAsync());
-        Assert.Empty(await db.JarvisPlanningChanges.ToListAsync());
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            db.OpenFronts.AddRange(new OpenFront { Id = 2, PersonId = 2, Title = "Other front" },
+                new OpenFront { Id = 3, PersonId = 1, Title = "Own but not granted" });
+            db.JarvisPlanningChanges.Add(new JarvisPlanningChange
+            {
+                EntityKind = "activity", EntityId = 2, PersonId = 2, Revision = 1, PlanId = "other-plan",
+                PlanApprovalReference = "Synthetic other approval", Operation = "advance", ConnectorId = "other-connector",
+                AtUtc = DateTimeOffset.UtcNow, NewValue = """{"kind":"activity","parentId":2,"children":[],"predecessors":[],"successors":[],"sessions":[]}"""
+            });
+            await db.SaveChangesAsync();
+        }
+        var activity = await f.Get("activities", 1);
+        Assert.Equal(HttpStatusCode.OK, (await f.Post("activities", activity, "/advances", new { text = "Own advance" })).StatusCode);
+        var ownHistory = await f.Client.GetFromJsonAsync<PlanningHistoryDto[]>(Fixture.Path("activities", 1) + "/history");
+        Assert.Equal("advance", Assert.Single(ownHistory!).Operation);
+        Assert.Equal(2, (await f.Get("activities", 2)).Id);
+        foreach (var (collection, ids) in new[] { ("initiatives", new[] { 2, 3, 4, 999 }), ("projects", new[] { 2, 4, 999 }), ("activities", new[] { 2, 6, 999 }) })
+        {
+            string? body = null;
+            foreach (var id in ids)
+            {
+                using var response = await f.Client.GetAsync(Fixture.Path(collection, id) + "/history");
+                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+                body ??= await response.Content.ReadAsStringAsync();
+                Assert.Equal(body, await response.Content.ReadAsStringAsync());
+            }
+        }
+        var prefix = JarvisOpenFrontEndpoints.Prefix;
+        Assert.Equal(1, Assert.Single((await f.Client.GetFromJsonAsync<OpenFrontDto[]>(prefix))!).Id);
+        Assert.Equal(HttpStatusCode.OK, (await f.Client.PutAsJsonAsync(prefix + "/1/status", new { expectedRevision = 0, status = 1 })).StatusCode);
+        await f.RestartAsync(config => Fixture.ConfigurePlanning(config, "missing"));
+        Assert.Equal(HttpStatusCode.OK, (await f.Client.GetAsync(Fixture.Path("activities"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await f.Client.GetAsync(Fixture.Path("activities", 1) + "/history")).StatusCode);
+        Assert.Equal(1, Assert.Single((await f.Client.GetFromJsonAsync<OpenFrontDto[]>(prefix))!).Id);
+        using var created = await f.Client.PostAsJsonAsync(prefix, new { title = "Allowed new front" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var newFront = (await created.Content.ReadFromJsonAsync<OpenFrontDto>())!;
+        Assert.Equal(HttpStatusCode.OK, (await f.Client.PutAsJsonAsync(prefix + $"/{newFront.Id}/status", new { expectedRevision = newFront.Revision, status = 1 })).StatusCode);
+        foreach (var id in new[] { 2, 3 })
+            Assert.Equal(HttpStatusCode.NotFound, (await f.Client.PutAsJsonAsync(prefix + $"/{id}/status", new { expectedRevision = 0, status = 1 })).StatusCode);
+        Assert.Equal(new[] { 1, newFront.Id }, (await f.Client.GetFromJsonAsync<OpenFrontDto[]>(prefix))!.Select(x => x.Id).Order());
+        await using var check = await f.Factory.CreateDbContextAsync();
+        Assert.Equal(3, await check.OpenFrontChanges.CountAsync());
+        Assert.Equal(2, await check.JarvisPlanningChanges.CountAsync());
     }
 
     [Fact]
@@ -363,11 +510,20 @@ public sealed class JarvisPlanningApiTests
             ["Authentication:Jarvis:Planning:Plans:0:AllowCreateActivities"] = "true", ["Authentication:Jarvis:Planning:Plans:0:AllowIndependentProjects"] = "true",
             ["Authentication:Jarvis:Planning:Plans:0:AllowLooseActivities"] = "true"
         };
-        public static async Task<Fixture> CreateAsync()
+        public static void ConfigurePlanning(Dictionary<string, string?> config, string mode)
+        {
+            if (mode == "enabled") return;
+            foreach (var key in config.Keys.Where(key => key.StartsWith("Authentication:Jarvis:Planning:", StringComparison.Ordinal)).ToArray())
+                config.Remove(key);
+            if (mode == "disabled") config["Authentication:Jarvis:Planning:Enabled"] = "false";
+        }
+        public static async Task<Fixture> CreateAsync(Action<Dictionary<string, string?>>? change = null)
         {
             var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
             var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
-            var f = new Fixture(connection, Configuration(token), token);
+            var configuration = Configuration(token);
+            change?.Invoke(configuration);
+            var f = new Fixture(connection, configuration, token);
             await f.StartAsync();
             await using var db = await f.Factory.CreateDbContextAsync();
             await db.Database.EnsureCreatedAsync();
@@ -408,6 +564,23 @@ public sealed class JarvisPlanningApiTests
             var options = app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("Cookies");
             var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim("PersonId", "1"), new Claim("auth_source", "google")], "Cookies"));
             return "RaceIT.PlanningTest=" + options.TicketDataFormat.Protect(new AuthenticationTicket(user, "Cookies"));
+        }
+        public async Task<string> PlanningSnapshot()
+        {
+            await using var db = await Factory.CreateDbContextAsync();
+            return JsonSerializer.Serialize(new
+            {
+                People = await db.People.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Initiatives = await db.Initiatives.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Projects = await db.Projects.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Activities = await db.Activities.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Dependencies = await db.ActivityDependencies.AsNoTracking().OrderBy(x => x.PredecessorId).ThenBy(x => x.SuccessorId).ToListAsync(),
+                States = await db.JarvisPlanningStates.AsNoTracking().OrderBy(x => x.EntityKind).ThenBy(x => x.EntityId).ToListAsync(),
+                History = await db.JarvisPlanningChanges.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Plans = await db.WeeklyPlans.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Blocks = await db.PlanBlocks.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Records = await db.WorkRecords.AsNoTracking().OrderBy(x => x.Id).ToListAsync()
+            });
         }
         public async Task<string> ProtectedSnapshot()
         {
