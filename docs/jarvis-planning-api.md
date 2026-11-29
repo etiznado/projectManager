@@ -1,16 +1,18 @@
 # API privada de planificación de Jarvis
 
-Extensión de la misma aplicación y autenticación Bearer HTTPS de [Frentes abiertos](jarvis-open-fronts-api.md), aprobada en [FEAT-019, issue #23](https://github.com/etiznado/projectManager/issues/23). Agrega iniciativas, proyectos y actividades propios. No cambia `/api/jarvis/v1/fronts`, sus permisos ni su contrato.
+Extensión de la misma aplicación y autenticación Bearer HTTPS de [Frentes abiertos](jarvis-open-fronts-api.md), aprobada inicialmente en [FEAT-019, issue #23](https://github.com/etiznado/projectManager/issues/23). Permite consultar iniciativas, proyectos y actividades de todos los usuarios con el conector existente, sin configuración adicional de lectura. Las escrituras y el historial conservan las restricciones aprobadas. No cambia `/api/jarvis/v1/fronts`, sus permisos ni su contrato.
 
 ## Requisito de esquema y activación
 
-El modelo incorpora exclusivamente las tablas auxiliares `JarvisPlanningStates` y `JarvisPlanningChanges`; las entidades de planificación existentes siguen siendo la fuente de sus campos originales. La migración `20261126150236_JarvisPlanningHistory` y su snapshot definen ese esquema adicional. Antes de habilitar la extensión, el operador debe comprobar el destino, obtener autorización para aplicar el esquema y verificar que ambas tablas estén disponibles. Una autorización para el fixture sintético local no permite intervenir otras bases ni producción. No hay migración, atribución masiva de propietarios ni semilla automática al arrancar.
+El modelo incorpora exclusivamente las tablas auxiliares `JarvisPlanningStates` y `JarvisPlanningChanges`; las entidades de planificación existentes siguen siendo la fuente de sus campos originales. La migración `20261126150236_JarvisPlanningHistory` y su snapshot definen ese esquema adicional. Antes de usar la extensión, el operador debe comprobar el destino, obtener autorización para aplicar el esquema y verificar su disponibilidad: las consultas de entidades requieren `JarvisPlanningStates`, y las escrituras y el historial requieren además `JarvisPlanningChanges`. Una autorización para el fixture sintético local no permite intervenir otras bases ni producción. No hay migración, atribución masiva de propietarios ni semilla automática al arrancar.
 
-El [perfil local privado](local-test.md) permite compartir un puerto HTTPS entre aplicación y API y carga la configuración de planificación del operador sin reemplazar la credencial ni los parámetros fijados del entorno. Su preflight rechaza la falta de las tablas requeridas cuando la extensión está habilitada; no crea ni repara la base. La extensión permanece cerrada cuando se omite su habilitación; las rutas de Frentes abiertos siguen usando su configuración propia. La verificación de SQL Server, la activación operativa y sus autorizaciones se registran en el issue y la evidencia de Codex o del PR, sin inferirlas de pruebas aisladas.
+El [perfil local privado](local-test.md) permite compartir un puerto HTTPS entre aplicación y API y carga la configuración opcional de escritura e historial del operador sin reemplazar la credencial ni los parámetros fijados del entorno. Su preflight rechaza la falta de `JarvisPlanningStates` y, si se habilitan las operaciones restringidas, también la de `JarvisPlanningChanges`; no crea ni repara la base. Las rutas de Frentes abiertos siguen usando su configuración propia. La verificación de SQL Server, la activación operativa y sus autorizaciones se registran en el issue y la evidencia de Codex o del PR, sin inferirlas de pruebas aisladas.
 
 ## Autorización del operador
 
-La autenticación usa exactamente el conector existente `Authentication:Jarvis`; no se emite otra credencial ni se crea una API de aprobaciones. La sección adicional `Authentication:Jarvis:Planning` se configura fuera del repositorio por un operador después de obtener la aprobación real de Edgar. Se carga una vez al resolver el servicio; cambiarla o revocarla requiere reiniciar la instancia bajo su autorización operativa. La API no puede crear esos permisos ni aceptar una declaración de aprobación del cliente.
+La autenticación usa exactamente el conector existente `Authentication:Jarvis`; no se emite otra credencial ni se crea una API de aprobaciones. Con el conector habilitado, un token válido por HTTPS y la persona configurada activa permiten consultar las colecciones y detalles de todas las iniciativas, proyectos y actividades, incluidos los ajenos y los no asignados a un plan. No se exige habilitar Planeación ni enumerar usuarios, proyectos, iniciativas o actividades para estas consultas. La lectura no concede permisos de escritura ni acceso global al historial.
+
+Jarvis debe presentar a Edgar lo que propone crear y esperar su aprobación antes de enviar cualquier alta. Este es un acuerdo operativo, no un permiso inferido de la lectura ni una nueva API de aprobación. La sección adicional `Authentication:Jarvis:Planning`, que gobierna las escrituras y el acceso restringido al historial, se configura fuera del repositorio por un operador después de obtener la aprobación real de Edgar. Se carga una vez al resolver el servicio; cambiarla o revocarla requiere reiniciar la instancia bajo su autorización operativa. La API no puede crear esos permisos ni aceptar una declaración de aprobación del cliente.
 
 Ejemplo **ilustrativo y sintético**, para combinar únicamente con una configuración privada válida del conector:
 
@@ -42,13 +44,13 @@ Ejemplo **ilustrativo y sintético**, para combinar únicamente con una configur
 }
 ```
 
-- `Enabled` omitido/false cierra todas las rutas de esta extensión, sin consultar sus tablas auxiliares. Una configuración habilitada inválida no concede acceso.
-- `OwnedInitiativeIds` atribuye explícitamente iniciativas existentes al propietario activo configurado del conector. Nunca se deduce esa atribución por tener un proyecto propio. Iniciativas con proyectos o actividades de otros responsables permanecen fuera de acceso, incluso si se incluyen aquí. La atribución de iniciativas existentes se revalida contra esta lista; las creadas legítimamente por esta extensión conservan su propietario en los metadatos.
-- Cada plan exige `Id` y `ApprovalReference` no vacíos. Los arreglos de IDs contienen positivos únicos. Una raíz autorizada incluye sus descendientes propios; los elementos creados quedan ligados persistentemente a ese plan. Tener permiso de lectura de un elemento propio no implica permiso de escritura: la escritura exige pertenecer al plan seleccionado.
+- `Enabled` omitido/false cierra las escrituras y el historial, no las consultas globales de entidades. Una configuración explícitamente habilitada e inválida se sigue rechazando.
+- `OwnedInitiativeIds` atribuye explícitamente iniciativas existentes al propietario activo configurado del conector para las operaciones restringidas. Nunca se deduce esa atribución por tener un proyecto propio. Iniciativas con proyectos o actividades de otros responsables permanecen fuera de ese acceso restringido, incluso si se incluyen aquí. La atribución de iniciativas existentes se revalida contra esta lista; las creadas legítimamente por esta extensión conservan su propietario en los metadatos.
+- Cada plan exige `Id` y `ApprovalReference` no vacíos. Los arreglos de IDs contienen positivos únicos. Una raíz autorizada incluye sus descendientes propios; los elementos creados quedan ligados persistentemente a ese plan. La lectura de un elemento no implica permiso de escritura: la escritura exige pertenecer al plan seleccionado y cumplir los límites de propiedad.
 - Cada permiso de alta es explícito por tipo. Además, proyectos independientes y actividades sueltas requieren sus flags específicos. Un plan puede autorizar raíces existentes sin permitir altas. En una reasociación deben estar autorizados origen, destino y contexto pertinente; no se crea una copia del trabajo.
 - El servidor fija el propietario. No se aceptan `personId`, grants, `approved`, `approvedBy`, `planApproved` ni campos fuera del contrato en una solicitud.
 
-La lectura muestra solo trabajo propio. Un proyecto propio puede mostrarse con padre nulo si la iniciativa no es accesible; esto no concede permiso de modificar ese contexto. Se rechazan escrituras que afecten agregados compartidos, un contexto ajeno o trabajo fuera del plan. Las dependencias de salida solo incluyen IDs accesibles. El historial de una entidad reasignada deja de estar disponible; también se omiten eventos cuyas instantáneas revelarían relaciones que ahora son ajenas. Los eventos almacenados se conservan.
+Las consultas globales de entidades muestran las relaciones padre y las predecesoras persistidas entre los elementos existentes, incluso cuando corresponden a distintos responsables. Las operaciones de escritura conservan sus controles y proyección de respuesta restringidos: se rechazan escrituras que afecten agregados compartidos, un contexto ajeno o trabajo fuera del plan. El historial de una entidad reasignada deja de estar disponible; también se omiten eventos cuyas instantáneas revelarían relaciones que ahora son ajenas. Los eventos almacenados se conservan.
 
 ## Rutas y contratos
 
@@ -64,8 +66,8 @@ Prefijo común `/api/jarvis/v1`. Se rechazan propiedades JSON adicionales. Los c
 
 | Método y ruta | Cuerpo además de las precondiciones | Resultado |
 | --- | --- | --- |
-| `GET /initiatives`, `/projects`, `/activities` | Ninguno | 200, colección propia por ID |
-| `GET /{collection}/{id}` | Ninguno | 200, detalle propio |
+| `GET /initiatives`, `/projects`, `/activities` | Ninguno | 200, colección global ordenada por ID |
+| `GET /{collection}/{id}` | Ninguno | 200, detalle de cualquier entidad existente |
 | `GET /{collection}/{id}/history` | Ninguno | 200, eventos propios accesibles por revisión |
 | `POST /initiatives` | Sin precondiciones; `planId`, `name`, `description?`, `targetDate?` | 201, iniciativa nueva |
 | `POST /projects` | Sin precondiciones; `planId`, `name`, `initiativeId?`, `targetDate?` | 201, proyecto nuevo |
@@ -116,8 +118,8 @@ Entidad, metadatos, evento y consumo de aprobación se guardan juntos. Cada even
 | --- | --- |
 | 400 | Campo desconocido, datos inválidos, horas iniciales inválidas, autorreferencia o ciclo |
 | 401 | Autenticación privada ausente/inválida, cookie sin Bearer, API del conector deshabilitada o transporte no HTTPS |
-| 403 | Extensión cerrada, propietario inactivo, plan o aprobación no autorizados |
-| 404 | Elemento inexistente/no disponible/ajeno, con respuesta indistinguible |
+| 403 | Persona del conector inactiva/no disponible, escritura o historial deshabilitado, plan o aprobación no autorizados |
+| 404 | Entidad inexistente; en escrituras e historial, también elemento no disponible/ajeno, con respuesta indistinguible |
 | 405 | Método no expuesto, incluido DELETE |
 | 409 | Revisión o fingerprint obsoletos, o conflicto de concurrencia |
 | 503 | Fallo de persistencia/lectura sin detalles internos |

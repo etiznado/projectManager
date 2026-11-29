@@ -167,11 +167,11 @@ public sealed class LocalTestProfile
                 throw new InvalidOperationException(Invalid);
             _ = await db.OpenFrontChanges.AsNoTracking().Take(1).ToListAsync();
             _ = await db.OpenFronts.AsNoTracking().Where(x => x.PersonId == settings.PersonId).Take(1).ToListAsync();
+            // The approved profile enables the connector, so global entity reads
+            // need these states even when restricted planning operations are off.
+            _ = await db.JarvisPlanningStates.AsNoTracking().Take(1).ToListAsync();
             if (services.GetRequiredService<JarvisPlanningAccess>().Enabled)
-            {
-                _ = await db.JarvisPlanningStates.AsNoTracking().Take(1).ToListAsync();
                 _ = await db.JarvisPlanningChanges.AsNoTracking().Take(1).ToListAsync();
-            }
             var certificate = services.GetRequiredService<X509Certificate2>();
             await File.WriteAllTextAsync(settings.PublicCertificatePath, certificate.ExportCertificatePem());
         }
