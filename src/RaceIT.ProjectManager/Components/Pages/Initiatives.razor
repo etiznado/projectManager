@@ -8,8 +8,12 @@
 <PageTitle>Initiatives | RaceIT</PageTitle>
 <div class="initiative-workspace" @ref="workspace">
     <header class="delivery-toolbar">
-        <h1 tabindex="-1">Initiatives <span class="initiative-count"><span aria-hidden="true">·</span> @initiatives.Count</span></h1>
+        <h1 tabindex="-1">Initiatives <span class="initiative-count"><span aria-hidden="true">·</span> @visibleInitiatives.Count</span></h1>
         <div class="delivery-actions">
+            <select class="initiative-filter" aria-label="Filtrar iniciativas" @bind="filter" @bind:after="UpdateVisibleInitiatives">
+                <option value="@InitiativeFilter.All">Todas</option>
+                <option value="@InitiativeFilter.InProgress">En marcha</option>
+            </select>
             @if (lastUpdate is not null) { <span class="updated">Actualizado @lastUpdate.Value.ToString("HH:mm:ss")</span> }
             <button type="button" class="secondary fullscreen-toggle" data-fullscreen="false" aria-label="Entrar en pantalla completa" title="Entrar en pantalla completa" aria-pressed="false">
                 <svg class="fullscreen-expand" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3H3v6M15 3h6v6M3 15v6h6M21 15v6h-6" /></svg>
@@ -19,13 +23,16 @@
     </header>
     @if (error is not null) { <p role="alert">@error</p><button class="secondary" @onclick="Refresh">Reintentar</button> }
     @if (!loaded && error is null) { <p class="muted" role="status">Cargando iniciativas…</p> }
-    else if (loaded && initiatives.Count == 0) { <p class="empty-deliveries">Sin entregas en marcha en tus iniciativas.</p> }
-    else if (initiatives.Count > 0)
+    else if (loaded && visibleInitiatives.Count == 0)
+    {
+        <p class="empty-deliveries" role="status">@(filter == InitiativeFilter.InProgress ? "No hay iniciativas en marcha." : "No hay iniciativas para mostrar.")</p>
+    }
+    else if (visibleInitiatives.Count > 0)
     {
         <div class="delivery-carousel" aria-label="Iniciativas">
             <button class="carousel-arrow previous" aria-label="Ver iniciativas anteriores" @onclick="() => Scroll(-1)">‹</button>
             <div class="initiative-track">
-                @foreach (var initiative in initiatives)
+                @foreach (var initiative in visibleInitiatives)
                 {
                     <button @key="initiative.Id" id="initiative-@initiative.Id" class="initiative-card @(initiative.Id == selectedId ? "selected" : "")"
                             aria-pressed="@(initiative.Id == selectedId ? "true" : "false")" aria-controls="initiative-detail" @onclick="() => Select(initiative.Id)">
@@ -45,6 +52,10 @@
         {
             <span class="selection-link" aria-hidden="true"></span>
             <section id="initiative-detail" class="initiative-detail @(selected.Projects.Count == 1 ? "single-project" : "")" aria-label="Proyectos de la iniciativa seleccionada">
+                @if (selected.Projects.Count == 0)
+                {
+                    <p class="muted">Sin proyectos visibles en marcha.</p>
+                }
                 @foreach (var project in selected.Projects)
                 {
                     @ProjectContent(project)
@@ -89,8 +100,10 @@
 
 @code {
     private IReadOnlyList<DeliveryInitiative> initiatives = [];
+    private IReadOnlyList<DeliveryInitiative> visibleInitiatives = [];
+    private InitiativeFilter filter;
     private int? selectedId;
-    private DeliveryInitiative? Selected => initiatives.FirstOrDefault(initiative => initiative.Id == selectedId);
+    private DeliveryInitiative? Selected => visibleInitiatives.FirstOrDefault(initiative => initiative.Id == selectedId);
     private DeliveryProject? editingProject;
     private DateInput dateInput = new();
     private DateField editingField;
@@ -132,11 +145,23 @@
         var result = await Service.GetAsync(stop.Token);
         if (disposed) return;
         initiatives = result;
-        if (!initiatives.Any(initiative => initiative.Id == selectedId)) selectedId = initiatives.FirstOrDefault()?.Id;
+        UpdateVisibleInitiatives();
         loaded = true;
         lastUpdate = DateTime.Now;
         error = null;
     }
+
+    private void UpdateVisibleInitiatives()
+    {
+        visibleInitiatives = filter == InitiativeFilter.InProgress
+            ? initiatives.Where(initiative => initiative.Projects.Count > 0).ToArray()
+            : initiatives;
+
+        if (Selected is null)
+            selectedId = visibleInitiatives.FirstOrDefault()?.Id;
+    }
+
+    private enum InitiativeFilter { All, InProgress }
 
     private async Task RunTimer()
     {

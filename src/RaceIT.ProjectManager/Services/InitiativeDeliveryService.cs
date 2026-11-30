@@ -22,8 +22,13 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         if (user.Identity?.IsAuthenticated != true || personId is null)
             throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var initiatives = await db.Initiatives.AsNoTracking()
+            .Where(initiative => !db.JarvisPlanningStates.Any(state =>
+                state.EntityKind == "initiative" && state.EntityId == initiative.Id && state.IsClosed))
+            .Select(initiative => new { initiative.Id, initiative.Name, initiative.TargetDate })
+            .ToListAsync(cancellationToken);
         // Preserve the personal panorama, including for an administrator.
-        var projects = await db.Projects.AsNoTracking().Include(project => project.Initiative)
+        var projects = await db.Projects.AsNoTracking()
             .Where(project => project.PersonId == personId && project.InitiativeId != null)
             .OrderBy(project => project.Name).ThenBy(project => project.Id).ToListAsync(cancellationToken);
         var projectIds = projects.Select(project => project.Id).ToArray();
@@ -34,24 +39,19 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         var workedIds = (await db.WorkRecords.AsNoTracking()
             .Where(record => activityIds.Contains(record.ActivityId) && record.Hours > 0)
             .Select(record => record.ActivityId).Distinct().ToListAsync(cancellationToken)).ToHashSet();
-        var initiativeIds = projects.Select(project => project.InitiativeId!.Value).Distinct().ToArray();
-        var closures = await db.JarvisPlanningStates.AsNoTracking().Where(state => state.IsClosed &&
-            (state.EntityKind == "project" && projectIds.Contains(state.EntityId) ||
-             state.EntityKind == "initiative" && initiativeIds.Contains(state.EntityId)))
-            .Select(state => new { state.EntityKind, state.EntityId }).ToListAsync(cancellationToken);
-        var closedProjects = closures.Where(state => state.EntityKind == "project").Select(state => state.EntityId).ToHashSet();
-        var closedInitiatives = closures.Where(state => state.EntityKind == "initiative").Select(state => state.EntityId).ToHashSet();
+        var closedProjects = (await db.JarvisPlanningStates.AsNoTracking()
+            .Where(state => state.IsClosed && state.EntityKind == "project" && projectIds.Contains(state.EntityId))
+            .Select(state => state.EntityId).ToListAsync(cancellationToken)).ToHashSet();
         var byProject = activities.ToLookup(activity => activity.ProjectId!.Value);
-        var active = projects.Where(project => !closedProjects.Contains(project.Id) && !closedInitiatives.Contains(project.InitiativeId!.Value) &&
+        var activeByInitiative = projects.Where(project => !closedProjects.Contains(project.Id) &&
             InitiativeDeliveryRules.IsInProgress(byProject[project.Id].Select(activity => activity.Status).ToArray(),
-                byProject[project.Id].Any(activity => workedIds.Contains(activity.Id))));
+                byProject[project.Id].Any(activity => workedIds.Contains(activity.Id))))
+            .ToLookup(project => project.InitiativeId!.Value);
         var today = DateOnly.FromDateTime(DateTime.Today);
-        return active.GroupBy(project => project.InitiativeId!.Value)
-            .OrderBy(group => group.First().Initiative!.Name).ThenBy(group => group.Key)
-            .Select(group =>
+        return initiatives.OrderBy(initiative => initiative.Name).ThenBy(initiative => initiative.Id)
+            .Select(initiative =>
             {
-                var initiative = group.First().Initiative!;
-                var rows = group.Select(project => new DeliveryProject(project.Id, project.Name, project.TargetDate, project.EstimatedDate,
+                var rows = activeByInitiative[initiative.Id].Select(project => new DeliveryProject(project.Id, project.Name, project.TargetDate, project.EstimatedDate,
                     byProject[project.Id].Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status)).ToArray())).ToArray();
                 return new DeliveryInitiative(initiative.Id, initiative.Name,
                     InitiativeDeliveryRules.Evaluate(today, initiative.TargetDate, rows.Select(row => (row.AgreedDate, row.EstimatedDate)).ToArray()), rows);
