@@ -17,7 +17,7 @@
             <option value="@PlanningMode.ByDeliverables">Por entregas</option>
         </InputSelect>
     </label>
-    <label>Bolsa semanal (horas)<InputNumber @bind-Value="input.WeeklyCapacityHours" min="0" step="0.01" /></label>
+    <label>Bolsa semanal (horas)<InputNumber @bind-Value="input.WeeklyCapacityHours" ParsingErrorMessage="Captura un número válido." min="0" step="0.01" /></label>
     <WorkdayEditor Workdays="input.Workdays" WeeklyCapacityHours="input.WeeklyCapacityHours" />
     @if (ExistingPerson is not null) { <p class="muted">Los cambios de rol se reflejan al volver a iniciar sesión.</p> }
     <div class="form-actions">

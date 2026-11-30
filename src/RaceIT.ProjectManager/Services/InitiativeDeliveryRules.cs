@@ -3,12 +3,29 @@ using RaceIT.ProjectManager.Domain;
 namespace RaceIT.ProjectManager.Services;
 
 public enum DeliveryState { OnTime, AtRisk, Overdue, Undated }
+public enum DeliveryProjectStatus { Pending, InProgress, Completed }
 
 public static class InitiativeDeliveryRules
 {
     public static bool IsInProgress(IReadOnlyCollection<ActivityStatus> statuses, bool hasRecordedWork) =>
         statuses.Any(status => status != ActivityStatus.Completed) &&
         (hasRecordedWork || statuses.Any(status => status is ActivityStatus.InProgress or ActivityStatus.Completed));
+
+    public static DeliveryProjectStatus ProjectStatus(IReadOnlyCollection<ActivityStatus> statuses, bool hasRecordedWork)
+    {
+        if (IsInProgress(statuses, hasRecordedWork))
+            return DeliveryProjectStatus.InProgress;
+        return statuses.Count > 0 && statuses.All(status => status == ActivityStatus.Completed)
+            ? DeliveryProjectStatus.Completed
+            : DeliveryProjectStatus.Pending;
+    }
+
+    public static string Label(DeliveryProjectStatus status) => status switch
+    {
+        DeliveryProjectStatus.InProgress => "En marcha",
+        DeliveryProjectStatus.Completed => "Terminado",
+        _ => "Pendiente"
+    };
 
     public static int? DelayDays(DateOnly? agreed, DateOnly? estimated) =>
         agreed is DateOnly a && estimated is DateOnly e && e > a ? e.DayNumber - a.DayNumber : null;

@@ -5,15 +5,26 @@
 @inject ProjectService Projects
 @inject IJSRuntime JS
 
-<PageTitle>Initiatives | RaceIT</PageTitle>
+<PageTitle>Iniciativas | RaceIT</PageTitle>
 <div class="initiative-workspace" @ref="workspace">
     <header class="delivery-toolbar">
-        <h1 tabindex="-1">Initiatives <span class="initiative-count"><span aria-hidden="true">·</span> @visibleInitiatives.Count</span></h1>
+        <div class="delivery-heading">
+            <h1 tabindex="-1">Iniciativas <span class="initiative-count"><span aria-hidden="true">·</span> @(visibleInitiatives.Count(initiative => initiative.Id != DeliveryInitiative.UnassignedGroupId))</span></h1>
+            @if (filter == InitiativeFilter.All && visibleInitiatives.Count > 0)
+            {
+                <button type="button" class="secondary delivery-control" @onclick="TogglePlan">
+                    <span class="plan-global-icon @(PlanExpanded ? "expanded" : "")" aria-hidden="true"></span>
+                    @(PlanExpanded ? "Colapsar todo" : "Expandir todo")
+                </button>
+            }
+        </div>
         <div class="delivery-actions">
-            <select class="initiative-filter" aria-label="Filtrar iniciativas" @bind="filter" @bind:after="UpdateVisibleInitiatives">
-                <option value="@InitiativeFilter.All">Todas</option>
-                <option value="@InitiativeFilter.InProgress">En marcha</option>
-            </select>
+            <button type="button" class="secondary delivery-control initiative-filter" aria-pressed="@(filter == InitiativeFilter.InProgress ? "true" : "false")"
+                    aria-label="@(filter == InitiativeFilter.All ? "Vista actual: Todas. Cambiar a En marcha" : "Vista actual: En marcha. Cambiar a Todas")"
+                    @onclick="ToggleFilter">
+                @(filter == InitiativeFilter.All ? "Todas" : "En marcha")
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4" /></svg>
+            </button>
             @if (lastUpdate is not null) { <span class="updated">Actualizado @lastUpdate.Value.ToString("HH:mm:ss")</span> }
             <button type="button" class="secondary fullscreen-toggle" data-fullscreen="false" aria-label="Entrar en pantalla completa" title="Entrar en pantalla completa" aria-pressed="false">
                 <svg class="fullscreen-expand" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3H3v6M15 3h6v6M3 15v6h6M21 15v6h-6" /></svg>
@@ -26,6 +37,68 @@
     else if (loaded && visibleInitiatives.Count == 0)
     {
         <p class="empty-deliveries" role="status">@(filter == InitiativeFilter.InProgress ? "No hay iniciativas en marcha." : "No hay iniciativas para mostrar.")</p>
+    }
+    else if (loaded && filter == InitiativeFilter.All)
+    {
+        <div class="initiative-plan">
+            @foreach (var initiative in visibleInitiatives)
+            {
+                var initiativeExpanded = expandedInitiativeIds.Contains(initiative.Id);
+                <article @key="initiative.Id" class="initiative-plan-card" aria-labelledby="plan-initiative-@initiative.Id">
+                    <h2 id="plan-initiative-@initiative.Id">
+                        <button type="button" class="plan-initiative-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")"
+                                aria-controls="plan-projects-@initiative.Id" @onclick="() => ToggleExpansion(expandedInitiativeIds, initiative.Id)">
+                            <span class="plan-chevron" aria-hidden="true"></span>
+                            <span>@initiative.Name</span>
+                        </button>
+                    </h2>
+                    <div id="plan-projects-@initiative.Id" hidden="@(!initiativeExpanded)">
+                        @if (initiativeExpanded)
+                        {
+                            @if (initiative.VisibleProjects.Count == 0)
+                            {
+                                <p class="muted plan-empty">Sin proyectos visibles.</p>
+                            }
+                            @foreach (var project in initiative.VisibleProjects)
+                            {
+                                var expanded = expandedProjectIds.Contains(project.Id);
+                                <div class="plan-project" @key="project.Id">
+                                    <button type="button" class="plan-project-toggle" aria-expanded="@(expanded ? "true" : "false")"
+                                            aria-controls="plan-activities-@project.Id" @onclick="() => ToggleExpansion(expandedProjectIds, project.Id)">
+                                        <span class="plan-chevron" aria-hidden="true"></span>
+                                        <span class="plan-project-heading">
+                                            <span class="plan-project-name">@project.Name</span>
+                                            @if (project.AgreedDate is DateOnly agreed)
+                                            {
+                                                <time class="plan-project-date" datetime="@agreed.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)"
+                                                      title="Fecha acordada">@FullDate(agreed)</time>
+                                            }
+                                        </span>
+                                        <span class="plan-project-meta">
+                                            <span class="plan-project-status @project.Status.ToString().ToLowerInvariant()">@InitiativeDeliveryRules.Label(project.Status)</span>
+                                            <span class="plan-project-count">@project.Activities.Count @(project.Activities.Count == 1 ? "actividad" : "actividades")</span>
+                                        </span>
+                                    </button>
+                                    <div class="plan-project-details" id="plan-activities-@project.Id" hidden="@(!expanded)">
+                                        @if (expanded)
+                                        {
+                                            @if (project.Activities.Count == 0)
+                                            {
+                                                <p class="muted plan-empty">Sin actividades.</p>
+                                            }
+                                            else
+                                            {
+                                                @ActivityList(project.Activities)
+                                            }
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
+                </article>
+            }
+        </div>
     }
     else if (visibleInitiatives.Count > 0)
     {
@@ -86,7 +159,7 @@
                     @if (modalError is not null) { <p role="alert">@modalError</p> }
                     <EditForm Model="dateInput" OnValidSubmit="SaveDate" FormName="delivery-date">
                         <DataAnnotationsValidator /><ValidationSummary />
-                        <label>@DateTitle (opcional)<InputDate @bind-Value="dateInput.Date" class="calendar-date" disabled="@saving" /></label>
+                        <label>@DateTitle (opcional)<InputDate @bind-Value="dateInput.Date" ParsingErrorMessage="Captura una fecha válida." class="calendar-date" disabled="@saving" /></label>
                         <div class="form-actions">
                             <button type="submit" disabled="@saving">@(saving ? "Guardando…" : "Guardar")</button>
                             <button type="button" class="secondary" disabled="@saving" @onclick="CloseDate">Cancelar</button>
@@ -101,6 +174,8 @@
 @code {
     private IReadOnlyList<DeliveryInitiative> initiatives = [];
     private IReadOnlyList<DeliveryInitiative> visibleInitiatives = [];
+    private readonly HashSet<int> expandedInitiativeIds = [];
+    private readonly HashSet<int> expandedProjectIds = [];
     private InitiativeFilter filter;
     private int? selectedId;
     private DeliveryInitiative? Selected => visibleInitiatives.FirstOrDefault(initiative => initiative.Id == selectedId);
@@ -145,10 +220,18 @@
         var result = await Service.GetAsync(stop.Token);
         if (disposed) return;
         initiatives = result;
+        expandedInitiativeIds.IntersectWith(initiatives.Select(initiative => initiative.Id));
+        expandedProjectIds.IntersectWith(initiatives.SelectMany(initiative => initiative.VisibleProjects).Select(project => project.Id));
         UpdateVisibleInitiatives();
         loaded = true;
         lastUpdate = DateTime.Now;
         error = null;
+    }
+
+    private void ToggleFilter()
+    {
+        filter = filter == InitiativeFilter.All ? InitiativeFilter.InProgress : InitiativeFilter.All;
+        UpdateVisibleInitiatives();
     }
 
     private void UpdateVisibleInitiatives()
@@ -157,8 +240,31 @@
             ? initiatives.Where(initiative => initiative.Projects.Count > 0).ToArray()
             : initiatives;
 
-        if (Selected is null)
+        if (filter == InitiativeFilter.InProgress && Selected is null)
             selectedId = visibleInitiatives.FirstOrDefault()?.Id;
+    }
+
+    private bool PlanExpanded => visibleInitiatives.All(initiative =>
+        expandedInitiativeIds.Contains(initiative.Id) &&
+        initiative.VisibleProjects.All(project => expandedProjectIds.Contains(project.Id)));
+
+    private void TogglePlan()
+    {
+        if (PlanExpanded)
+        {
+            expandedInitiativeIds.Clear();
+            expandedProjectIds.Clear();
+            return;
+        }
+
+        expandedInitiativeIds.UnionWith(visibleInitiatives.Select(initiative => initiative.Id));
+        expandedProjectIds.UnionWith(visibleInitiatives.SelectMany(initiative => initiative.VisibleProjects).Select(project => project.Id));
+    }
+
+    private static void ToggleExpansion(HashSet<int> expandedIds, int id)
+    {
+        if (!expandedIds.Remove(id))
+            expandedIds.Add(id);
     }
 
     private enum InitiativeFilter { All, InProgress }
@@ -252,11 +358,13 @@
                 @if (project.DelayDays is int days) { <span class="delivery-delay">+@days @(days == 1 ? "día" : "días")</span> }
             </div>
         </div>
-        <div class="delivery-activities" aria-label="Actividades">
-            @foreach (var activity in project.Activities)
-            {
-                <span class="delivery-activity @activity.Status.ToString().ToLowerInvariant()" title="@ActivityLabel(activity.Status)">@activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span></span>
-            }
-        </div>
+        @ActivityList(project.Activities)
     </article>;
+
+    private RenderFragment ActivityList(IReadOnlyList<DeliveryActivity> activities) => @<div class="delivery-activities" aria-label="Actividades">
+        @foreach (var activity in activities)
+        {
+            <span class="delivery-activity @activity.Status.ToString().ToLowerInvariant()" title="@ActivityLabel(activity.Status)">@activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span></span>
+        }
+    </div>;
 }

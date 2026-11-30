@@ -15,7 +15,7 @@
 <div class="week-toolbar">
 <div class="week-nav">
     <button class="secondary" disabled="@(savingDrop || generatingTemplate)" @onclick="PrevWeek">← Anterior</button>
-    <strong>@weekStart.ToString("ddd d MMM") – @weekStart.AddDays(6).ToString("ddd d MMM yyyy")</strong>
+    <strong>@weekStart.ToString("ddd d MMM", SpanishCulture) – @weekStart.AddDays(6).ToString("ddd d MMM yyyy", SpanishCulture)</strong>
     <button class="secondary" disabled="@(savingDrop || generatingTemplate)" @onclick="NextWeek">Siguiente →</button>
     <button class="secondary" disabled="@(savingDrop || generatingTemplate)" @onclick="ThisWeek">Esta semana</button>
 </div>
@@ -96,7 +96,7 @@
                 <div class="schedule-days">
                     @foreach (var day in workingDays)
                     {
-                        <div class="schedule-day" style="width:@Pct(1, workingDays.Count)%"><strong>@day.Date.ToString("ddd d")</strong><span>@Format(day.WorkingHours)</span></div>
+                        <div class="schedule-day" style="width:@Pct(1, workingDays.Count)%"><strong>@day.Date.ToString("ddd d", SpanishCulture)</strong><span>@Format(day.WorkingHours)</span></div>
                     }
                 </div>
                 @foreach (var activityRow in activityRows)
@@ -173,7 +173,7 @@
         </select>
     </label>
     <label>Nombre de la carrera<InputText @bind-Value="raceName" disabled="@generatingTemplate" /></label>
-    <label>Año<InputNumber @bind-Value="raceYear" disabled="@generatingTemplate" /></label>
+    <label>Año<InputNumber @bind-Value="raceYear" ParsingErrorMessage="Captura un número válido." disabled="@generatingTemplate" /></label>
     <p class="muted">El reparto de la plantilla quedará preparado en el pool para la semana seleccionada. Arrastra la actividad para incorporarla al calendario.</p>
     <button disabled="@(generatingTemplate || savingDrop)" @onclick="GenerateAsync">@(generatingTemplate ? "Creando…" : "Crear actividades")</button>
 </section>
@@ -256,7 +256,7 @@
                         {
                             <EditForm Model="blockHoursInput" OnValidSubmit="SaveBlockHoursAsync" FormName="block-hours">
                                 <DataAnnotationsValidator /><ValidationSummary />
-                                <label>Horas (máximo @Format(blockHoursInput.MaxHours) pendientes)<InputNumber @bind-Value="blockHoursInput.Hours" step="0.25" max="@Num(blockHoursInput.MaxHours)" /></label>
+                                <label>Horas (máximo @Format(blockHoursInput.MaxHours) pendientes)<InputNumber @bind-Value="blockHoursInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" max="@Num(blockHoursInput.MaxHours)" /></label>
                                 <div class="form-actions">
                                     <button type="submit">Guardar horas</button>
                                     <button type="button" class="secondary" @onclick="() => showBlockHours = false">Cancelar</button>
@@ -282,7 +282,7 @@
                             @for (var i = 0; i < 7; i++)
                             {
                                 var date = weekStart.AddDays(i);
-                                <label><input type="checkbox" checked="@distributionDates.Contains(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d")</label>
+                                <label><input type="checkbox" checked="@distributionDates.Contains(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d", SpanishCulture)</label>
                             }
                         </div>
                         <label>Horas por día (0.25 h = 15 min)<InputNumber @bind-Value="distributionInput.Hours" step="0.01" min="0.01" ParsingErrorMessage="La duración debe ser un número válido." /></label>
@@ -298,7 +298,7 @@
                 {
                     <EditForm Model="manualInput" OnValidSubmit="RecordManualAsync" FormName="manual-time">
                         <DataAnnotationsValidator /><ValidationSummary />
-                        <label>Horas<InputNumber @bind-Value="manualInput.Hours" step="0.25" /></label>
+                        <label>Horas<InputNumber @bind-Value="manualInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" /></label>
                         <label>Nota (opcional)<InputText @bind-Value="manualInput.Note" /></label>
                         <button type="submit">Guardar tiempo</button>
                     </EditForm>
@@ -332,6 +332,7 @@
 }
 
 @code {
+    private static readonly System.Globalization.CultureInfo SpanishCulture = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
     private sealed class BlockVm { public int BlockId; public int ActivityId; public string Title = ""; public string? ProjectName; public decimal Hours; public decimal Progress; public decimal StartOffset; public decimal EndOffset; public decimal LeftPercent; public decimal SpanPercent; public decimal OverflowHours; public DateOnly? ScheduledDate; public IReadOnlyList<WeekBarSegment> Segments = []; public ActivityStatus Status; public bool HasOpenSession; public ElementReference DropElement; public int Lane; }
     private sealed record ActivityRowVm(int ActivityId, IReadOnlyList<BlockVm> Blocks, int LaneCount);
     private sealed class DistributionInput { public decimal Hours { get; set; } = 0.25m; }
@@ -516,7 +517,7 @@
     private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count)) + " minmax(44px, 1fr);";
 
     private static string LaneTop(BlockVm block) => $"calc(5px + {Num(block.Lane + .5m)} * 2.4rem)";
-    private string BlockDescription(BlockVm block) => block.ScheduledDate is DateOnly date ? date.ToString("ddd d")
+    private string BlockDescription(BlockVm block) => block.ScheduledDate is DateOnly date ? date.ToString("ddd d", SpanishCulture)
         : $"Bloque {blocks.Where(b => b.ActivityId == block.ActivityId && b.ScheduledDate is null).TakeWhile(b => b.BlockId != block.BlockId).Count() + 1}";
     private string BlockLabel(BlockVm block) => $"{block.Title} · {BlockDescription(block)} · {Format(block.Hours)} planeadas";
 

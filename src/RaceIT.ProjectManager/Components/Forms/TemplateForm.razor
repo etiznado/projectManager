@@ -16,7 +16,7 @@
     {
         <div @key="item" class="template-item-editor">
             <label>Título<InputText @bind-Value="item.Title" /></label>
-            <label>Horas estimadas<InputNumber @bind-Value="item.EstimatedHours" step="0.25" /></label>
+            <label>Horas estimadas<InputNumber @bind-Value="item.EstimatedHours" ParsingErrorMessage="Captura un número válido." step="0.25" /></label>
             <button type="button" class="secondary" disabled="@(saving || input.Items.Count == 1)" @onclick="() => RemoveItem(item)">Quitar</button>
             <div class="template-distribution">
                 <label class="distribution-toggle"><InputCheckbox @bind-Value="item.HasDistribution" disabled="@saving" /> Repartir en días de la semana</label>
@@ -31,7 +31,7 @@
                                 <label><input type="checkbox" checked="@((item.DistributionDaysMask & (1 << selectedDay)) != 0)" @onchange="e => SetDay(item, selectedDay, e)" /> @DayNames[selectedDay]</label>
                             }
                         </div>
-                        <label>Horas por día<InputNumber @bind-Value="item.DistributionHoursPerDay" step="0.25" /></label>
+                        <label>Horas por día<InputNumber @bind-Value="item.DistributionHoursPerDay" ParsingErrorMessage="Captura un número válido." step="0.25" /></label>
                         <strong>Total del reparto: @DistributionTotalText(item)</strong>
                     </fieldset>
                 }

@@ -5,7 +5,7 @@
     <DataAnnotationsValidator /><ValidationSummary />
     <label>Nombre<InputText @bind-Value="input.Name" /></label>
     <label>Descripción<InputTextArea @bind-Value="input.Description" /></label>
-    <label>Fecha meta (opcional)<InputDate @bind-Value="input.TargetDate" class="calendar-date" /></label>
+    <label>Fecha meta (opcional)<InputDate @bind-Value="input.TargetDate" ParsingErrorMessage="Captura una fecha válida." class="calendar-date" /></label>
     <div class="form-actions">
         <button type="submit" disabled="@saving">@(ExistingInitiative is null ? "Crear iniciativa" : "Guardar cambios")</button>
         @if (ExistingInitiative is not null)
