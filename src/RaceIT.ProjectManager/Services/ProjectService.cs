@@ -104,6 +104,7 @@ public sealed class ProjectService(IDbContextFactory<ProjectManagerDbContext> fa
     {
         await access.RequireAuthenticatedAsync();
         if (string.IsNullOrWhiteSpace(input.Name)) throw new ArgumentException("Captura el nombre.");
+        if (input.Description?.Length > 2000) throw new ArgumentException("La descripción admite hasta 2000 caracteres.");
         var isAdmin = await access.IsAdminAsync();
         if (!isAdmin && input.InitiativeId is not null)
             throw new UnauthorizedAccessException("Solo el administrador puede asociar proyectos a iniciativas.");
@@ -118,6 +119,7 @@ public sealed class ProjectService(IDbContextFactory<ProjectManagerDbContext> fa
         var entity = new Project
         {
             Name = input.Name.Trim(),
+            Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description,
             InitiativeId = input.InitiativeId,
             PersonId = personId,
             TargetDate = input.TargetDate
@@ -156,6 +158,7 @@ public sealed class ProjectService(IDbContextFactory<ProjectManagerDbContext> fa
             project.PersonId = input.PersonId;
         }
         project.Name = input.Name.Trim();
+        project.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description;
         project.TargetDate = input.TargetDate;
         await db.SaveChangesAsync();
         return project;

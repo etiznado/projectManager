@@ -204,6 +204,10 @@
             <div class="modal-body">
                 @if (error is not null) { <p role="alert">@error</p> }
                 <p><span class="project-name">@(detail.Activity.Project?.Name ?? "Sin proyecto")</span> · <span class="badge info">@Status(detail.Activity.Status)</span></p>
+                @if (!string.IsNullOrEmpty(detail.Activity.Description))
+                {
+                    <p class="work-description">@detail.Activity.Description</p>
+                }
                 <p class="muted">@Format(detail.Activity.CurrentEstimateHours) estimación · @Format(detail.RecordedHours) registradas · @Format(detail.RemainingHours) pendientes @if (detail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
 
                 <div class="form-actions">

@@ -4,9 +4,10 @@
 @inject WorkAccess Access
 
 @if (error is not null) { <p role="alert">@error</p> }
-<EditForm Model="input" OnValidSubmit="SaveAsync" FormName="activity">
+<EditForm Model="input" OnValidSubmit="SaveAsync" FormName="@(ExistingActivity is null ? "activity" : "edit-activity")">
     <DataAnnotationsValidator /><ValidationSummary />
     <label>Título<InputText @bind-Value="input.Title" /></label>
+    <label>Descripción (opcional)<InputTextArea @bind-Value="input.Description" maxlength="2000" /></label>
     <label>Proyecto (opcional)
         <InputSelect @bind-Value="input.ProjectId">
             <option value="">Sin proyecto (tarea suelta)</option>
@@ -22,7 +23,7 @@
             </InputSelect>
         </label>
     }
-    <label>Estimación total (horas)<InputNumber @bind-Value="input.CurrentEstimateHours" step="0.25" /></label>
+    <label>Estimación total (horas)<InputNumber @bind-Value="input.CurrentEstimateHours" step="@(ExistingActivity is null ? "0.25" : "0.01")" /></label>
     <div class="form-actions">
         <button type="submit" disabled="@saving">@(ExistingActivity is null ? "Crear actividad" : "Guardar cambios")</button>
         @if (ExistingActivity is not null)
@@ -44,6 +45,7 @@
     private List<Person> people = [];
     private bool isAdmin;
     private bool saving;
+    public bool IsSaving => saving;
     private string? error;
     private int? initializedActivityId;
 
@@ -54,8 +56,10 @@
         input = ExistingActivity is null ? new() : new ActivityInput
         {
             Title = ExistingActivity.Title,
+            Description = ExistingActivity.Description,
             ProjectId = ExistingActivity.ProjectId,
             PersonId = ExistingActivity.PersonId,
+            OriginalEstimateHours = ExistingActivity.CurrentEstimateHours,
             CurrentEstimateHours = ExistingActivity.CurrentEstimateHours
         };
         error = null;

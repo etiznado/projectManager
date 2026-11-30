@@ -51,6 +51,8 @@ public sealed class ProjectInput
 {
     [Required(ErrorMessage = "Captura el nombre."), StringLength(200)]
     public string Name { get; set; } = "";
+    [StringLength(2000, ErrorMessage = "La descripción admite hasta 2000 caracteres.")]
+    public string? Description { get; set; }
     public int? InitiativeId { get; set; }
     public int? PersonId { get; set; }
     public DateOnly? TargetDate { get; set; }
@@ -60,15 +62,19 @@ public sealed class ActivityInput : IValidatableObject
 {
     [Required(ErrorMessage = "Captura el título."), StringLength(200)]
     public string Title { get; set; } = "";
+    [StringLength(2000, ErrorMessage = "La descripción admite hasta 2000 caracteres.")]
+    public string? Description { get; set; }
     public int? ProjectId { get; set; }
     public int? PersonId { get; set; }
-    [Range(typeof(decimal), "0.01", "1000000", ErrorMessage = "La estimación debe ser mayor a cero.")]
     public decimal CurrentEstimateHours { get; set; } = 8;
     public List<int> PredecessorIds { get; set; } = [];
+    internal decimal? OriginalEstimateHours { get; set; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext context)
     {
-        yield break;
+        // Planeación puede haber guardado una estimación fuera del rango del formulario.
+        if (CurrentEstimateHours != OriginalEstimateHours && CurrentEstimateHours is < 0.01m or > 1000000m)
+            yield return new ValidationResult("La estimación debe estar entre 0.01 y 1 000 000 horas.", [nameof(CurrentEstimateHours)]);
     }
 }
 

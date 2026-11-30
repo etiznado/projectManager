@@ -23,6 +23,10 @@
                     @if (project.Initiative is not null) { <span class="muted">· @project.Initiative.Name</span> }
                     @if (project.TargetDate is DateOnly date) { <span class="muted">· Meta @date.ToString("dd/MM/yyyy")</span> }
                     <button class="secondary project-edit" @onclick="() => editingProject = project">Editar</button>
+                    @if (!string.IsNullOrEmpty(project.Description))
+                    {
+                        <p class="work-description">@project.Description</p>
+                    }
                 </li>
             }
         </ul>

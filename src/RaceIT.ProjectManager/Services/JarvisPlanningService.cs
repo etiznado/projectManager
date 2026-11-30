@@ -84,14 +84,14 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
                 id = initiative.Id;
                 break;
             case "project":
-                var project = new Project { Name = input.Name.Trim(), InitiativeId = input.ParentId, PersonId = connector.PersonId, TargetDate = input.TargetDate };
+                var project = new Project { Name = input.Name.Trim(), Description = input.Description, InitiativeId = input.ParentId, PersonId = connector.PersonId, TargetDate = input.TargetDate };
                 db.Projects.Add(project);
                 await db.SaveChangesAsync();
                 graph.Projects.Add(project.Id, project);
                 id = project.Id;
                 break;
             case "activity":
-                var activity = new Activity { Title = input.Name.Trim(), ProjectId = input.ParentId, PersonId = connector.PersonId, CurrentEstimateHours = input.InitialEstimateHours };
+                var activity = new Activity { Title = input.Name.Trim(), Description = input.Description, ProjectId = input.ParentId, PersonId = connector.PersonId, CurrentEstimateHours = input.InitialEstimateHours };
                 db.Activities.Add(activity);
                 await db.SaveChangesAsync();
                 graph.Activities.Add(activity.Id, activity);
@@ -129,9 +129,26 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
                 ValidateName(input.Name);
                 if (input.Description?.Length > 2000) throw new ArgumentException("Descripción inválida.");
                 if (input.ParentSpecified) RequireParent(graph, kind, input.ParentId);
-                if (kind == "initiative") { graph.Initiatives[id].Name = input.Name!.Trim(); if (input.DescriptionSpecified) graph.Initiatives[id].Description = input.Description; }
-                else if (kind == "project") { graph.Projects[id].Name = input.Name!.Trim(); if (input.ParentSpecified) graph.Projects[id].InitiativeId = input.ParentId; }
-                else { graph.Activities[id].Title = input.Name!.Trim(); if (input.ParentSpecified) graph.Activities[id].ProjectId = input.ParentId; }
+                if (kind == "initiative")
+                {
+                    var initiative = graph.Initiatives[id];
+                    initiative.Name = input.Name!.Trim();
+                    if (input.DescriptionSpecified) initiative.Description = input.Description;
+                }
+                else if (kind == "project")
+                {
+                    var project = graph.Projects[id];
+                    project.Name = input.Name!.Trim();
+                    if (input.DescriptionSpecified) project.Description = input.Description;
+                    if (input.ParentSpecified) project.InitiativeId = input.ParentId;
+                }
+                else
+                {
+                    var activity = graph.Activities[id];
+                    activity.Title = input.Name!.Trim();
+                    if (input.DescriptionSpecified) activity.Description = input.Description;
+                    if (input.ParentSpecified) activity.ProjectId = input.ParentId;
+                }
                 break;
             case "advance":
                 if (string.IsNullOrWhiteSpace(input.Text) || input.Text.Length > 2000) throw new ArgumentException("Avance inválido.");
@@ -290,6 +307,13 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
                 }
             if (kind == "project") foreach (var activity in Activities.Values.Where(x => x.ProjectId == id)) yield return ("activity", activity.Id);
         }
+        private string? Description(string kind, int id) => kind switch
+        {
+            "initiative" => Initiatives[id].Description,
+            "project" => Projects[id].Description,
+            _ => Activities[id].Description
+        };
+
         // Reads, write preconditions and write responses share the same global entity projection.
         public PlanningItemDto GlobalReadDto(string kind, int id)
         {
@@ -297,7 +321,7 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
             var parent = Parent(kind, id);
             if (parent is int parentId && !Exists(kind == "activity" ? "project" : "initiative", parentId)) parent = null;
             return new(kind, id, kind switch { "initiative" => Initiatives[id].Name, "project" => Projects[id].Name, _ => Activities[id].Title },
-                kind == "initiative" ? Initiatives[id].Description : null, parent,
+                Description(kind, id), parent,
                 kind switch { "initiative" => Initiatives[id].TargetDate, "project" => Projects[id].TargetDate, _ => null },
                 kind == "activity" ? Activities[id].CurrentEstimateHours : null, kind == "activity" ? Activities[id].Status : null,
                 state?.IsClosed ?? false, state?.LastAdvance ?? "", state?.Revision ?? 0, JarvisPlanningAccess.ValuesHash(SnapshotObject(kind, id)),
@@ -311,7 +335,7 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
             {
                 kind, id, owner = EntityOwner(kind, id),
                 name = kind switch { "initiative" => Initiatives[id].Name, "project" => Projects[id].Name, _ => Activities[id].Title },
-                description = kind == "initiative" ? Initiatives[id].Description : null,
+                description = Description(kind, id),
                 parentId = Parent(kind, id),
                 targetDate = kind switch { "initiative" => Initiatives[id].TargetDate, "project" => Projects[id].TargetDate, _ => null },
                 estimate = kind == "activity" ? (decimal?)Activities[id].CurrentEstimateHours : null,

@@ -51,17 +51,16 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
     public async Task<Activity> UpdateAsync(int activityId, ActivityInput input)
     {
         await access.RequireAdminAsync();
-        var errors = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(input, new ValidationContext(input), errors, true) || string.IsNullOrWhiteSpace(input.Title))
-            throw new ArgumentException(errors.Count > 0 ? string.Join(" ", errors.Select(x => x.ErrorMessage)) : "Captura el título.");
         await using var db = await factory.CreateDbContextAsync();
         var activity = await db.Activities.SingleOrDefaultAsync(x => x.Id == activityId)
             ?? throw new ArgumentException("La actividad no existe.");
+        ValidateInput(input, activity.CurrentEstimateHours);
         if (input.ProjectId is int projectId && !await db.Projects.AnyAsync(x => x.Id == projectId))
             throw new ArgumentException("Selecciona un proyecto válido.");
         if (input.PersonId is int personId && !await db.People.AnyAsync(x => x.Id == personId && x.IsActive))
             throw new ArgumentException("Selecciona un responsable activo.");
         activity.Title = input.Title.Trim();
+        activity.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description;
         activity.ProjectId = input.ProjectId;
         activity.PersonId = input.PersonId;
         activity.CurrentEstimateHours = input.CurrentEstimateHours;
@@ -72,9 +71,7 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
     private async Task<Activity> CreateCoreAsync(ActivityInput input, bool ownWorkOnly)
     {
         await access.RequireAuthenticatedAsync();
-        var errors = new List<ValidationResult>();
-        if (!Validator.TryValidateObject(input, new ValidationContext(input), errors, true) || string.IsNullOrWhiteSpace(input.Title))
-            throw new ArgumentException(string.Join(" ", errors.Select(x => x.ErrorMessage)));
+        ValidateInput(input, originalEstimateHours: null);
         var isAdmin = await access.IsAdminAsync();
         await using var db = await factory.CreateDbContextAsync();
         int? personId = ownWorkOnly
@@ -93,6 +90,7 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
         var entity = new Activity
         {
             Title = input.Title.Trim(),
+            Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description,
             ProjectId = input.ProjectId,
             PersonId = personId,
             CurrentEstimateHours = input.CurrentEstimateHours,
@@ -105,6 +103,14 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
             await SetDependenciesCoreAsync(db, entity.Id, input.PredecessorIds);
         await transaction.CommitAsync();
         return entity;
+    }
+
+    private static void ValidateInput(ActivityInput input, decimal? originalEstimateHours)
+    {
+        input.OriginalEstimateHours = originalEstimateHours;
+        var errors = new List<ValidationResult>();
+        if (!Validator.TryValidateObject(input, new ValidationContext(input), errors, true) || string.IsNullOrWhiteSpace(input.Title))
+            throw new ArgumentException(errors.Count > 0 ? string.Join(" ", errors.Select(x => x.ErrorMessage)) : "Captura el título.");
     }
 
     public async Task SetDependenciesAsync(int activityId, IReadOnlyCollection<int> predecessorIds)

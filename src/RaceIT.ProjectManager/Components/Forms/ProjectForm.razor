@@ -6,6 +6,7 @@
 <EditForm Model="input" OnValidSubmit="SaveAsync" FormName="project">
     <DataAnnotationsValidator /><ValidationSummary />
     <label>Nombre<InputText @bind-Value="input.Name" /></label>
+    <label>Descripción (opcional)<InputTextArea @bind-Value="input.Description" maxlength="2000" /></label>
     @if (isAdmin)
     {
         <label>Iniciativa (opcional)
@@ -52,6 +53,7 @@
         input = ExistingProject is null ? new() : new ProjectInput
         {
             Name = ExistingProject.Name,
+            Description = ExistingProject.Description,
             InitiativeId = ExistingProject.InitiativeId,
             PersonId = ExistingProject.PersonId,
             TargetDate = ExistingProject.TargetDate
