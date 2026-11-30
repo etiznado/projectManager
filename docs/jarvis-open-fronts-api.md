@@ -94,7 +94,7 @@ El conector autorizado puede observar un feature mediante `PUT /api/jarvis/v1/fr
 
 El repositorio se normaliza a minúsculas y el número de issue debe ser positivo. La clave incluye el propietario identificado en el servidor. Un cambio guarda tarjeta e historial juntos. Repetir una fase o enviar una fase anterior para una tarjeta ya registrada devuelve la ficha vigente con `200` y conserva su revisión y fecha. Una observación `inprogress` o `closed` sin una tarjeta concedida devuelve `404`; entregar primero `ready` si el issue fue autorizado. El título posterior no modifica la ficha. La respuesta usa el DTO existente.
 
-Las tarjetas de refinamiento conservan sus campos, estado y acciones. Para una tarjeta vinculada, los cambios directos de estado o avance devuelven `409` con `issue_managed`; el próximo paso conserva su operación existente. La migración `RaceControlIssueFronts` mantiene los registros previos y aplica una clave única filtrada a las tarjetas vinculadas. Revisar y aplicar la migración solamente en un destino autorizado.
+Las tarjetas de refinamiento conservan sus campos, estado y acciones. Para una tarjeta vinculada, los cambios directos de estado o avance devuelven `409` con `issue_managed`; el próximo paso conserva su operación existente. La migración `RaceControlIssueFronts` mantiene los registros previos y aplica una clave única filtrada a las tarjetas vinculadas. El rollback se rechaza mientras haya tarjetas vinculadas para conservar su identidad y evitar duplicados al volver a migrar. Revisar y aplicar la migración solamente en un destino autorizado.
 
 ## Errores e historial
 

@@ -45,6 +45,11 @@ namespace RaceIT.ProjectManager.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql("""
+                IF EXISTS (SELECT 1 FROM [OpenFronts] WHERE [GitHubIssueNumber] IS NOT NULL)
+                    THROW 50000, 'Rollback requires an explicitly reviewed treatment of tracked Race Control issues.', 1;
+                """);
+
             migrationBuilder.DropIndex(
                 name: "IX_OpenFronts_PersonId_GitHubRepository_GitHubIssueNumber",
                 table: "OpenFronts");
