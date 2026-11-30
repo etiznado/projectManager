@@ -45,6 +45,7 @@ public static class JarvisOpenFrontEndpoints
             try { return await next(context); }
             catch (OpenFrontUnavailableException) { return Results.Json(new { error = "front_unavailable" }, statusCode: 404); }
             catch (UnauthorizedAccessException) { return Results.Json(new { error = "forbidden" }, statusCode: 403); }
+            catch (OpenFrontIssueManagedException) { return Results.Json(new { error = "issue_managed" }, statusCode: 409); }
             catch (OpenFrontConflictException) { return Results.Json(new { error = "revision_conflict" }, statusCode: 409); }
             catch (ArgumentException) { return Results.Json(new { error = "invalid_input" }, statusCode: 400); }
             catch (DbUpdateException) { return Results.Json(new { error = "persistence_failed" }, statusCode: 503); }
@@ -55,6 +56,19 @@ public static class JarvisOpenFrontEndpoints
         group.MapPost("", async (CreateFrontRequest request, ClaimsPrincipal user, OpenFrontService service) =>
             Results.Json(OpenFrontDto.From(await service.CreateForConnectorAsync(user, request.Title, request.Context,
                 request.Status, request.LastAdvance, request.NextStep)), statusCode: StatusCodes.Status201Created));
+        group.MapPut("/race-control/{owner}/{repository}/{issueNumber:int}", async (string owner, string repository,
+            int issueNumber, RaceControlIssueRequest request, ClaimsPrincipal user, OpenFrontService service) =>
+        {
+            var phase = request.Phase switch
+            {
+                "ready" => RaceControlIssuePhase.Ready,
+                "inprogress" => RaceControlIssuePhase.InProgress,
+                "closed" => RaceControlIssuePhase.Closed,
+                _ => throw new ArgumentException("La fase del issue no es válida.")
+            };
+            return Results.Ok(OpenFrontDto.From(await service.ObserveRaceControlIssueAsync(user,
+                $"{owner}/{repository}", issueNumber, phase, request.Title)));
+        });
         group.MapPut("/{frontId:int}/status", async (int frontId, StatusRequest request, ClaimsPrincipal user, OpenFrontService service) =>
             Results.Ok(OpenFrontDto.From(await service.ChangeStatusForConnectorAsync(user, frontId, request.Status, request.ExpectedRevision))));
         group.MapPost("/{frontId:int}/advances", async (int frontId, TextRequest request, ClaimsPrincipal user, OpenFrontService service) =>
@@ -73,6 +87,13 @@ public sealed record CreateFrontRequest
     public OpenFrontStatus Status { get; init; } = OpenFrontStatus.InProgress;
     public string LastAdvance { get; init; } = "";
     public string NextStep { get; init; } = "";
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RaceControlIssueRequest
+{
+    public required string Phase { get; init; }
+    public string? Title { get; init; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

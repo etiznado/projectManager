@@ -103,6 +103,8 @@ Es el detalle de la actividad seleccionada, no una lista de actividades terminad
 
 ## Frentes abiertos y navegación
 
+Las tarjetas de seguimiento de Race Control muestran el repositorio y número de issue con un enlace a GitHub. Al entrar en `ready` aparece la tarjeta, que conserva su identidad al avanzar a `inprogress`. El cierre archiva esa tarjeta. Un frente de refinamiento en espera conserva su identidad, contenido y estado aunque el tema coincida.
+
 Frentes abiertos permite crear una tarjeta propia con título, contexto, último avance y próximo paso, inicialmente En curso. El botón Nuevo frente abre un modal también cuando el tablero está vacío. Cancelar no guarda; un error conserva formulario y datos. El tablero ordena las tarjetas por su última actualización guardada, de más reciente a más antigua, y muestra esa fecha y hora junto a Último avance; recargar no modifica esa marca.
 
 Archivado es el cuarto estado, disponible en el selector y en un botón con icono Archivar. La tarjeta se retira de la vista principal solo tras guardar, permanece fuera al recargar y conserva su historial. No hay borrado ni una vista nueva de restauración. En móvil, el menú principal se despliega mediante hamburguesa; escritorio conserva sus enlaces y permisos. El cierre de sesión mantiene su operación y usa un icono con nombre accesible Cerrar sesión.
