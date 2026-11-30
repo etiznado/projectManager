@@ -9,6 +9,7 @@
 @inject IJSRuntime JS
 
 <PageTitle>Administración | RaceIT</PageTitle>
+<div class="admin-page">
 <h1>Administración</h1>
 <nav class="admin-sections" aria-label="Secciones de administración">
     <button type="button" class="@(section == AdminSection.People ? "selected" : "secondary")" aria-pressed="@(section == AdminSection.People)" @onclick="() => SelectSection(AdminSection.People)">Personas</button>
@@ -73,73 +74,121 @@
 @if (section == AdminSection.Projects)
 {
 <section class="panel">
-    <h2>Proyectos</h2>
-    <h3 tabindex="-1" @ref="formHeading">@(editingProject is null ? "Nuevo proyecto" : $"Editar proyecto: {editingProject.Name}")</h3>
-    <ProjectForm @key="editingProject?.Id ?? 0" ExistingProject="editingProject" Initiatives="initiatives" OnCreated="OnProjectSavedAsync" OnSaved="OnProjectSavedAsync" OnCancel="CancelProjectEdit" />
-    <h3>Proyectos registrados</h3>
-    <ul>
-    @foreach (var project in projects)
+    <div class="admin-list-heading">
+        <h2>Proyectos</h2>
+        <button id="admin-create-project" type="button" class="admin-add" aria-label="Nuevo proyecto" @onclick="() => OpenProjectDialog()">+</button>
+    </div>
+    @if (projects.Count == 0) { <p class="muted">Sin proyectos.</p> }
+    @foreach (var group in projects.GroupBy(project => project.InitiativeId).OrderBy(group => group.Key is null).ThenBy(group => InitiativeName(group.Key)))
     {
-        <li>
-            @project.Name <span class="muted">· @(project.Initiative?.Name ?? "Sin iniciativa") · @(project.Person?.Name ?? "Sin responsable")</span>
-            <button type="button" class="secondary project-edit" @onclick="() => EditProject(project)">Editar</button>
-            @if (!string.IsNullOrEmpty(project.Description))
-            {
-                <p class="work-description">@project.Description</p>
-            }
-        </li>
+        var initiativeKey = group.Key.GetValueOrDefault();
+        var groupId = $"admin-projects-initiative-{initiativeKey}";
+        var expanded = !collapsedProjectInitiatives.Contains(initiativeKey);
+        <section class="admin-group" @key="initiativeKey">
+            <h3><button type="button" class="admin-toggle" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@groupId" @onclick="() => Toggle(collapsedProjectInitiatives, initiativeKey)">@InitiativeName(group.Key)</button></h3>
+            <ul id="@groupId" class="admin-project-list" hidden="@(!expanded)">
+                @foreach (var project in group)
+                {
+                    <li class="admin-project-row" @key="project.Id">
+                        @if (string.IsNullOrEmpty(project.Description))
+                        {
+                            <div class="admin-project-label"><strong>@project.Name</strong> <span class="muted">@(project.Person?.Name ?? "Sin responsable")</span></div>
+                        }
+                        else
+                        {
+                            var milestoneId = $"admin-project-milestone-{project.Id}";
+                            var milestoneExpanded = expandedMilestones.Contains(project.Id);
+                            <button type="button" class="admin-toggle admin-project-label" aria-expanded="@(milestoneExpanded ? "true" : "false")" aria-controls="@milestoneId" @onclick="() => Toggle(expandedMilestones, project.Id)">
+                                <strong>@project.Name</strong> <span class="muted">@(project.Person?.Name ?? "Sin responsable")</span>
+                            </button>
+                            <p id="@milestoneId" class="work-description admin-milestone" hidden="@(!milestoneExpanded)">@project.Description</p>
+                        }
+                        <button id="@($"admin-edit-project-{project.Id}")" type="button" class="secondary project-edit admin-row-edit" aria-label="@($"Editar proyecto {project.Name}")" @onclick="() => OpenProjectDialog(project)">Editar</button>
+                    </li>
+                }
+            </ul>
+        </section>
     }
-    </ul>
 </section>
 }
 
 @if (section == AdminSection.Activities)
 {
 <section class="panel">
-    <h2>Actividades</h2>
-    <h3>Nueva actividad</h3>
-    <ActivityForm OnCreated="OnActivityCreatedAsync" />
-    <h3>Actividades registradas</h3>
+    <div class="admin-list-heading">
+        <h2>Actividades</h2>
+        <button id="admin-create-activity" type="button" class="admin-add" aria-label="Nueva actividad" @onclick="() => OpenActivityDialog()">+</button>
+    </div>
     @if (rows.Count == 0) { <p class="muted">Sin actividades.</p> }
-    else
+    @foreach (var initiativeGroup in rows.GroupBy(row => row.Activity.Project?.InitiativeId).OrderBy(group => group.Key is null).ThenBy(group => InitiativeName(group.Key)))
     {
-        <table>
-            <thead><tr><th>Título</th><th>Proyecto</th><th>Responsable</th><th>Estimación</th><th>Pendiente</th><th>Estado</th><th></th></tr></thead>
-            <tbody>
-            @foreach (var row in rows)
-            {
-                <tr @key="row.Activity.Id">
-                    <td>
-                        @row.Activity.Title
-                        @if (!string.IsNullOrEmpty(row.Activity.Description))
-                        {
-                            <p class="work-description">@row.Activity.Description</p>
-                        }
-                    </td>
-                    <td>@(row.Activity.Project?.Name ?? "Sin proyecto")</td>
-                    <td>@(row.Activity.Person?.Name ?? "Sin responsable")</td>
-                    <td>@row.Activity.CurrentEstimateHours.ToString("0.##") h</td>
-                    <td>@row.RemainingHours.ToString("0.##") h @if (row.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</td>
-                    <td>@Status(row.Activity.Status)</td>
-                    <td><button type="button" class="secondary project-edit" @ref="activityEditButtons[row.Activity.Id]" @onclick="() => EditActivity(row.Activity)">Editar</button></td>
-                </tr>
-            }
-            </tbody>
-        </table>
+        var initiativeKey = initiativeGroup.Key.GetValueOrDefault();
+        var initiativeId = $"admin-activities-initiative-{initiativeKey}";
+        var initiativeExpanded = !collapsedActivityInitiatives.Contains(initiativeKey);
+        <section class="admin-group" @key="initiativeKey">
+            <h3><button type="button" class="admin-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")" aria-controls="@initiativeId" @onclick="() => Toggle(collapsedActivityInitiatives, initiativeKey)">@InitiativeName(initiativeGroup.Key)</button></h3>
+            <div id="@initiativeId" class="admin-activity-groups" hidden="@(!initiativeExpanded)">
+                @foreach (var projectGroup in initiativeGroup.GroupBy(row => row.Activity.ProjectId).OrderBy(group => group.Key is null).ThenBy(group => group.First().Activity.Project?.Name))
+                {
+                    var projectKey = projectGroup.Key.GetValueOrDefault();
+                    var projectId = $"admin-activities-project-{projectKey}";
+                    var projectName = projectGroup.First().Activity.Project?.Name ?? "Sin proyecto";
+                    var projectExpanded = !collapsedActivityProjects.Contains(projectKey);
+                    <section class="admin-activity-group" @key="projectKey">
+                        <h4><button type="button" class="admin-toggle" aria-expanded="@(projectExpanded ? "true" : "false")" aria-controls="@projectId" @onclick="() => Toggle(collapsedActivityProjects, projectKey)">@projectName</button></h4>
+                        <div id="@projectId" class="admin-activity-table" hidden="@(!projectExpanded)">
+                            <table aria-label="@($"Actividades: {projectName}")">
+                                <thead><tr><th>Título</th><th>Responsable</th><th>Estimación</th><th>Pendiente</th><th>Estado</th><th>Acciones</th></tr></thead>
+                                <tbody>
+                                @foreach (var row in projectGroup)
+                                {
+                                    <tr @key="row.Activity.Id">
+                                        <td>
+                                            @row.Activity.Title
+                                            @if (!string.IsNullOrEmpty(row.Activity.Description))
+                                            {
+                                                <p class="work-description">@row.Activity.Description</p>
+                                            }
+                                        </td>
+                                        <td>@(row.Activity.Person?.Name ?? "Sin responsable")</td>
+                                        <td>@row.Activity.CurrentEstimateHours.ToString("0.##") h</td>
+                                        <td>@row.RemainingHours.ToString("0.##") h @if (row.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</td>
+                                        <td>@Status(row.Activity.Status)</td>
+                                        <td><button id="@($"admin-edit-activity-{row.Activity.Id}")" type="button" class="secondary project-edit" aria-label="@($"Editar actividad {row.Activity.Title}")" @onclick="() => OpenActivityDialog(row.Activity)">Editar</button></td>
+                                    </tr>
+                                }
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                }
+            </div>
+        </section>
     }
 </section>
 }
 
-@if (editingActivity is not null)
+@if (workDialogOpen)
 {
-    <dialog class="modal-backdrop activity-edit-dialog" aria-labelledby="edit-activity-title" @ref="editActivityModal" @onkeydown="OnEditActivityKeyDown" @onclick="CancelActivityEditAsync">
+    <dialog class="modal-backdrop admin-work-dialog" aria-labelledby="admin-work-dialog-title" @ref="workDialog" @onclick="CancelWorkDialogAsync">
         <section class="modal" @onclick:stopPropagation>
             <div class="modal-head">
-                <h2 id="edit-activity-title">Editar actividad: @editingActivity.Title</h2>
-                <button type="button" class="modal-close" aria-label="Cerrar edición de actividad" @onclick="CancelActivityEditAsync">✕</button>
+                <h2 id="admin-work-dialog-title">@WorkDialogTitle</h2>
+                <button type="button" class="modal-close" aria-label="Cerrar formulario" @onclick="CancelWorkDialogAsync">✕</button>
             </div>
             <div class="modal-body">
-                <ActivityForm @key="editingActivity.Id" @ref="editActivityForm" ExistingActivity="editingActivity" OnSaved="OnActivitySavedAsync" OnCancel="CancelActivityEditAsync" />
+                @if (section == AdminSection.Projects)
+                {
+                    <ProjectForm @ref="projectForm" ExistingProject="editingProject" Initiatives="initiatives" OnCreated="OnProjectSavedAsync" OnSaved="OnProjectSavedAsync" OnCancel="CancelWorkDialogAsync" />
+                }
+                else if (section == AdminSection.Activities)
+                {
+                    <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync" OnCancel="CancelWorkDialogAsync" />
+                }
+                else if (section == AdminSection.Templates)
+                {
+                    <TemplateForm @ref="templateForm" ExistingTemplate="editingTemplate" OnSaved="OnTemplateSavedAsync" OnCancel="CancelWorkDialogAsync" />
+                }
             </div>
         </section>
     </dialog>
@@ -148,19 +197,19 @@
 @if (section == AdminSection.Templates)
 {
 <section class="panel">
-    <h2>Plantillas de carreras</h2>
-    <h3 tabindex="-1" @ref="formHeading">@(SelectedTemplate is null ? "Nueva plantilla" : $"Editar plantilla: {SelectedTemplate.Name}")</h3>
-    <TemplateForm @key="selectedTemplateId" ExistingTemplate="SelectedTemplate" OnSaved="OnTemplateSavedAsync" OnCancel="CancelTemplateEdit" />
-    <h3>Plantillas registradas</h3>
+    <div class="admin-list-heading">
+        <h2>Plantillas de carreras</h2>
+        <button id="admin-create-template" type="button" class="admin-add" aria-label="Nueva plantilla" @onclick="() => OpenTemplateDialog()">+</button>
+    </div>
     @if (templates.Count == 0) { <p class="muted">Sin plantillas.</p> }
     else
     {
         <ul>
         @foreach (var template in templates)
         {
-            <li>
+            <li @key="template.Id">
                 @template.Name <span class="muted">· @CategoryName(template.Category) · @template.Items.Count elementos</span>
-                <button type="button" class="secondary project-edit" @onclick="() => EditTemplate(template)">Editar</button>
+                <button id="@($"admin-edit-template-{template.Id}")" type="button" class="secondary project-edit" aria-label="@($"Editar plantilla {template.Name}")" @onclick="() => OpenTemplateDialog(template)">Editar</button>
                 <button type="button" class="secondary project-edit" @onclick="() => RequestDeleteTemplate(template)">Eliminar</button>
             </li>
         }
@@ -188,6 +237,8 @@
     </div>
 }
 
+</div>
+
 @code {
     private enum AdminSection { People, Initiatives, Projects, Activities, Templates }
     private bool canIssueGoogleInvitation;
@@ -200,14 +251,35 @@
     private Project? editingProject;
     private List<ActivityService.ActivityRow> rows = [];
     private Activity? editingActivity;
-    private ActivityForm? editActivityForm;
-    private ElementReference editActivityModal;
-    private bool focusEditActivityModal;
-    private int? focusActivityEditButtonId;
-    private readonly Dictionary<int, ElementReference> activityEditButtons = [];
+    private readonly HashSet<int> collapsedProjectInitiatives = [];
+    private readonly HashSet<int> expandedMilestones = [];
+    private readonly HashSet<int> collapsedActivityInitiatives = [];
+    private readonly HashSet<int> collapsedActivityProjects = [];
+    private ProjectForm? projectForm;
+    private ActivityForm? activityForm;
+    private ElementReference workDialog;
+    private bool workDialogOpen;
+    private bool workDialogNeedsFocus;
+    private bool closingWorkDialog;
+    private string? workDialogTriggerId;
+    private (string TriggerId, string FallbackId)? restoreWorkFocus;
+    private string CreateButtonId => section switch
+    {
+        AdminSection.Projects => "admin-create-project",
+        AdminSection.Activities => "admin-create-activity",
+        AdminSection.Templates => "admin-create-template",
+        _ => throw new InvalidOperationException()
+    };
+    private string WorkDialogTitle => section switch
+    {
+        AdminSection.Projects => editingProject is null ? "Nuevo proyecto" : $"Editar proyecto: {editingProject.Name}",
+        AdminSection.Activities => editingActivity is null ? "Nueva actividad" : $"Editar actividad: {editingActivity.Title}",
+        AdminSection.Templates => editingTemplate is null ? "Nueva plantilla" : $"Editar plantilla: {editingTemplate.Name}",
+        _ => throw new InvalidOperationException()
+    };
     private List<Template> templates = [];
-    private int selectedTemplateId;
-    private Template? SelectedTemplate => templates.FirstOrDefault(x => x.Id == selectedTemplateId);
+    private Template? editingTemplate;
+    private TemplateForm? templateForm;
     private Template? templateToDelete;
     private string? deleteTemplateError;
     private bool deletingTemplate;
@@ -219,32 +291,30 @@
 
     private void SelectSection(AdminSection selected)
     {
-        if (editingActivity is not null) return;
+        if (workDialogOpen) return;
         section = selected;
         error = null;
         editingPerson = null;
         editingInitiative = null;
         editingProject = null;
-        selectedTemplateId = 0;
         CancelDeleteTemplate();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (focusEditActivityModal)
+        if (workDialogNeedsFocus || restoreWorkFocus is not null)
         {
-            focusEditActivityModal = false;
             await using var modalModule = await JS.InvokeAsync<IJSObjectReference>(
                 "import", "./Components/Pages/Administration.razor.js");
-            await modalModule.InvokeVoidAsync("openActivityEdit", editActivityModal);
-        }
-        if (focusActivityEditButtonId is int activityId)
-        {
-            focusActivityEditButtonId = null;
-            if (activityEditButtons.TryGetValue(activityId, out var button))
+            if (workDialogNeedsFocus)
             {
-                try { await button.FocusAsync(); }
-                catch { /* el botón ya no está en el DOM */ }
+                workDialogNeedsFocus = false;
+                await modalModule.InvokeVoidAsync("openWorkDialog", workDialog);
+            }
+            if (restoreWorkFocus is { } focus)
+            {
+                restoreWorkFocus = null;
+                await modalModule.InvokeVoidAsync("restoreWorkFocus", focus.TriggerId, focus.FallbackId);
             }
         }
         if (focusDeleteTemplateModal)
@@ -291,44 +361,79 @@
     private void CancelInitiativeEdit() => editingInitiative = null;
     private async Task OnInitiativeSavedAsync(Initiative _) { editingInitiative = null; await Load(); }
 
-    private void EditProject(Project project) { editingProject = project; focusFormHeading = true; }
-    private void CancelProjectEdit() => editingProject = null;
+    private string InitiativeName(int? initiativeId) =>
+        initiatives.FirstOrDefault(initiative => initiative.Id == initiativeId)?.Name ?? "Sin iniciativa";
 
-    private async Task OnProjectSavedAsync(Project _)
+    private static void Toggle(HashSet<int> toggled, int id)
     {
-        editingProject = null;
-        await Load();
+        if (!toggled.Add(id)) toggled.Remove(id);
     }
 
-    private void EditActivity(Activity activity)
+    private void OpenProjectDialog(Project? project = null)
     {
-        if (editingActivity is not null) return;
+        editingProject = project;
+        OpenWorkDialog(project is null ? CreateButtonId : $"admin-edit-project-{project.Id}");
+    }
+
+    private void OpenActivityDialog(Activity? activity = null)
+    {
         editingActivity = activity;
-        focusEditActivityModal = true;
+        OpenWorkDialog(activity is null ? CreateButtonId : $"admin-edit-activity-{activity.Id}");
     }
 
-    private Task OnEditActivityKeyDown(KeyboardEventArgs args) =>
-        args.Key == "Escape" ? CancelActivityEditAsync() : Task.CompletedTask;
-
-    private Task CancelActivityEditAsync() =>
-        editActivityForm?.IsSaving == true ? Task.CompletedTask : CloseActivityEditAsync();
-
-    private async Task CloseActivityEditAsync()
+    private void OpenTemplateDialog(Template? template = null)
     {
-        if (editingActivity is not { } activity) return;
-        editingActivity = null;
-        editActivityForm = null;
-        await Load();
-        if (section == AdminSection.Activities && editingActivity is null) focusActivityEditButtonId = activity.Id;
+        editingTemplate = template;
+        OpenWorkDialog(template is null ? CreateButtonId : $"admin-edit-template-{template.Id}");
     }
 
-    private Task OnActivityCreatedAsync(Activity _) => Load();
+    private void OpenWorkDialog(string triggerId)
+    {
+        workDialogTriggerId = triggerId;
+        workDialogOpen = true;
+        workDialogNeedsFocus = true;
+    }
 
-    private Task OnActivitySavedAsync(Activity _) => CloseActivityEditAsync();
+    private Task CancelWorkDialogAsync() =>
+        projectForm?.IsSaving == true || activityForm?.IsSaving == true || templateForm?.IsSaving == true || closingWorkDialog
+            ? Task.CompletedTask
+            : CloseWorkDialogAsync(refresh: editingActivity is not null);
 
-    private void EditTemplate(Template template) { selectedTemplateId = template.Id; focusFormHeading = true; }
-    private void CancelTemplateEdit() => selectedTemplateId = 0;
-    private async Task OnTemplateSavedAsync(Template _) { selectedTemplateId = 0; await Load(); }
+    private async Task OnProjectSavedAsync(Project project)
+    {
+        collapsedProjectInitiatives.Remove(project.InitiativeId.GetValueOrDefault());
+        await CloseWorkDialogAsync(refresh: true);
+    }
+
+    private Task OnActivitySavedAsync(Activity activity) =>
+        CloseWorkDialogAsync(refresh: true, savedActivityId: activity.Id);
+
+    private async Task CloseWorkDialogAsync(bool refresh, int? savedActivityId = null)
+    {
+        if (!workDialogOpen || closingWorkDialog) return;
+        closingWorkDialog = true;
+        try
+        {
+            if (refresh) await Load();
+            if (savedActivityId is int id && rows.FirstOrDefault(row => row.Activity.Id == id) is { } savedRow)
+            {
+                collapsedActivityInitiatives.Remove(savedRow.Activity.Project?.InitiativeId ?? 0);
+                collapsedActivityProjects.Remove(savedRow.Activity.ProjectId.GetValueOrDefault());
+            }
+            workDialogOpen = false;
+            editingProject = null;
+            editingActivity = null;
+            projectForm = null;
+            activityForm = null;
+            editingTemplate = null;
+            templateForm = null;
+            if (workDialogTriggerId is { } triggerId) restoreWorkFocus = (triggerId, CreateButtonId);
+            workDialogTriggerId = null;
+        }
+        finally { closingWorkDialog = false; }
+    }
+
+    private Task OnTemplateSavedAsync(Template _) => CloseWorkDialogAsync(refresh: true);
 
     private void RequestDeleteTemplate(Template template)
     {
@@ -358,7 +463,6 @@
         {
             await Templates.DeleteAsync(templateToDelete.Id);
             templateToDelete = null;
-            selectedTemplateId = 0;
             await Load();
         }
         catch (Exception ex) { deleteTemplateError = ex.Message; }
@@ -379,4 +483,3 @@
         _ => "Completada"
     };
 }
-

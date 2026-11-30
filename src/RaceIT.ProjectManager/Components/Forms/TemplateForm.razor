@@ -42,9 +42,9 @@
     <div class="form-actions">
         <button type="button" class="secondary" disabled="@saving" @onclick="AddItem">Agregar elemento</button>
         <button type="submit" disabled="@saving">@(ExistingTemplate is null ? "Crear plantilla" : "Guardar cambios")</button>
-        @if (ExistingTemplate is not null)
+        @if (ExistingTemplate is not null || OnCancel.HasDelegate)
         {
-            <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">Cancelar edición</button>
+            <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">@(ExistingTemplate is null ? "Cancelar" : "Cancelar edición")</button>
         }
     </div>
 </EditForm>
@@ -57,6 +57,7 @@
     private TemplateEditorInput input = new();
     private int? initializedTemplateId;
     private bool saving;
+    public bool IsSaving => saving;
     private string? error;
     private static readonly string[] DayNames = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 

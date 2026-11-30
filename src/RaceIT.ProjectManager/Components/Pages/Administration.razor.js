@@ -1,6 +1,18 @@
-export function openActivityEdit(dialog) {
+export function openWorkDialog(dialog) {
     if (!dialog?.isConnected || dialog.open) return;
-    // Blazor handles Escape so cancellation also refreshes the activity list.
-    dialog.addEventListener('cancel', event => event.preventDefault());
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        dialog.querySelector('.modal-close')?.click();
+    });
     dialog.showModal();
+    dialog.querySelector('input:not([type="hidden"])')?.focus();
+}
+
+export function restoreWorkFocus(triggerId, fallbackId) {
+    const trigger = document.getElementById(triggerId);
+    if (trigger?.getClientRects().length) {
+        trigger.focus();
+    } else {
+        document.getElementById(fallbackId)?.focus();
+    }
 }
