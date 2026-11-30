@@ -68,12 +68,18 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<GoogleInvitation>().HasIndex(x => x.TokenHash).IsUnique();
         model.Entity<OpenFront>().HasIndex(x => x.PersonId);
         model.Entity<OpenFront>().Property(x => x.Revision).IsConcurrencyToken();
+        model.Entity<OpenFront>().HasIndex(x => new { x.PersonId, x.GitHubRepository, x.GitHubIssueNumber })
+            .IsUnique().HasFilter("[GitHubRepository] IS NOT NULL AND [GitHubIssueNumber] IS NOT NULL");
         model.Entity<OpenFrontChange>().HasIndex(x => new { x.OpenFrontId, x.Revision }).IsUnique();
         model.Entity<OpenFrontChange>().HasOne(x => x.OpenFront).WithMany().HasForeignKey(x => x.OpenFrontId);
         model.Entity<OpenFront>().ToTable(t =>
         {
             t.HasCheckConstraint("CK_OpenFront_Status", "[Status] >= 0 AND [Status] <= 3");
             t.HasCheckConstraint("CK_OpenFront_Revision", "[Revision] >= 0");
+            t.HasCheckConstraint("CK_OpenFront_RaceControlIssue",
+                "([GitHubRepository] IS NULL AND [GitHubIssueNumber] IS NULL AND [RaceControlPhase] IS NULL) OR " +
+                "([GitHubRepository] IS NOT NULL AND [GitHubIssueNumber] IS NOT NULL AND [GitHubIssueNumber] > 0 AND " +
+                "[RaceControlPhase] IS NOT NULL AND [RaceControlPhase] BETWEEN 0 AND 2)");
         });
 
         model.Entity<PersonWorkday>().ToTable(t =>

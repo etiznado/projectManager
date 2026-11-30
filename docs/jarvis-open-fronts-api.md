@@ -84,6 +84,18 @@ Ficha de salida:
 
 Los IDs/valores del ejemplo son ilustrativos. Jarvis debe consultar la lista, identificar el frente y enviar su revisión actual. Cada comando aceptado incrementa la revisión una vez, incluso si repite el valor. Un reintento con revisión vieja devuelve conflicto; consultar de nuevo antes de decidir el siguiente cambio. Frentes abiertos actualiza sus fichas con una lectura cada 30 segundos mientras está abierto, sin recargar el navegador. Si hay una operación local en curso se omite ese turno; un fallo conserva las fichas válidas y se reintenta después. El [perfil local de prueba](local-test.md) permite usar la aplicación real con la configuración privada ya aprobada.
 
+## Seguimiento de issues de Race Control
+
+El conector autorizado puede observar un feature mediante `PUT /api/jarvis/v1/fronts/race-control/{owner}/{repository}/{issueNumber}` con JSON `{"phase":"ready","title":"Título del feature"}`. El emisor identifica los issues elegibles de Race Control y entrega sus transiciones mediante HTTPS y la credencial vigente. La aplicación recibe observaciones y conserva la relación entre la tarjeta y el issue. Activar o cambiar el emisor es una operación independiente.
+
+- `ready` crea una tarjeta En curso con «Listo para iniciar» y requiere un título no blanco de hasta 200 caracteres al crearla.
+- `inprogress` conserva la tarjeta y muestra «En ejecución».
+- `closed` archiva esa misma tarjeta, la retira de la vista interactiva activa y conserva su historial. Una observación posterior para ese issue mantiene el archivo.
+
+El repositorio se normaliza a minúsculas y el número de issue debe ser positivo. La clave incluye el propietario identificado en el servidor. Un cambio guarda tarjeta e historial juntos. Repetir una fase o enviar una fase anterior para una tarjeta ya registrada devuelve la ficha vigente con `200` y conserva su revisión y fecha. Una observación `inprogress` o `closed` sin una tarjeta concedida devuelve `404`; entregar primero `ready` si el issue fue autorizado. El título posterior no modifica la ficha. La respuesta usa el DTO existente.
+
+Las tarjetas de refinamiento conservan sus campos, estado y acciones. Para una tarjeta vinculada, los cambios directos de estado o avance devuelven `409` con `issue_managed`; el próximo paso conserva su operación existente. La migración `RaceControlIssueFronts` mantiene los registros previos y aplica una clave única filtrada a las tarjetas vinculadas. Revisar y aplicar la migración solamente en un destino autorizado.
+
 ## Errores e historial
 
 Errores JSON con propiedad `error`, sin redirección al login ni detalles de SQL:

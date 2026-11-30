@@ -589,6 +589,118 @@ public sealed class JarvisOpenFrontApiTests
         Assert.Single(await check.OpenFrontChanges.ToListAsync());
     }
 
+    [Fact]
+    public async Task Race_control_lifecycle_tracks_one_issue_without_touching_waiting_refinement()
+    {
+        await using var fixture = await Fixture.CreateAsync([]);
+        var service = new OpenFrontService(fixture.Factory);
+        var refinement = await service.ChangeStatusAsync(Fixture.Person(), 1, OpenFrontStatus.Waiting, 0);
+        const string route = JarvisOpenFrontEndpoints.Prefix + "/race-control/Owner/Repository/39";
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.PutAsJsonAsync(route, new { phase = "inprogress" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.PutAsJsonAsync(route, new { phase = "closed" })).StatusCode);
+
+        var ready = await ObserveAsync(fixture.Client, route, "ready", refinement.Title);
+        Assert.NotEqual(refinement.Id, ready.Id);
+        Assert.Equal("Listo para iniciar", ready.LastAdvance);
+        Assert.Equal(1, ready.Revision);
+        var visible = Assert.Single(await service.ListAsync(Fixture.Person()), front => front.Id == ready.Id);
+        Assert.Equal("owner/repository", visible.GitHubRepository);
+        Assert.Equal(39, visible.GitHubIssueNumber);
+
+        var running = await ObserveAsync(fixture.Client, route, "inprogress");
+        Assert.Equal(ready.Id, running.Id);
+        Assert.Equal(OpenFrontStatus.InProgress, running.Status);
+        Assert.Equal("En ejecución", running.LastAdvance);
+        Assert.Equal(2, running.Revision);
+        Assert.Equal(running, await ObserveAsync(fixture.Client, route.ToLowerInvariant(), "inprogress"));
+        Assert.Equal(running, await ObserveAsync(fixture.Client, route, "ready"));
+        Assert.Equal(HttpStatusCode.Conflict, (await fixture.StatusAsync(ready.Id, running.Revision, 3)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await fixture.Client.PostAsJsonAsync(
+            JarvisOpenFrontEndpoints.Prefix + $"/{ready.Id}/advances",
+            new { expectedRevision = running.Revision, text = "Cambio manual" })).StatusCode);
+        await Assert.ThrowsAsync<OpenFrontIssueManagedException>(() =>
+            service.ChangeStatusAsync(Fixture.Person(), ready.Id, OpenFrontStatus.Waiting, running.Revision));
+
+        var archived = await ObserveAsync(fixture.Client, route, "closed");
+        Assert.Equal(ready.Id, archived.Id);
+        Assert.Equal(OpenFrontStatus.Archived, archived.Status);
+        Assert.Equal(3, archived.Revision);
+        Assert.Equal(archived, await ObserveAsync(fixture.Client, route, "closed"));
+        Assert.Equal(archived, await ObserveAsync(fixture.Client, route, "inprogress"));
+        var remaining = await service.ListAsync(Fixture.Person());
+        Assert.DoesNotContain(remaining, front => front.Id == ready.Id);
+        Assert.Equal(OpenFrontDto.From(refinement), OpenFrontDto.From(Assert.Single(remaining, front => front.Id == refinement.Id)));
+        Assert.Equal(archived, Assert.Single((await fixture.Client.GetFromJsonAsync<OpenFrontDto[]>(JarvisOpenFrontEndpoints.Prefix))!));
+
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var tracked = Assert.Single(await db.OpenFronts.Where(front => front.GitHubIssueNumber == 39).ToListAsync());
+        Assert.Equal(RaceControlIssuePhase.Closed, tracked.RaceControlPhase);
+        var history = await db.OpenFrontChanges.Where(change => change.OpenFrontId == ready.Id)
+            .OrderBy(change => change.Revision).ToListAsync();
+        Assert.Equal(new[] { "created", "raceControlPhase", "raceControlPhase" }, history.Select(change => change.Field));
+        Assert.Equal(history[1].NewValue, history[2].OldValue);
+        using var finalState = JsonDocument.Parse(history[2].NewValue);
+        Assert.Equal("Closed", finalState.RootElement.GetProperty("phase").GetString());
+        Assert.Equal(3, finalState.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal(archived.LastAdvance, finalState.RootElement.GetProperty("lastAdvance").GetString());
+    }
+
+    [Fact]
+    public async Task Race_control_concurrent_creation_and_update_recover_the_winning_revision()
+    {
+        await using var fixture = await Fixture.CreateAsync([]);
+        const string route = JarvisOpenFrontEndpoints.Prefix + "/race-control/owner/repository/39";
+        OpenFrontDto? winner = null;
+        fixture.Race.BeforeNextSave = async () => winner = await ObserveAsync(fixture.Client, route, "ready", "Winner");
+        var created = await ObserveAsync(fixture.Client, route, "ready", "Other attempt");
+        Assert.Equal(winner, created);
+
+        fixture.Race.BeforeNextSave = async () => winner = await ObserveAsync(fixture.Client, route, "closed");
+        var closed = await ObserveAsync(fixture.Client, route, "inprogress");
+        Assert.Equal(winner, closed);
+        Assert.Equal(OpenFrontStatus.Archived, closed.Status);
+
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Single(await db.OpenFronts.Where(front => front.GitHubIssueNumber == 39).ToListAsync());
+        Assert.Equal(2, await db.OpenFrontChanges.CountAsync(change => change.OpenFrontId == created.Id));
+    }
+
+    [Fact]
+    public async Task Race_control_rejects_invalid_observations_and_respects_connector_grants()
+    {
+        await using var fixture = await Fixture.CreateAsync([]);
+        const string route = JarvisOpenFrontEndpoints.Prefix + "/race-control/owner/repository/39";
+        fixture.Client.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client.PutAsJsonAsync(route, new { phase = "ready", title = "Feature" })).StatusCode);
+        fixture.Client.DefaultRequestHeaders.Authorization = new("Bearer", fixture.Token);
+        Assert.Equal(HttpStatusCode.BadRequest, (await fixture.Client.PutAsJsonAsync(route, new { phase = "draft" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await fixture.Client.PutAsJsonAsync(route, new { phase = "ready", title = " " })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await fixture.Client.PutAsJsonAsync(route, new { phase = "ready", title = "Feature", personId = 2 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await fixture.Client.PutAsJsonAsync(route.Replace("/39", "/0"), new { phase = "ready", title = "Feature" })).StatusCode);
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            db.OpenFronts.Add(new OpenFront
+            {
+                PersonId = 1, Title = "Ungrantable", GitHubRepository = "owner/repository",
+                GitHubIssueNumber = 39, RaceControlPhase = RaceControlIssuePhase.Ready
+            });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.PutAsJsonAsync(route, new { phase = "inprogress" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.PutAsJsonAsync(route, new { phase = "ready", title = "Feature" })).StatusCode);
+        await using var check = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal("Ungrantable", (await check.OpenFronts.SingleAsync(front => front.GitHubIssueNumber == 39)).Title);
+        Assert.Empty(await check.OpenFrontChanges.ToListAsync());
+    }
+
+    private static async Task<OpenFrontDto> ObserveAsync(HttpClient client, string route, string phase, string? title = null)
+    {
+        using var response = await client.PutAsJsonAsync(route, new { phase, title });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<OpenFrontDto>())!;
+    }
+
     private static (string, string, string, string, string, long) Values(OpenFrontChange row) =>
         (row.ActorKind, row.ActorId, row.Field, row.OldValue, row.NewValue, row.Revision);
 

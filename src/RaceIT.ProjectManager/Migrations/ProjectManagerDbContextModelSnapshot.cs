@@ -363,6 +363,13 @@ namespace RaceIT.ProjectManager.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<int?>("GitHubIssueNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("GitHubRepository")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("LastAdvance")
                         .IsRequired()
                         .HasMaxLength(2000)
@@ -374,6 +381,9 @@ namespace RaceIT.ProjectManager.Migrations
                         .HasColumnType("nvarchar(2000)");
 
                     b.Property<int>("PersonId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("RaceControlPhase")
                         .HasColumnType("int");
 
                     b.Property<long>("Revision")
@@ -395,8 +405,14 @@ namespace RaceIT.ProjectManager.Migrations
 
                     b.HasIndex("PersonId");
 
+                    b.HasIndex("PersonId", "GitHubRepository", "GitHubIssueNumber")
+                        .IsUnique()
+                        .HasFilter("[GitHubRepository] IS NOT NULL AND [GitHubIssueNumber] IS NOT NULL");
+
                     b.ToTable("OpenFronts", t =>
                         {
+                            t.HasCheckConstraint("CK_OpenFront_RaceControlIssue", "([GitHubRepository] IS NULL AND [GitHubIssueNumber] IS NULL AND [RaceControlPhase] IS NULL) OR ([GitHubRepository] IS NOT NULL AND [GitHubIssueNumber] IS NOT NULL AND [GitHubIssueNumber] > 0 AND [RaceControlPhase] IS NOT NULL AND [RaceControlPhase] BETWEEN 0 AND 2)");
+
                             t.HasCheckConstraint("CK_OpenFront_Revision", "[Revision] >= 0");
 
                             t.HasCheckConstraint("CK_OpenFront_Status", "[Status] >= 0 AND [Status] <= 3");

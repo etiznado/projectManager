@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Text.RegularExpressions;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
@@ -6,7 +8,7 @@ using RaceIT.ProjectManager.Domain;
 namespace RaceIT.ProjectManager.Services;
 
 /// <summary>Personal front operations. Callers supply a server-authenticated actor, never a client owner ID.</summary>
-public sealed class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> factory, JarvisConnectorAccess? connector = null)
+public sealed partial class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> factory, JarvisConnectorAccess? connector = null)
 {
     public async Task<IReadOnlyList<OpenFront>> ListAsync(ClaimsPrincipal actor)
     {
@@ -55,15 +57,110 @@ public sealed class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> 
             PersonId = personId, Title = title, Context = context, Status = status, LastAdvance = lastAdvance, NextStep = nextStep,
             UpdatedAtUtc = DateTimeOffset.UtcNow, Revision = 1
         };
+        return await SaveNewAsync(db, front, actorKind, actorId);
+    }
+
+    private static async Task<OpenFront> SaveNewAsync(ProjectManagerDbContext db, OpenFront front, string actorKind, string actorId)
+    {
         db.OpenFronts.Add(front);
         db.OpenFrontChanges.Add(new OpenFrontChange
         {
-            OpenFront = front, PersonId = personId, ActorKind = actorKind, ActorId = actorId,
-            Field = "created", OldValue = "", NewValue = title, AtUtc = front.UpdatedAtUtc, Revision = 1
+            OpenFront = front, PersonId = front.PersonId, ActorKind = actorKind, ActorId = actorId,
+            Field = "created", OldValue = "", NewValue = front.Title, AtUtc = front.UpdatedAtUtc, Revision = 1
         });
         await db.SaveChangesAsync();
         return front;
     }
+
+    public async Task<OpenFront> ObserveRaceControlIssueAsync(ClaimsPrincipal actor, string repository, int issueNumber,
+        RaceControlIssuePhase phase, string? title)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var personId = await RequireConnectorAsync(db, actor);
+        if (repository is null || !GitHubRepositoryPattern().IsMatch(repository) ||
+            repository.EndsWith("/.", StringComparison.Ordinal) || repository.EndsWith("/..", StringComparison.Ordinal) ||
+            issueNumber <= 0 || !Enum.IsDefined(phase) || title?.Length > 200)
+            throw new ArgumentException("Los datos del issue no son válidos.");
+
+        repository = repository.ToLowerInvariant();
+        try
+        {
+            return await SaveObservationAsync(db, personId, repository, issueNumber, phase, title);
+        }
+        catch (DbUpdateException)
+        {
+            // Re-read after a possible unique-key or revision race using a fresh context.
+            await using var retry = await factory.CreateDbContextAsync();
+            await RequireConnectorAsync(retry, actor);
+            if (!await retry.OpenFronts.AsNoTracking().AnyAsync(front =>
+                front.PersonId == personId && front.GitHubRepository == repository && front.GitHubIssueNumber == issueNumber))
+                throw;
+
+            try
+            {
+                return await SaveObservationAsync(retry, personId, repository, issueNumber, phase, title, canCreate: false);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new OpenFrontConflictException();
+            }
+        }
+    }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex GitHubRepositoryPattern();
+
+    private async Task<OpenFront> SaveObservationAsync(ProjectManagerDbContext db, int personId, string repository,
+        int issueNumber, RaceControlIssuePhase phase, string? title, bool canCreate = true)
+    {
+        var front = await ConnectorFronts(db, personId).SingleOrDefaultAsync(x =>
+            x.GitHubRepository == repository && x.GitHubIssueNumber == issueNumber && x.Person.IsActive);
+        if (front is null)
+        {
+            if (phase != RaceControlIssuePhase.Ready || !canCreate)
+                throw new OpenFrontUnavailableException();
+            if (string.IsNullOrWhiteSpace(title))
+                throw new ArgumentException("El título del issue es obligatorio para crear la tarjeta.");
+
+            return await SaveNewAsync(db, new OpenFront
+            {
+                PersonId = personId,
+                Title = title,
+                Context = "Race Control",
+                Status = OpenFrontStatus.InProgress,
+                LastAdvance = "Listo para iniciar",
+                Revision = 1,
+                GitHubRepository = repository,
+                GitHubIssueNumber = issueNumber,
+                RaceControlPhase = phase
+            }, "connector", connector!.ConnectorId);
+        }
+
+        if (front.RaceControlPhase >= phase)
+            return front;
+
+        var previousState = RaceControlHistoryValue(front);
+        front.RaceControlPhase = phase;
+        front.Status = phase == RaceControlIssuePhase.Closed ? OpenFrontStatus.Archived : OpenFrontStatus.InProgress;
+        front.LastAdvance = phase == RaceControlIssuePhase.Closed ? "Issue cerrado" : "En ejecución";
+        front.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        front.Revision = checked(front.Revision + 1);
+        db.OpenFrontChanges.Add(new OpenFrontChange
+        {
+            OpenFrontId = front.Id, PersonId = personId, ActorKind = "connector", ActorId = connector!.ConnectorId,
+            Field = "raceControlPhase", OldValue = previousState, NewValue = RaceControlHistoryValue(front),
+            AtUtc = front.UpdatedAtUtc, Revision = front.Revision
+        });
+        await db.SaveChangesAsync();
+        return front;
+    }
+
+    private static string RaceControlHistoryValue(OpenFront front) => JsonSerializer.Serialize(new
+    {
+        phase = front.RaceControlPhase.ToString(),
+        status = (int)front.Status,
+        lastAdvance = front.LastAdvance
+    });
 
     private IQueryable<OpenFront> ConnectorFronts(ProjectManagerDbContext db, int personId)
     {
@@ -105,6 +202,8 @@ public sealed class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> 
             if (isConnector) throw new OpenFrontUnavailableException();
             throw new UnauthorizedAccessException("El frente no está disponible.");
         }
+        if (front.RaceControlPhase.HasValue && field is ("status" or "lastAdvance"))
+            throw new OpenFrontIssueManagedException();
         if (front.Revision != expectedRevision) throw new OpenFrontConflictException();
         var oldValue = field switch { "status" => ((int)front.Status).ToString(System.Globalization.CultureInfo.InvariantCulture), "lastAdvance" => front.LastAdvance, _ => front.NextStep };
         if (field == "status") front.Status = status!.Value;
@@ -154,6 +253,7 @@ public sealed class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> 
 }
 
 public sealed class OpenFrontConflictException() : Exception("El frente cambió desde que lo abriste. Recarga la ficha antes de guardar.");
+public sealed class OpenFrontIssueManagedException() : Exception("El issue de GitHub determina el estado y el último avance de esta tarjeta.");
 public sealed class OpenFrontUnavailableException() : Exception("El frente no está disponible.");
 
 public static class OpenFrontPresentation

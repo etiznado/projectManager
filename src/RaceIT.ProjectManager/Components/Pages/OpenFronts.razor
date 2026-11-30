@@ -43,7 +43,15 @@
                 var front = card.Front;
                 <article class="fronts-card @OpenFrontPresentation.StatusClass(front.Status)" @key="front.Id">
                     <div class="fronts-card-head">
-                        <p class="fronts-context">@(front.Context ?? "Frente independiente")</p>
+                        @if (front.GitHubRepository is { } repository && front.GitHubIssueNumber is { } issueNumber)
+                        {
+                            <a class="fronts-context" href="@($"https://github.com/{repository}/issues/{issueNumber}")">Race Control · @repository #@issueNumber</a>
+                            <span class="fronts-status">@OpenFrontPresentation.Label(front.Status)</span>
+                        }
+                        else
+                        {
+                            <p class="fronts-context">@(front.Context ?? "Frente independiente")</p>
+                        }
                     </div>
                     <h2><span class="fronts-id">#@front.Id</span> · @front.Title</h2>
                     <div class="fronts-detail">
@@ -54,28 +62,31 @@
                         <span class="fronts-detail-label">Próximo paso</span>
                         <p>@front.NextStep</p>
                     </div>
-                    <div class="fronts-edit">
-                        <div class="fronts-state-labels" role="group" aria-label="Cambiar estado de @front.Title">
-                            @foreach (var status in Enum.GetValues<OpenFrontStatus>())
+                    @if (!front.RaceControlPhase.HasValue)
+                    {
+                        <div class="fronts-edit">
+                            <div class="fronts-state-labels" role="group" aria-label="Cambiar estado de @front.Title">
+                                @foreach (var status in Enum.GetValues<OpenFrontStatus>())
+                                {
+                                    <button type="button" class="fronts-state-label @OpenFrontPresentation.StatusClass(status)"
+                                            aria-pressed="@(front.Status == status ? "true" : "false")" disabled="@(card.Saving || card.Conflict)"
+                                            @onclick="() => SaveAsync(card, status)">
+                                        @if (front.Status == status) { <span aria-hidden="true">✓</span> }
+                                        @OpenFrontPresentation.Label(status)
+                                    </button>
+                                }
+                            </div>
+                            @if (card.Saving) { <span class="fronts-saving" role="status">Guardando…</span> }
+                            @if (card.Error is not null) { <p class="fronts-error" role="alert">@card.Error</p> }
+                            @if (card.Conflict)
                             {
-                                <button type="button" class="fronts-state-label @OpenFrontPresentation.StatusClass(status)"
-                                        aria-pressed="@(front.Status == status ? "true" : "false")" disabled="@(card.Saving || card.Conflict)"
-                                        @onclick="() => SaveAsync(card, status)">
-                                    @if (front.Status == status) { <span aria-hidden="true">✓</span> }
-                                    @OpenFrontPresentation.Label(status)
-                                </button>
+                                <button type="button" class="fronts-filter" disabled="@card.Saving" @onclick="() => ReloadAsync(card)">Recargar ficha</button>
                             }
+                            <button type="button" class="secondary fronts-archive fronts-icon-button" aria-label="Archivar" title="Archivar" disabled="@(card.Saving || card.Conflict)" @onclick="() => SaveAsync(card, OpenFrontStatus.Archived)">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3zM9 13h6" /></svg>
+                            </button>
                         </div>
-                        @if (card.Saving) { <span class="fronts-saving" role="status">Guardando…</span> }
-                        @if (card.Error is not null) { <p class="fronts-error" role="alert">@card.Error</p> }
-                        @if (card.Conflict)
-                        {
-                            <button type="button" class="fronts-filter" disabled="@card.Saving" @onclick="() => ReloadAsync(card)">Recargar ficha</button>
-                        }
-                        <button type="button" class="secondary fronts-archive fronts-icon-button" aria-label="Archivar" title="Archivar" disabled="@(card.Saving || card.Conflict)" @onclick="() => SaveAsync(card, OpenFrontStatus.Archived)">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3zM9 13h6" /></svg>
-                        </button>
-                    </div>
+                    }
                 </article>
             }
         </section>
