@@ -1,0 +1,119 @@
+.admin-list-heading {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    margin-bottom: 1rem;
+}
+
+.admin-list-heading h2 { margin: 0; }
+
+.admin-add {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    margin: 0;
+    padding: 0;
+    font-size: 1.25rem;
+}
+
+.admin-group {
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    margin-block: .7rem;
+    overflow: hidden;
+}
+
+.admin-group h3,
+.admin-activity-group h4 { margin: 0; }
+
+.admin-toggle {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    width: 100%;
+    margin: 0;
+    padding: .55rem .75rem;
+    border: 0;
+    border-radius: 0;
+    background: var(--input);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.admin-toggle::before {
+    content: "";
+    flex: 0 0 .42rem;
+    width: .42rem;
+    height: .42rem;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: rotate(-45deg);
+}
+
+.admin-toggle[aria-expanded="true"]::before { transform: translateY(-.1em) rotate(45deg); }
+.admin-toggle:hover { color: var(--accent); }
+.admin-toggle:focus-visible { outline-offset: -3px; }
+
+.admin-project-list { margin: 0; padding: 0; list-style: none; }
+
+.admin-project-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    border-top: 1px solid var(--panel-border);
+    padding-right: .5rem;
+}
+
+.admin-project-label {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .2rem .5rem;
+    padding: .5rem .75rem;
+    background: transparent;
+    overflow-wrap: anywhere;
+}
+
+.admin-row-edit { grid-column: 2; grid-row: 1; align-self: center; margin: .2rem 0; }
+.admin-milestone { grid-column: 1 / -1; margin: .15rem .75rem .7rem 1.7rem; }
+.admin-activity-groups { padding: .5rem; }
+.admin-activity-group + .admin-activity-group { margin-top: .5rem; }
+.admin-activity-group h4 { font-size: .95rem; }
+.admin-activity-group .admin-toggle { border-radius: 4px; }
+.admin-activity-table { overflow-x: auto; }
+.admin-activity-table table { min-width: 38rem; }
+.admin-activity-table .work-description { margin-bottom: 0; }
+
+.admin-work-dialog {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    box-sizing: border-box;
+    border: 0;
+    color: inherit;
+}
+
+.admin-work-dialog:not([open]) { display: none; }
+.admin-work-dialog::backdrop { background: transparent; }
+
+.admin-page ::deep form > label {
+    display: flex;
+    flex-direction: column;
+    gap: .3rem;
+    margin: 0 0 .7rem;
+    max-width: 36rem;
+}
+
+.admin-page ::deep form > label > :is(input, select, textarea) {
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.admin-page ::deep form > .form-actions { margin-block: 1rem; }

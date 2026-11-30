@@ -26,9 +26,9 @@
     <label>Estimación total (horas)<InputNumber @bind-Value="input.CurrentEstimateHours" ParsingErrorMessage="Captura un número válido." step="@(ExistingActivity is null ? "0.25" : "0.01")" /></label>
     <div class="form-actions">
         <button type="submit" disabled="@saving">@(ExistingActivity is null ? "Crear actividad" : "Guardar cambios")</button>
-        @if (ExistingActivity is not null)
+        @if (ExistingActivity is not null || OnCancel.HasDelegate)
         {
-            <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">Cancelar edición</button>
+            <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">@(ExistingActivity is null ? "Cancelar" : "Cancelar edición")</button>
         }
     </div>
 </EditForm>

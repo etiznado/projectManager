@@ -25,9 +25,9 @@
     <label>Fecha meta (opcional)<InputDate @bind-Value="input.TargetDate" ParsingErrorMessage="Captura una fecha válida." class="calendar-date" /></label>
     <div class="form-actions">
         <button type="submit" disabled="@saving">@(ExistingProject is null ? "Crear proyecto" : "Guardar cambios")</button>
-        @if (ExistingProject is not null)
+        @if (ExistingProject is not null || OnCancel.HasDelegate)
         {
-            <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">Cancelar edición</button>
+            <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">@(ExistingProject is null ? "Cancelar" : "Cancelar edición")</button>
         }
     </div>
 </EditForm>
@@ -43,6 +43,7 @@
     private List<Person> people = [];
     private bool isAdmin;
     private bool saving;
+    public bool IsSaving => saving;
     private string? error;
     private int? initializedProjectId;
 
