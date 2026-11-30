@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
@@ -25,6 +26,186 @@ namespace RaceIT.ProjectManager.Tests;
 
 public sealed class JarvisPlanningApiTests
 {
+    [Fact]
+    public async Task Interactive_creation_persists_independent_project_and_activity_descriptions()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var access = new WorkAccess(new InteractiveAuthentication(personId: "2"), fixture.Factory);
+        var projects = new ProjectService(fixture.Factory, access);
+        var activities = new ActivityService(fixture.Factory, access);
+        var project = await projects.CreateProjectAsync(new ProjectInput
+        {
+            Name = "Proyecto sintético", Description = "Milestone: piloto\nDependencia: diseño", TargetDate = new DateOnly(2027, 3, 5)
+        });
+        var activity = await activities.CreateOwnAsync(new ActivityInput
+        {
+            Title = "Actividad sintética", Description = "Verificar el informe", ProjectId = project.Id, CurrentEstimateHours = 4m
+        });
+        Assert.NotEqual(project.Description, activity.Description);
+        var reloadedProject = await fixture.Get("projects", project.Id);
+        var reloadedActivity = await fixture.Get("activities", activity.Id);
+        Assert.Equal(project.Description, reloadedProject.Description);
+        Assert.Equal(project.TargetDate, reloadedProject.TargetDate);
+        Assert.Equal(activity.Description, reloadedActivity.Description);
+        Assert.Equal(project.Id, reloadedActivity.ParentId);
+        Assert.Equal(4m, reloadedActivity.CurrentEstimateHours);
+        Assert.Equal(2, activity.PersonId);
+        Assert.Equal(2, project.PersonId);
+    }
+
+    [Theory]
+    [InlineData("projects", "name")]
+    [InlineData("activities", "title")]
+    public async Task Descriptions_round_trip_through_planning_and_interactive_reads(string collection, string nameField)
+    {
+        await using var fixture = await Fixture.CreateAsync(config => Fixture.ConfigurePlanning(config, "enabled"));
+        var original = "Milestone: piloto\nDependencia: recibir diseño";
+        var create = new Dictionary<string, object?> { [nameField] = "Synthetic", ["description"] = original };
+        if (collection == "projects")
+        {
+            create["initiativeId"] = 1;
+            create["targetDate"] = "2027-03-05";
+        }
+        else
+        {
+            create["projectId"] = 1;
+            create["initialEstimateHours"] = 4m;
+        }
+        var created = await fixture.Create(collection, create);
+        Assert.Equal(original, created.Description);
+        Assert.Equal(original, Assert.Single(await fixture.List(collection), x => x.Id == created.Id).Description);
+
+        var updatedText = "Verificar y archivar el informe";
+        var edit = new Dictionary<string, object?> { [nameField] = created.Name, ["description"] = updatedText };
+        var updated = await fixture.AssertMutation(collection, created.Id, fixture.Put(collection, created, "", edit));
+        Assert.Equal(updatedText, updated.Description);
+        Assert.Equal(created.ParentId, updated.ParentId);
+        Assert.Equal(created.TargetDate, updated.TargetDate);
+        Assert.Equal(created.CurrentEstimateHours, updated.CurrentEstimateHours);
+
+        var access = new WorkAccess(new InteractiveAuthentication(), fixture.Factory);
+        if (collection == "projects")
+        {
+            var project = Assert.Single(await new ProjectService(fixture.Factory, access).ListProjectsAsync(), x => x.Id == created.Id);
+            Assert.Equal(updatedText, project.Description);
+            Assert.Equal(1, project.PersonId);
+        }
+        else
+        {
+            var detail = await new WorkRecordService(fixture.Factory, access).GetDetailAsync(created.Id);
+            Assert.Equal(updatedText, detail.Activity.Description);
+            Assert.Equal(1, detail.Activity.PersonId);
+        }
+
+        var history = await fixture.Client.GetFromJsonAsync<PlanningHistoryDto[]>(Fixture.Path(collection, created.Id) + "/history");
+        var change = Assert.Single(history!, x => x.Operation == "edit");
+        using var oldValue = JsonDocument.Parse(change.OldValue);
+        using var newValue = JsonDocument.Parse(change.NewValue);
+        Assert.Equal(original, oldValue.RootElement.GetProperty("description").GetString());
+        Assert.Equal(updatedText, newValue.RootElement.GetProperty("description").GetString());
+    }
+
+    [Theory]
+    [InlineData("projects", "name")]
+    [InlineData("activities", "title")]
+    public async Task Description_edits_preserve_omission_accept_null_and_reject_invalid_values(string collection, string nameField)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        using var legacyResponse = await fixture.Client.GetAsync(Fixture.Path(collection, 1));
+        legacyResponse.EnsureSuccessStatusCode();
+        using var legacyValue = JsonDocument.Parse(await legacyResponse.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.Null, legacyValue.RootElement.GetProperty("description").ValueKind);
+        var legacy = await fixture.Get(collection, 1);
+
+        var maxLengthText = new string('ñ', 2000);
+        var edit = new Dictionary<string, object?> { [nameField] = legacy.Name, ["description"] = maxLengthText };
+        var populated = await fixture.AssertMutation(collection, legacy.Id, fixture.Put(collection, legacy, "", edit));
+        Assert.Equal(maxLengthText, populated.Description);
+        foreach (var invalid in new object[] { new string('a', 2001), 3 })
+        {
+            edit["description"] = invalid;
+            using var response = await fixture.Put(collection, populated, "", edit);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var afterRejected = await fixture.Get(collection, legacy.Id);
+            Assert.Equal(populated.Revision, afterRejected.Revision);
+            Assert.Equal(populated.Fingerprint, afterRejected.Fingerprint);
+            Assert.Equal(maxLengthText, afterRejected.Description);
+        }
+        edit.Remove("description");
+        var omitted = await fixture.AssertMutation(collection, legacy.Id, fixture.Put(collection, populated, "", edit));
+        Assert.Equal(maxLengthText, omitted.Description);
+
+        edit["description"] = null;
+        var cleared = await fixture.AssertMutation(collection, legacy.Id, fixture.Put(collection, omitted, "", edit));
+        Assert.Null(cleared.Description);
+    }
+
+    [Theory]
+    [InlineData("projects", "name")]
+    [InlineData("activities", "title")]
+    public async Task Description_only_interactive_edit_invalidates_stale_planning_fingerprint(string collection, string nameField)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var before = await fixture.Get(collection, 1);
+        var access = new WorkAccess(new InteractiveAuthentication(), fixture.Factory);
+        const string text = "Detalle\nValidado";
+        if (collection == "projects")
+        {
+            var service = new ProjectService(fixture.Factory, access);
+            var project = Assert.Single(await service.ListProjectsAsync(), x => x.Id == before.Id);
+            var saved = await service.UpdateProjectAsync(project.Id, new ProjectInput
+            {
+                Name = project.Name, Description = text, InitiativeId = project.InitiativeId,
+                PersonId = project.PersonId, TargetDate = project.TargetDate
+            });
+            Assert.Equal(project.EstimatedDate, saved.EstimatedDate);
+            Assert.Equal(project.PersonId, saved.PersonId);
+        }
+        else
+        {
+            var saved = await new ActivityService(fixture.Factory, access).UpdateAsync(before.Id, new ActivityInput
+            {
+                Title = before.Name, Description = text, ProjectId = before.ParentId,
+                PersonId = 1, CurrentEstimateHours = before.CurrentEstimateHours!.Value
+            });
+            Assert.Equal(1, saved.PersonId);
+            await using var db = await fixture.Factory.CreateDbContextAsync();
+            Assert.Equal(3m, (await db.PlanBlocks.SingleAsync(x => x.ActivityId == before.Id)).PlannedHours);
+        }
+
+        var edit = new Dictionary<string, object?> { [nameField] = before.Name, ["description"] = "No debe guardar" };
+        using var response = await fixture.Put(collection, before, "", edit);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var after = await fixture.Get(collection, before.Id);
+        Assert.Equal(before.Revision, after.Revision);
+        Assert.NotEqual(before.Fingerprint, after.Fingerprint);
+        Assert.Equal(text, after.Description);
+        Assert.Equal(before.ParentId, after.ParentId);
+        Assert.Equal(before.TargetDate, after.TargetDate);
+        Assert.Equal(before.CurrentEstimateHours, after.CurrentEstimateHours);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1000001)]
+    public async Task Interactive_activity_edit_preserves_an_out_of_range_planning_estimate(int originalEstimate)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var created = await fixture.Create("activities", new { title = "Synthetic activity", initialEstimateHours = originalEstimate });
+        var service = new ActivityService(fixture.Factory, new WorkAccess(new InteractiveAuthentication(), fixture.Factory));
+        var input = new ActivityInput
+        {
+            Title = created.Name, Description = "Detalle", PersonId = 1, CurrentEstimateHours = originalEstimate
+        };
+        await service.UpdateAsync(created.Id, input);
+        var reloaded = await fixture.Get("activities", created.Id);
+        Assert.Equal(input.Description, reloaded.Description);
+        Assert.Equal(originalEstimate, reloaded.CurrentEstimateHours);
+        input.CurrentEstimateHours = originalEstimate + 2000000m;
+        await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAsync(created.Id, input));
+        Assert.Equal(originalEstimate, (await fixture.Get("activities", created.Id)).CurrentEstimateHours);
+    }
+
     [Fact]
     public async Task Equivalent_database_decimal_scales_keep_the_same_fingerprint_and_valid_precondition()
     {
@@ -691,6 +872,13 @@ public sealed class JarvisPlanningApiTests
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(modified).Build();
             Assert.Throws<InvalidOperationException>(() => JarvisPlanningAccess.Read(configuration, JarvisConnectorAccess.Read(configuration)));
         }
+    }
+
+    private sealed class InteractiveAuthentication(string personId = "1") : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(
+            new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
+                [new("PersonId", personId), new("auth_source", "selector")], "test"))));
     }
 
     private sealed class Fixture(SqliteConnection connection, Dictionary<string, string?> configuration, string token) : IAsyncDisposable

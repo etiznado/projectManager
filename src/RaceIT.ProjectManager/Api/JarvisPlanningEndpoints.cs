@@ -53,22 +53,43 @@ public static class JarvisPlanningEndpoints
         endpoints.MapPost(Prefix + "/initiatives", async (CreateInitiativeRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
             await service.ResultAsync(() => service.CreateAsync(user, "initiative", new(request.Name, request.Description, null, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPost(Prefix + "/projects", async (CreateProjectRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "project", new(request.Name, null, request.InitiativeId, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "project", new(request.Name, request.Description, request.InitiativeId, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPost(Prefix + "/activities", async (CreateActivityRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "activity", new(request.Title, null, request.ProjectId, null, request.InitialEstimateHours)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "activity", new(request.Title, request.Description, request.ProjectId, null, request.InitialEstimateHours)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         // Creation uses the same typed error contract as other operations without changing /fronts.
         endpoints.MapPut(Prefix + "/initiatives/{id:int}", async (int id, EditInitiativeRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
             await service.ResultAsync(() => service.MutateAsync(user, "initiative", id, "edit", request.Command() with { Name = request.Name, Description = request.Description, DescriptionSpecified = true }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/projects/{id:int}", async (int id, EditProjectRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "project", id, "edit", request.Command() with { Name = request.Name, ParentSpecified = request.InitiativeId.ValueKind != JsonValueKind.Undefined, ParentId = Parent(request.InitiativeId) }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "project", id, "edit", request.Command() with
+            {
+                Name = request.Name,
+                Description = Description(request.Description),
+                DescriptionSpecified = request.Description.ValueKind != JsonValueKind.Undefined,
+                ParentSpecified = request.InitiativeId.ValueKind != JsonValueKind.Undefined,
+                ParentId = Parent(request.InitiativeId)
+            }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}", async (int id, EditActivityRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "edit", request.Command() with { Name = request.Title, ParentSpecified = request.ProjectId.ValueKind != JsonValueKind.Undefined, ParentId = Parent(request.ProjectId) }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "edit", request.Command() with
+            {
+                Name = request.Title,
+                Description = Description(request.Description),
+                DescriptionSpecified = request.Description.ValueKind != JsonValueKind.Undefined,
+                ParentSpecified = request.ProjectId.ValueKind != JsonValueKind.Undefined,
+                ParentId = Parent(request.ProjectId)
+            }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}/status", async (int id, PlanningStatusRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
             await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "status", request.Command() with { Status = request.Status }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}/dependencies", async (int id, PlanningDependenciesRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
             await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "dependencies", request.Command() with { PredecessorIds = request.PredecessorIds }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         return endpoints;
     }
+
+    private static string? Description(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Undefined or JsonValueKind.Null => null,
+        JsonValueKind.String => value.GetString(),
+        _ => throw new ArgumentException("Descripción inválida.")
+    };
 
     private static int? Parent(JsonElement value) => value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null :
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var id) && id > 0 ? id : throw new ArgumentException("Relación inválida.");
@@ -77,9 +98,9 @@ public static class JarvisPlanningEndpoints
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateInitiativeRequest { public string? PlanId { get; init; } public required string Name { get; init; } public string? Description { get; init; } public DateOnly? TargetDate { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateProjectRequest { public string? PlanId { get; init; } public required string Name { get; init; } public int? InitiativeId { get; init; } public DateOnly? TargetDate { get; init; } }
+public sealed record CreateProjectRequest { public string? PlanId { get; init; } public required string Name { get; init; } public string? Description { get; init; } public int? InitiativeId { get; init; } public DateOnly? TargetDate { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateActivityRequest { public string? PlanId { get; init; } public required string Title { get; init; } public int? ProjectId { get; init; } public required decimal InitialEstimateHours { get; init; } }
+public sealed record CreateActivityRequest { public string? PlanId { get; init; } public required string Title { get; init; } public string? Description { get; init; } public int? ProjectId { get; init; } public required decimal InitialEstimateHours { get; init; } }
 public abstract record PlanningPreconditions
 {
     // Accepted only for older clients; never used by the write command.
@@ -91,9 +112,9 @@ public abstract record PlanningPreconditions
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EditInitiativeRequest : PlanningPreconditions { public required string Name { get; init; } public string? Description { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record EditProjectRequest : PlanningPreconditions { public required string Name { get; init; } public JsonElement InitiativeId { get; init; } }
+public sealed record EditProjectRequest : PlanningPreconditions { public required string Name { get; init; } public JsonElement Description { get; init; } public JsonElement InitiativeId { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record EditActivityRequest : PlanningPreconditions { public required string Title { get; init; } public JsonElement ProjectId { get; init; } }
+public sealed record EditActivityRequest : PlanningPreconditions { public required string Title { get; init; } public JsonElement Description { get; init; } public JsonElement ProjectId { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanningAdvanceRequest : PlanningPreconditions { public required string Text { get; init; } }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

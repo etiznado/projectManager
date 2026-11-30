@@ -111,6 +111,7 @@ input, select, textarea {
 }
 
 textarea { min-height: 4rem; }
+.work-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 .calendar-date { cursor: text; }
 .calendar-date::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 1; }
 

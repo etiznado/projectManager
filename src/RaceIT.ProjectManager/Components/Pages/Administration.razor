@@ -79,7 +79,14 @@
     <ul>
     @foreach (var project in projects)
     {
-        <li>@project.Name <span class="muted">· @(project.Initiative?.Name ?? "Sin iniciativa") · @(project.Person?.Name ?? "Sin responsable")</span> <button type="button" class="secondary project-edit" @onclick="() => EditProject(project)">Editar</button></li>
+        <li>
+            @project.Name <span class="muted">· @(project.Initiative?.Name ?? "Sin iniciativa") · @(project.Person?.Name ?? "Sin responsable")</span>
+            <button type="button" class="secondary project-edit" @onclick="() => EditProject(project)">Editar</button>
+            @if (!string.IsNullOrEmpty(project.Description))
+            {
+                <p class="work-description">@project.Description</p>
+            }
+        </li>
     }
     </ul>
 </section>
@@ -89,8 +96,8 @@
 {
 <section class="panel">
     <h2>Actividades</h2>
-    <h3 tabindex="-1" @ref="formHeading">@(editingActivity is null ? "Nueva actividad" : $"Editar actividad: {editingActivity.Title}")</h3>
-    <ActivityForm @key="editingActivity?.Id ?? 0" ExistingActivity="editingActivity" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync" OnCancel="CancelActivityEdit" />
+    <h3>Nueva actividad</h3>
+    <ActivityForm OnCreated="OnActivityCreatedAsync" />
     <h3>Actividades registradas</h3>
     @if (rows.Count == 0) { <p class="muted">Sin actividades.</p> }
     else
@@ -100,20 +107,41 @@
             <tbody>
             @foreach (var row in rows)
             {
-                <tr>
-                    <td>@row.Activity.Title</td>
+                <tr @key="row.Activity.Id">
+                    <td>
+                        @row.Activity.Title
+                        @if (!string.IsNullOrEmpty(row.Activity.Description))
+                        {
+                            <p class="work-description">@row.Activity.Description</p>
+                        }
+                    </td>
                     <td>@(row.Activity.Project?.Name ?? "Sin proyecto")</td>
                     <td>@(row.Activity.Person?.Name ?? "Sin responsable")</td>
                     <td>@row.Activity.CurrentEstimateHours.ToString("0.##") h</td>
                     <td>@row.RemainingHours.ToString("0.##") h @if (row.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</td>
                     <td>@Status(row.Activity.Status)</td>
-                    <td><button type="button" class="secondary project-edit" @onclick="() => EditActivity(row.Activity)">Editar</button></td>
+                    <td><button type="button" class="secondary project-edit" @ref="activityEditButtons[row.Activity.Id]" @onclick="() => EditActivity(row.Activity)">Editar</button></td>
                 </tr>
             }
             </tbody>
         </table>
     }
 </section>
+}
+
+@if (editingActivity is not null)
+{
+    <div class="modal-backdrop" tabindex="-1" @ref="editActivityModal" @onkeydown="OnEditActivityKeyDown" @onclick="CancelActivityEditAsync">
+        <section class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-activity-title" @onclick:stopPropagation>
+            <div class="modal-head">
+                <h2 id="edit-activity-title">Editar actividad: @editingActivity.Title</h2>
+                <button type="button" class="modal-close" aria-label="Cerrar edición de actividad" @onclick="CancelActivityEditAsync">✕</button>
+            </div>
+            <div class="modal-body">
+                <ActivityForm @key="editingActivity.Id" @ref="editActivityForm" ExistingActivity="editingActivity" OnSaved="OnActivitySavedAsync" OnCancel="CancelActivityEditAsync" />
+            </div>
+        </section>
+    </div>
 }
 
 @if (section == AdminSection.Templates)
@@ -171,6 +199,11 @@
     private Project? editingProject;
     private List<ActivityService.ActivityRow> rows = [];
     private Activity? editingActivity;
+    private ActivityForm? editActivityForm;
+    private ElementReference editActivityModal;
+    private bool focusEditActivityModal;
+    private int? focusActivityEditButtonId;
+    private readonly Dictionary<int, ElementReference> activityEditButtons = [];
     private List<Template> templates = [];
     private int selectedTemplateId;
     private Template? SelectedTemplate => templates.FirstOrDefault(x => x.Id == selectedTemplateId);
@@ -190,13 +223,27 @@
         editingPerson = null;
         editingInitiative = null;
         editingProject = null;
-        editingActivity = null;
         selectedTemplateId = 0;
         CancelDeleteTemplate();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (focusEditActivityModal)
+        {
+            focusEditActivityModal = false;
+            try { await editActivityModal.FocusAsync(); }
+            catch { /* el modal aún no está en el DOM */ }
+        }
+        if (focusActivityEditButtonId is int activityId)
+        {
+            focusActivityEditButtonId = null;
+            if (activityEditButtons.TryGetValue(activityId, out var button))
+            {
+                try { await button.FocusAsync(); }
+                catch { /* el botón ya no está en el DOM */ }
+            }
+        }
         if (focusDeleteTemplateModal)
         {
             focusDeleteTemplateModal = false;
@@ -250,9 +297,30 @@
         await Load();
     }
 
-    private void EditActivity(Activity activity) { editingActivity = activity; focusFormHeading = true; }
-    private void CancelActivityEdit() => editingActivity = null;
-    private async Task OnActivitySavedAsync(Activity _) { editingActivity = null; await Load(); }
+    private void EditActivity(Activity activity)
+    {
+        editingActivity = activity;
+        focusEditActivityModal = true;
+    }
+
+    private Task OnEditActivityKeyDown(KeyboardEventArgs args) =>
+        args.Key == "Escape" ? CancelActivityEditAsync() : Task.CompletedTask;
+
+    private Task CancelActivityEditAsync() =>
+        editActivityForm?.IsSaving == true ? Task.CompletedTask : CloseActivityEditAsync();
+
+    private async Task CloseActivityEditAsync()
+    {
+        if (editingActivity is not { } activity) return;
+        editingActivity = null;
+        editActivityForm = null;
+        await Load();
+        if (section == AdminSection.Activities) focusActivityEditButtonId = activity.Id;
+    }
+
+    private Task OnActivityCreatedAsync(Activity _) => Load();
+
+    private Task OnActivitySavedAsync(Activity _) => CloseActivityEditAsync();
 
     private void EditTemplate(Template template) { selectedTemplateId = template.Id; focusFormHeading = true; }
     private void CancelTemplateEdit() => selectedTemplateId = 0;

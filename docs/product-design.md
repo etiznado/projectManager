@@ -2,7 +2,9 @@
 
 Acuerdos funcionales del MVP de RaceIT, consolidados desde el diseño del 20 de octubre de 2026 y sus acuerdos posteriores. Este documento conserva las reglas del producto; no certifica implementación, pruebas ni aprobaciones de una feature. Para eso se consulta su issue, el código y la evidencia de Codex según el [índice de documentación](README.md).
 
-El formulario de creación de actividades no captura dependencias: solo título, proyecto opcional, responsable cuando aplica y estimación. El modelo conserva dependencias; su uso por la API privada se describe en el [contrato de planificación de Jarvis](jarvis-planning-api.md), con los límites aprobados en su issue.
+Un proyecto y una actividad pueden tener cada uno su propia descripción opcional de hasta 2000 caracteres. En Mis proyectos y Administración, la descripción del proyecto admite notas de milestone y dependencias como texto libre. La descripción de la actividad permite registrar el detalle del trabajo y consultarlo en Administración y en el detalle de Mi semana. En Administración la edición de actividad abre un modal que conserva la sección seleccionada y refresca la lista al cerrar.
+
+El formulario de alta de actividades captura título, descripción opcional, proyecto opcional, responsable cuando aplica y estimación. Las relaciones de dependencia entre actividades conservan su contrato existente en el [contrato de planificación de Jarvis](jarvis-planning-api.md).
 
 Acuerdo posterior (2026-10-23): en Administración, el formulario de Personas incluye la jornada diaria editable de lunes a domingo al crear y editar. Cambiar la bolsa semanal de referencia no ajusta las horas diarias; la suma de la jornada puede diferir de la bolsa.
 
@@ -95,7 +97,7 @@ La ✕ de cada fila retira la actividad completa de esa semana y la devuelve a d
 
 ### Detalle en modal
 
-Hacer clic en una fila o en su barra selecciona la misma actividad y abre su detalle en un modal: título completo, proyecto, estado, estimación, horas registradas y pendientes; controles para iniciar, pausar, reanudar, registrar tiempo y completar según corresponda. La edición de horas del bloque vive en este modal, con máximo igual a las horas pendientes. Cerrar con la ✕, clic en el fondo o Escape conserva el contexto seleccionado y actualiza la lista al guardar.
+Hacer clic en una fila o en su barra selecciona la misma actividad y abre su detalle en un modal: título completo, descripción si existe, proyecto, estado, estimación, horas registradas y pendientes; controles para iniciar, pausar, reanudar, registrar tiempo y completar según corresponda. La edición de horas del bloque vive en este modal, con máximo igual a las horas pendientes. Cerrar con la ✕, clic en el fondo o Escape conserva el contexto seleccionado y actualiza la lista al guardar.
 
 Es el detalle de la actividad seleccionada, no una lista de actividades terminadas.
 
