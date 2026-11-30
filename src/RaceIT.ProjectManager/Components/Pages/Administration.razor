@@ -6,6 +6,7 @@
 @inject TemplateService Templates
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IConfiguration Configuration
+@inject IJSRuntime JS
 
 <PageTitle>Administración | RaceIT</PageTitle>
 <h1>Administración</h1>
@@ -131,8 +132,8 @@
 
 @if (editingActivity is not null)
 {
-    <div class="modal-backdrop" tabindex="-1" @ref="editActivityModal" @onkeydown="OnEditActivityKeyDown" @onclick="CancelActivityEditAsync">
-        <section class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-activity-title" @onclick:stopPropagation>
+    <dialog class="modal-backdrop activity-edit-dialog" aria-labelledby="edit-activity-title" @ref="editActivityModal" @onkeydown="OnEditActivityKeyDown" @onclick="CancelActivityEditAsync">
+        <section class="modal" @onclick:stopPropagation>
             <div class="modal-head">
                 <h2 id="edit-activity-title">Editar actividad: @editingActivity.Title</h2>
                 <button type="button" class="modal-close" aria-label="Cerrar edición de actividad" @onclick="CancelActivityEditAsync">✕</button>
@@ -141,7 +142,7 @@
                 <ActivityForm @key="editingActivity.Id" @ref="editActivityForm" ExistingActivity="editingActivity" OnSaved="OnActivitySavedAsync" OnCancel="CancelActivityEditAsync" />
             </div>
         </section>
-    </div>
+    </dialog>
 }
 
 @if (section == AdminSection.Templates)
@@ -218,6 +219,7 @@
 
     private void SelectSection(AdminSection selected)
     {
+        if (editingActivity is not null) return;
         section = selected;
         error = null;
         editingPerson = null;
@@ -232,8 +234,9 @@
         if (focusEditActivityModal)
         {
             focusEditActivityModal = false;
-            try { await editActivityModal.FocusAsync(); }
-            catch { /* el modal aún no está en el DOM */ }
+            await using var modalModule = await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Pages/Administration.razor.js");
+            await modalModule.InvokeVoidAsync("openActivityEdit", editActivityModal);
         }
         if (focusActivityEditButtonId is int activityId)
         {
@@ -299,6 +302,7 @@
 
     private void EditActivity(Activity activity)
     {
+        if (editingActivity is not null) return;
         editingActivity = activity;
         focusEditActivityModal = true;
     }
@@ -315,7 +319,7 @@
         editingActivity = null;
         editActivityForm = null;
         await Load();
-        if (section == AdminSection.Activities) focusActivityEditButtonId = activity.Id;
+        if (section == AdminSection.Activities && editingActivity is null) focusActivityEditButtonId = activity.Id;
     }
 
     private Task OnActivityCreatedAsync(Activity _) => Load();
