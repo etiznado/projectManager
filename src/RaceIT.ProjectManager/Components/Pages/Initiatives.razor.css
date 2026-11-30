@@ -5,6 +5,7 @@
 .initiative-count { color: var(--accent); white-space: nowrap; }
 .initiative-count > span { display: inline-block; margin: 0 .1em; font-size: .8em; vertical-align: .06em; }
 .delivery-actions button { margin: 0; }
+.initiative-filter { width: auto; margin: 0; white-space: nowrap; }
 .fullscreen-toggle { display: inline-flex; align-items: center; justify-content: center; padding: .55rem; }
 .fullscreen-toggle svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .fullscreen-toggle .fullscreen-restore { display: none; }
