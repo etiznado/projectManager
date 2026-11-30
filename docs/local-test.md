@@ -9,7 +9,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
 El permiso de ejecución se limita a esa terminal y termina al cerrarla; no modifica la política permanente del equipo. Los archivos `.ps1` deben ejecutarse con PowerShell, no directamente como scripts de Git Bash. El arranque carga explícitamente la biblioteca DPAPI correspondiente a la edición de PowerShell.
 
-El comando compila la aplicación real y la inicia en segundo plano con el perfil `PrivateQa` aprobado. Si esa misma instancia ya existe, informa su estado en lugar de duplicarla. Espera una respuesta del login antes de comunicar que arrancó. Abre la dirección de navegador anotada en la configuración privada, elige el usuario sintético autorizado en el selector y entra en **Frentes abiertos**.
+El comando compila la aplicación real y la inicia en segundo plano con el perfil `PrivateQa` aprobado. Si esa misma instancia ya existe, informa su estado en lugar de duplicarla. Espera una respuesta del login antes de comunicar que arrancó. Abre la dirección de navegador anotada en la configuración privada, elige el usuario sintético autorizado en el selector y entra en **Radar**.
 
 Para detenerla:
 
@@ -37,7 +37,7 @@ El PFX local cifrado se conserva entre arranques. Su contraseña UTF-8 se proteg
 
 Los logs y el estado de proceso permanecen en `.local-test/`, sin cuerpos/cabeceras de autenticación ni digest. El perfil rechaza endpoints Kestrel o URL/puertos adicionales configurados desde el entorno, y mantiene comprobación loopback por solicitud. No añade CORS, proxies confiables, LAN, túneles ni reglas de firewall.
 
-## Actualización de Frentes abiertos
+## Actualización de Radar
 
 La página consulta sus datos cada **30 segundos** mientras está abierta, sin recargar el documento ni navegar. Así puede mostrar el estado, último avance y próximo paso guardados por Jarvis. Las lecturas respetan el propietario de la sesión y no generan historial.
 

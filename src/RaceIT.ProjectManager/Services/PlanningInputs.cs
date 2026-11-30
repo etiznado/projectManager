@@ -5,9 +5,9 @@ namespace RaceIT.ProjectManager.Services;
 
 public sealed class PersonInput : IValidatableObject
 {
-    [Required(ErrorMessage = "Captura el nombre."), StringLength(200)]
+    [Required(ErrorMessage = "Captura el nombre."), StringLength(200, ErrorMessage = "El nombre admite hasta 200 caracteres.")]
     public string Name { get; set; } = "";
-    [EmailAddress, StringLength(200)] public string? Email { get; set; }
+    [EmailAddress(ErrorMessage = "Captura una dirección de correo válida."), StringLength(200, ErrorMessage = "El correo admite hasta 200 caracteres.")] public string? Email { get; set; }
     public PersonRole Role { get; set; } = PersonRole.User;
     public PlanningMode PlanningMode { get; set; } = PlanningMode.Weekly;
     [Range(typeof(decimal), "0", "100000", ErrorMessage = "La bolsa semanal no puede ser negativa.")]
@@ -41,15 +41,15 @@ public sealed class WorkdayInput
 
 public sealed class InitiativeInput
 {
-    [Required(ErrorMessage = "Captura el nombre."), StringLength(200)]
+    [Required(ErrorMessage = "Captura el nombre."), StringLength(200, ErrorMessage = "El nombre admite hasta 200 caracteres.")]
     public string Name { get; set; } = "";
-    [StringLength(2000)] public string? Description { get; set; }
+    [StringLength(2000, ErrorMessage = "La descripción admite hasta 2000 caracteres.")] public string? Description { get; set; }
     public DateOnly? TargetDate { get; set; }
 }
 
 public sealed class ProjectInput
 {
-    [Required(ErrorMessage = "Captura el nombre."), StringLength(200)]
+    [Required(ErrorMessage = "Captura el nombre."), StringLength(200, ErrorMessage = "El nombre admite hasta 200 caracteres.")]
     public string Name { get; set; } = "";
     [StringLength(2000, ErrorMessage = "La descripción admite hasta 2000 caracteres.")]
     public string? Description { get; set; }
@@ -60,7 +60,7 @@ public sealed class ProjectInput
 
 public sealed class ActivityInput : IValidatableObject
 {
-    [Required(ErrorMessage = "Captura el título."), StringLength(200)]
+    [Required(ErrorMessage = "Captura el título."), StringLength(200, ErrorMessage = "El título admite hasta 200 caracteres.")]
     public string Title { get; set; } = "";
     [StringLength(2000, ErrorMessage = "La descripción admite hasta 2000 caracteres.")]
     public string? Description { get; set; }
@@ -80,7 +80,7 @@ public sealed class ActivityInput : IValidatableObject
 
 public sealed class TemplateEditorInput : IValidatableObject
 {
-    [Required(ErrorMessage = "Captura el nombre."), StringLength(200)]
+    [Required(ErrorMessage = "Captura el nombre."), StringLength(200, ErrorMessage = "El nombre admite hasta 200 caracteres.")]
     public string Name { get; set; } = "";
     public TemplateCategory Category { get; set; } = TemplateCategory.Before;
     public List<TemplateItemEditInput> Items { get; set; } = [new()];
@@ -115,7 +115,7 @@ public sealed class ManualTimeInput : IValidatableObject
 {
     [Range(typeof(decimal), "0.01", "1000000", ErrorMessage = "Captura una cantidad mayor a cero.")]
     public decimal Hours { get; set; }
-    [StringLength(2000)] public string? Note { get; set; }
+    [StringLength(2000, ErrorMessage = "La nota admite hasta 2000 caracteres.")] public string? Note { get; set; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext context)
     {

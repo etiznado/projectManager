@@ -1,52 +1,69 @@
 @inherits LayoutComponentBase
 @inject RaceIT.ProjectManager.Services.ThemeState Theme
+@inject NavigationManager Navigation
+@implements IDisposable
 
 <AuthorizeView>
     <Authorized Context="session">
         <header class="app-header">
-            <span class="brand">RaceIT · Project Manager</span>
-            <button type="button" class="navigation-toggle" aria-label="Menú principal" aria-controls="app-navigation" aria-expanded="@(menuOpen ? "true" : "false")" @ref="menuToggle" @onclick="() => menuOpen = !menuOpen">
+            <span class="brand">RaceIT · Gestión de proyectos</span>
+            <button type="button" class="navigation-toggle" aria-label="Menú principal" aria-controls="app-navigation" aria-expanded="@(menuOpen ? "true" : "false")" @ref="menuToggle" @onclick="ToggleNavigation">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
             </button>
             <nav id="app-navigation" class="app-navigation @(menuOpen ? "is-open" : "")" aria-label="Navegación principal" @onkeydown="NavigationKeyDown">
-                <a href="/mi-semana">Mi semana</a>
-                <a href="/frentes-abiertos">Frentes abiertos</a>
-                @if (session.User.IsInRole("Usuario"))
-                {
-                    <a href="/mis-proyectos">Mis proyectos</a>
-                }
-                <a href="/initiatives">Initiatives</a>
-                @if (session.User.IsInRole("Administrador"))
-                {
-                    <a href="/administracion">Administración</a>
-                }
-                <button type="button" class="theme-toggle" role="switch" aria-label="Modo oscuro"
-                        aria-checked="@(Theme.IsDark ? "true" : "false")"
-                        title="@(Theme.IsDark ? "Cambiar a modo claro" : "Cambiar a modo oscuro")" @onclick="Theme.Toggle">
-                    <span class="theme-toggle-copy" aria-hidden="true">Modo<span>@(Theme.IsDark ? "oscuro" : "claro")</span></span>
-                    <span class="theme-toggle-thumb" aria-hidden="true">
-                        @if (Theme.IsDark)
-                        {
-                            <svg class="theme-toggle-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M21.5 23.5A11 11 0 0 1 12 5a11 11 0 1 0 14 16 10.9 10.9 0 0 1-4.5 2.5Z" />
-                                <path d="m24 5 .8 2.2L27 8l-2.2.8L24 11l-.8-2.2L21 8l2.2-.8Z" fill="currentColor" stroke="none" />
-                                <path d="m28 12 .5 1.5L30 14l-1.5.5L28 16l-.5-1.5L26 14l1.5-.5Z" fill="currentColor" stroke="none" />
+                <div class="navigation-items">
+                    <a href="/mi-semana" @onclick="CloseNavigation">Mi semana</a>
+                    <a href="/frentes-abiertos" @onclick="CloseNavigation">Radar</a>
+                    @if (session.User.IsInRole("Usuario"))
+                    {
+                        <a href="/mis-proyectos" @onclick="CloseNavigation">Mis proyectos</a>
+                    }
+                    <a href="/initiatives" @onclick="CloseNavigation">Iniciativas</a>
+                    @if (session.User.IsInRole("Administrador"))
+                    {
+                        <a href="/administracion" @onclick="CloseNavigation">Administración</a>
+                    }
+                    <div class="settings">
+                        <button type="button" class="secondary settings-toggle" aria-label="Configuración" title="Configuración"
+                                aria-controls="app-settings" aria-expanded="@(settingsOpen ? "true" : "false")"
+                                @ref="settingsToggle" @onclick="() => settingsOpen = !settingsOpen">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M10 3h4l.5 2.5 2 .9 2.3-1.4 2.2 2.2-1.4 2.3.9 2 2.5.5v3l-2.5.5-.9 2 1.4 2.3-2.2 2.2-2.3-1.4-2 .9-.5 2.5h-4l-.5-2.5-2-.9-2.3 1.4L3 19.8l1.4-2.3-.9-2L1 15v-3l2.5-.5.9-2L3 7.2 5.2 5l2.3 1.4 2-.9L10 3Z" transform="translate(0 -1)" />
+                                <circle cx="12" cy="12" r="3" />
                             </svg>
-                        }
-                        else
-                        {
-                            <svg class="theme-toggle-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-                                <circle cx="16" cy="16" r="6" />
-                                <path d="M16 2v4m0 20v4M2 16h4m20 0h4M6.1 6.1l2.8 2.8m14.2 14.2 2.8 2.8M6.1 25.9l2.8-2.8M23.1 8.9l2.8-2.8" />
-                            </svg>
-                        }
-                    </span>
-                </button>
-                <span class="user">@session.User.Identity?.Name</span>
-                <form method="post" action="/session/logout" data-enhance="false">
-                    <AntiforgeryToken />
-                    <button type="submit" class="secondary logout-button" aria-label="Cerrar sesión" title="Cerrar sesión"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 20H4V4h5M14 4h-4v16h4M14 12h7m-3-3 3 3-3 3" /></svg></button>
-                </form>
+                        </button>
+                        <div id="app-settings" class="settings-panel" hidden="@(!settingsOpen)">
+                            <span aria-hidden="true">Modo oscuro</span>
+                            <button type="button" class="theme-toggle" role="switch" aria-label="Modo oscuro"
+                                    aria-checked="@(Theme.IsDark ? "true" : "false")"
+                                    title="@(Theme.IsDark ? "Cambiar a modo claro" : "Cambiar a modo oscuro")" @onclick="Theme.Toggle">
+                                <span class="theme-toggle-copy" aria-hidden="true">Modo<span>@(Theme.IsDark ? "oscuro" : "claro")</span></span>
+                                <span class="theme-toggle-thumb" aria-hidden="true">
+                                    @if (Theme.IsDark)
+                                    {
+                                        <svg class="theme-toggle-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M21.5 23.5A11 11 0 0 1 12 5a11 11 0 1 0 14 16 10.9 10.9 0 0 1-4.5 2.5Z" />
+                                            <path d="m24 5 .8 2.2L27 8l-2.2.8L24 11l-.8-2.2L21 8l2.2-.8Z" fill="currentColor" stroke="none" />
+                                            <path d="m28 12 .5 1.5L30 14l-1.5.5L28 16l-.5-1.5L26 14l1.5-.5Z" fill="currentColor" stroke="none" />
+                                        </svg>
+                                    }
+                                    else
+                                    {
+                                        <svg class="theme-toggle-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                                            <circle cx="16" cy="16" r="6" />
+                                            <path d="M16 2v4m0 20v4M2 16h4m20 0h4M6.1 6.1l2.8 2.8m14.2 14.2 2.8 2.8M6.1 25.9l2.8-2.8M23.1 8.9l2.8-2.8" />
+                                        </svg>
+                                    }
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                    <span class="user">@session.User.Identity?.Name</span>
+                    <form method="post" action="/session/logout" data-enhance="false">
+                        <AntiforgeryToken />
+                        <button type="submit" class="secondary logout-button" aria-label="Cerrar sesión" title="Cerrar sesión"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 20H4V4h5M14 4h-4v16h4M14 12h7m-3-3 3 3-3 3" /></svg></button>
+                    </form>
+                </div>
             </nav>
         </header>
     </Authorized>
@@ -55,18 +72,53 @@
 <main class="app-body @(Theme.IsDark ? "" : "theme-light")">@Body</main>
 
 <div id="blazor-error-ui" data-nosnippet>
-    An unhandled error has occurred.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
+    Ocurrió un error inesperado.
+    <a href="." class="reload">Recargar</a>
+    <button type="button" class="dismiss" aria-label="Cerrar aviso de error">🗙</button>
 </div>
 
 @code {
-    private bool menuOpen;
-    private ElementReference menuToggle;
+    private bool menuOpen, settingsOpen;
+    private ElementReference menuToggle, settingsToggle;
+
+    protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
+
+    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
+    {
+        _ = InvokeAsync(() =>
+        {
+            if (!menuOpen && !settingsOpen) return;
+            CloseNavigation();
+            StateHasChanged();
+        });
+    }
+
+    private void ToggleNavigation()
+    {
+        if (menuOpen) CloseNavigation();
+        else menuOpen = true;
+    }
+
+    private void CloseNavigation()
+    {
+        menuOpen = false;
+        settingsOpen = false;
+    }
+
     private async Task NavigationKeyDown(KeyboardEventArgs e)
     {
         if (e.Key != "Escape") return;
-        menuOpen = false;
-        await menuToggle.FocusAsync();
+        if (settingsOpen)
+        {
+            settingsOpen = false;
+            await settingsToggle.FocusAsync();
+        }
+        else if (menuOpen)
+        {
+            CloseNavigation();
+            await menuToggle.FocusAsync();
+        }
     }
+
+    public void Dispose() => Navigation.LocationChanged -= LocationChanged;
 }

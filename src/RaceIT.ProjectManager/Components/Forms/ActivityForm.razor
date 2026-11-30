@@ -23,7 +23,7 @@
             </InputSelect>
         </label>
     }
-    <label>Estimación total (horas)<InputNumber @bind-Value="input.CurrentEstimateHours" step="@(ExistingActivity is null ? "0.25" : "0.01")" /></label>
+    <label>Estimación total (horas)<InputNumber @bind-Value="input.CurrentEstimateHours" ParsingErrorMessage="Captura un número válido." step="@(ExistingActivity is null ? "0.25" : "0.01")" /></label>
     <div class="form-actions">
         <button type="submit" disabled="@saving">@(ExistingActivity is null ? "Crear actividad" : "Guardar cambios")</button>
         @if (ExistingActivity is not null)

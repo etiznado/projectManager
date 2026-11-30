@@ -6,11 +6,11 @@
 @inject WorkAccess Access
 @inject ILogger<OpenFronts> Logger
 
-<PageTitle>Frentes abiertos | RaceIT</PageTitle>
+<PageTitle>Radar | RaceIT</PageTitle>
 
-<section class="fronts-board" aria-label="Frentes abiertos">
+<section class="fronts-board" aria-label="Radar">
     <header class="fronts-heading">
-        <h1>Frentes abiertos</h1>
+        <h1>Radar</h1>
         <div class="fronts-refresh" role="img" aria-label="Consulta automática cada 30 segundos" title="Consulta automática cada 30 segundos">
             @if (refreshCycle > 0)
             {
@@ -37,7 +37,7 @@
     }
     else
     {
-        <section class="fronts-cards" aria-label="Mis frentes abiertos">
+        <section class="fronts-cards" aria-label="Mis temas en Radar">
             @foreach (var card in cards)
             {
                 var front = card.Front;

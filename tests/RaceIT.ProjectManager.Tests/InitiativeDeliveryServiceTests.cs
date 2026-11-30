@@ -17,52 +17,47 @@ namespace RaceIT.ProjectManager.Tests;
 public sealed class InitiativeDeliveryServiceTests
 {
     [Fact]
-    public async Task Page_render_shows_personal_cards_dates_and_activity_states_without_repeating_detail_title()
+    public async Task Page_initially_renders_collapsed_initiative_headers_and_both_view_options()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var html = await RenderInitiatives(fixture);
+        Assert.Contains("class=\"initiative-plan\"", html);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "class=\"initiative-plan-card\"").Count);
+        Assert.Contains("Expandir todo", html);
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-1\"", html);
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-2\"", html);
+        Assert.Contains("id=\"plan-projects-1\" hidden", html);
+        Assert.Contains("id=\"plan-projects-2\" hidden", html);
+        Assert.Contains("Vista actual: Todas. Cambiar a En marcha", html);
+        Assert.Matches("""<button\b[^>]*class="secondary delivery-control initiative-filter"[^>]*aria-pressed="false"[^>]*>\s*Todas\s*<svg""", html);
+        Assert.DoesNotContain("Sin Iniciativa", html);
+        Assert.DoesNotContain("plan-project-toggle", html);
+        Assert.DoesNotContain("Propio", html);
+        Assert.DoesNotContain("Otro propio", html);
+        Assert.DoesNotContain("Propia iniciada", html);
+        Assert.DoesNotContain("Actividad privada ajena", html);
+        Assert.DoesNotContain("Ajeno", html);
+        Assert.Contains("aria-label=\"Entrar en pantalla completa\"", html);
+    }
+
+    [Fact]
+    public async Task Unassigned_plan_group_is_visible_but_not_counted_as_an_initiative()
     {
         await using var fixture = await Fixture.CreateAsync();
         await using (var db = await fixture.Factory.CreateDbContextAsync())
         {
-            db.Projects.Add(new Project { Id = 4, Name = "Segundo proyecto visible", PersonId = 1, InitiativeId = 1 });
-            db.Activities.Add(new Activity { Id = 6, ProjectId = 4, PersonId = 1, Title = "Segunda actividad", Status = ActivityStatus.InProgress, CurrentEstimateHours = 1 });
+            db.JarvisPlanningStates.AddRange(
+                new JarvisPlanningState { EntityKind = "initiative", EntityId = 1, PersonId = 1, IsClosed = true },
+                new JarvisPlanningState { EntityKind = "initiative", EntityId = 2, PersonId = 1, IsClosed = true });
+            db.Projects.Add(new Project { Id = 4, PersonId = 1, Name = "Proyecto independiente" });
             await db.SaveChangesAsync();
         }
+
         var html = await RenderInitiatives(fixture);
-        var text = System.Text.RegularExpressions.Regex.Replace(html, "<[^>]*>", " ");
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(text, "Mismo nombre").Count);
-        var selectedButton = System.Text.RegularExpressions.Regex.Match(html, "<button\\b[^>]*\\bid=\"initiative-1\"[^>]*>").Value;
-        var unselectedButton = System.Text.RegularExpressions.Regex.Match(html, "<button\\b[^>]*\\bid=\"initiative-2\"[^>]*>").Value;
-        Assert.NotEmpty(selectedButton);
-        Assert.NotEmpty(unselectedButton);
-        Assert.Contains("aria-pressed=\"true\"", selectedButton);
-        Assert.Contains("aria-pressed=\"false\"", unselectedButton);
-        Assert.Contains("Fecha acordada", html);
-        Assert.Contains("Estimada", html);
-        var agreedControl = System.Text.RegularExpressions.Regex.Match(html, "<button\\b[^>]*\\bid=\"agreed-1\"[^>]*>.*?</button>").Value;
-        var estimateControl = System.Text.RegularExpressions.Regex.Match(html, "<button\\b[^>]*\\bid=\"estimate-1\"[^>]*>.*?</button>").Value;
-        Assert.Contains("aria-haspopup=\"dialog\"", agreedControl);
-        Assert.Contains("Editar fecha acordada de Propio", agreedControl);
-        Assert.Contains("20 ene 2027", agreedControl);
-        Assert.Contains("aria-haspopup=\"dialog\"", estimateControl);
-        Assert.Contains("Editar fecha estimada de Propio", estimateControl);
-        Assert.Contains("23 ene 2027", estimateControl);
-        Assert.DoesNotContain(">Editar estimación</button>", html);
-        Assert.Contains("class=\"secondary fullscreen-toggle\"", html);
-        Assert.Contains("aria-label=\"Entrar en pantalla completa\"", html);
-        Assert.DoesNotContain("Pantalla completa ⛶", html);
-        var reference = System.Text.RegularExpressions.Regex.Match(html, "<section\\b[^>]*class=\"initiative-detail delivery-size-reference\"[^>]*>.*?</section>", System.Text.RegularExpressions.RegexOptions.Singleline).Value;
-        Assert.Contains("aria-hidden=\"true\"", reference);
-        Assert.Contains("inert", reference);
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(reference, "<article\\b").Count);
-        Assert.DoesNotContain(" id=", reference);
-        Assert.DoesNotContain("<button", reference);
-        Assert.DoesNotContain("<input", reference);
-        var ids = System.Text.RegularExpressions.Regex.Matches(html, "\\bid=\"([^\"]+)\"").Select(match => match.Groups[1].Value).ToArray();
-        Assert.Equal(ids.Length, ids.Distinct().Count());
-        Assert.Contains("+3 días", html);
-        Assert.Contains("Propia iniciada", html);
-        Assert.DoesNotContain("Actividad privada ajena", html);
-        Assert.DoesNotContain("Bolsa compartida", html);
-        Assert.DoesNotContain("type=\"checkbox\"", html);
+        Assert.Matches("""class="initiative-count"[^>]*><span[^>]*aria-hidden="true"[^>]*>[^<]+</span>\s*0</span>""", html);
+        Assert.Contains("Sin Iniciativa", html);
+        Assert.Contains("Expandir todo", html);
+        Assert.DoesNotContain("No hay iniciativas para mostrar.", html);
     }
 
     [Fact]
@@ -107,16 +102,13 @@ public sealed class InitiativeDeliveryServiceTests
         Assert.Empty(initiatives[3].Projects);
 
         var html = await RenderInitiatives(fixture);
-        Assert.Contains("aria-label=\"Filtrar iniciativas\"", html);
-        Assert.Contains(">Todas</option>", html);
-        Assert.Contains(">En marcha</option>", html);
         Assert.Contains("initiative-3", html);
         Assert.Contains("initiative-4", html);
         Assert.DoesNotContain("Cerrada sin proyectos", html);
         Assert.DoesNotContain("Iniciada ajena", html);
-        var selectedCard = System.Text.RegularExpressions.Regex.Match(html, "<button\\b[^>]*\\bid=\"initiative-3\"[^>]*>").Value;
-        Assert.Contains("aria-pressed=\"true\"", selectedCard);
-        Assert.Contains("Sin proyectos visibles en marcha.", html);
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-3\"", html);
+        Assert.DoesNotContain("Proyecto planificado", html);
+        Assert.DoesNotContain("Pendiente propia", html);
     }
 
     [Fact]
@@ -125,8 +117,17 @@ public sealed class InitiativeDeliveryServiceTests
         await using var fixture = await Fixture.CreateAsync();
         await using (var db = await fixture.Factory.CreateDbContextAsync())
         {
-            db.Projects.AddRange(Enumerable.Range(4, 6).Select(id => new Project { Id = id, InitiativeId = 1, PersonId = 1, Name = $"Proyecto {id}" }));
+            db.Projects.AddRange(Enumerable.Range(4, 6).Select(id => new Project { Id = id, InitiativeId = 1, PersonId = 1, Name = $"Proyecto {id}",
+                TargetDate = id is 5 or 6 ? new DateOnly(2027, 1, 10) : null }));
+            db.Projects.AddRange(
+                new Project { Id = 10, PersonId = 1, Name = "Proyecto independiente" },
+                new Project { Id = 11, PersonId = 2, Name = "Independiente ajeno" },
+                new Project { Id = 12, PersonId = 1, Name = "Independiente cerrado" },
+                new Project { Id = 13, PersonId = 1, Name = "Independiente temprano", TargetDate = new DateOnly(2027, 1, 10) },
+                new Project { Id = 14, PersonId = 1, Name = "A independiente", TargetDate = new DateOnly(2027, 1, 10) });
             db.Activities.AddRange(
+                new Activity { Id = 15, ProjectId = 10, PersonId = 1, Title = "Independiente propia", Status = ActivityStatus.InProgress },
+                new Activity { Id = 16, ProjectId = 10, PersonId = 2, Title = "Independiente ajena", Status = ActivityStatus.InProgress },
                 new Activity { Id = 10, ProjectId = 5, PersonId = 1, Title = "Sin iniciar", Status = ActivityStatus.Pending, CurrentEstimateHours = 1 },
                 new Activity { Id = 11, ProjectId = 6, PersonId = 1, Title = "Terminada", Status = ActivityStatus.Completed, CurrentEstimateHours = 1 },
                 new Activity { Id = 12, ProjectId = 7, PersonId = 1, Title = "Cerrado", Status = ActivityStatus.InProgress, CurrentEstimateHours = 1 },
@@ -134,17 +135,35 @@ public sealed class InitiativeDeliveryServiceTests
                 new Activity { Id = 14, ProjectId = 9, PersonId = 1, Title = "Trabajo cero", Status = ActivityStatus.Pending, CurrentEstimateHours = 1 });
             db.WorkRecords.AddRange(new WorkRecord { ActivityId = 13, PersonId = 1, Kind = WorkRecordKind.Manual, Hours = 3 },
                 new WorkRecord { ActivityId = 14, PersonId = 1, Kind = WorkRecordKind.Manual, Hours = 0 });
-            db.JarvisPlanningStates.Add(new JarvisPlanningState { EntityKind = "project", EntityId = 7, PersonId = 1, IsClosed = true });
+            db.JarvisPlanningStates.AddRange(
+                new JarvisPlanningState { EntityKind = "project", EntityId = 7, PersonId = 1, IsClosed = true },
+                new JarvisPlanningState { EntityKind = "project", EntityId = 12, PersonId = 1, IsClosed = true });
             await db.SaveChangesAsync();
         }
-        var active = (await fixture.Deliveries(1).GetAsync()).SelectMany(initiative => initiative.Projects).Select(project => project.Id).Order().ToArray();
+        var initiatives = await fixture.Deliveries(1).GetAsync();
+        var active = initiatives.SelectMany(initiative => initiative.Projects).Select(project => project.Id).Order().ToArray();
         Assert.Equal(new[] { 1, 3, 8 }, active);
+        var visible = initiatives[0].VisibleProjects;
+        Assert.Equal(new[] { 5, 6, 1, 4, 8, 9 }, visible.Select(project => project.Id));
+        Assert.Equal(new[] { DeliveryProjectStatus.Pending, DeliveryProjectStatus.Completed, DeliveryProjectStatus.InProgress,
+            DeliveryProjectStatus.Pending, DeliveryProjectStatus.InProgress, DeliveryProjectStatus.Pending },
+            visible.Select(project => project.Status));
+        Assert.Equal(1, Assert.Single(visible[2].Activities).Id);
+        Assert.Empty(visible[3].Activities);
+
+        var unassigned = initiatives[^1];
+        Assert.Equal(DeliveryInitiative.UnassignedGroupId, unassigned.Id);
+        Assert.Equal("Sin Iniciativa", unassigned.Name);
+        Assert.Empty(unassigned.Projects);
+        Assert.Equal(new[] { 14, 13, 10 }, unassigned.VisibleProjects.Select(project => project.Id));
+        Assert.Equal(15, Assert.Single(unassigned.VisibleProjects[^1].Activities).Id);
         await using (var db = await fixture.Factory.CreateDbContextAsync())
         {
             db.JarvisPlanningStates.Add(new JarvisPlanningState { EntityKind = "initiative", EntityId = 1, PersonId = 1, IsClosed = true });
             await db.SaveChangesAsync();
         }
-        Assert.Equal(2, Assert.Single(await fixture.Deliveries(1).GetAsync()).Id);
+        Assert.Equal(new[] { 2, DeliveryInitiative.UnassignedGroupId },
+            (await fixture.Deliveries(1).GetAsync()).Select(initiative => initiative.Id));
     }
 
     [Fact]
