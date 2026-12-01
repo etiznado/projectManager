@@ -1,0 +1,42 @@
+@inject IJSRuntime JS
+
+@if (Open)
+{
+    <dialog class="modal-backdrop work-dialog" aria-labelledby="work-dialog-title" @ref="dialog" @onclick="OnCancel">
+        <section class="modal" @onclick:stopPropagation>
+            <div class="modal-head">
+                <h2 id="work-dialog-title">@Title</h2>
+                <button type="button" class="modal-close" aria-label="Cerrar formulario" @onclick="OnCancel">✕</button>
+            </div>
+            <div class="modal-body">@ChildContent</div>
+        </section>
+    </dialog>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? TriggerId { get; set; }
+    [Parameter] public string? FallbackId { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference dialog;
+    private string? openedFrom;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Open && openedFrom is null && TriggerId is { } trigger)
+        {
+            openedFrom = trigger;
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Forms/WorkDialog.razor.js");
+            await module.InvokeVoidAsync("openWorkDialog", dialog);
+        }
+        else if (!Open && openedFrom is { } previousTrigger)
+        {
+            openedFrom = null;
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Forms/WorkDialog.razor.js");
+            await module.InvokeVoidAsync("restoreWorkFocus", previousTrigger, FallbackId);
+        }
+    }
+}

@@ -89,20 +89,6 @@
 .admin-activity-table table { min-width: 38rem; }
 .admin-activity-table .work-description { margin-bottom: 0; }
 
-.admin-work-dialog {
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    max-height: none;
-    margin: 0;
-    box-sizing: border-box;
-    border: 0;
-    color: inherit;
-}
-
-.admin-work-dialog:not([open]) { display: none; }
-.admin-work-dialog::backdrop { background: transparent; }
-
 .admin-page ::deep form > label {
     display: flex;
     flex-direction: column;

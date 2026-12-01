@@ -4,12 +4,16 @@
 @inject InitiativeDeliveryService Service
 @inject ProjectService Projects
 @inject IJSRuntime JS
+@inject WorkRecordService Time
+@inject WorkAccess Access
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject AccordionSessions Accordions
 
 <PageTitle>Iniciativas | RaceIT</PageTitle>
 <div class="initiative-workspace" @ref="workspace">
     <header class="delivery-toolbar">
         <div class="delivery-heading">
-            <h1 tabindex="-1">Iniciativas <span class="initiative-count"><span aria-hidden="true">·</span> @(visibleInitiatives.Count(initiative => initiative.Id != DeliveryInitiative.UnassignedGroupId))</span></h1>
+            <h1 id="initiative-workspace-title" tabindex="-1">Iniciativas <span class="initiative-count"><span aria-hidden="true">·</span> @(visibleInitiatives.Count(initiative => initiative.Id != DeliveryInitiative.UnassignedGroupId))</span></h1>
             @if (filter == InitiativeFilter.All && visibleInitiatives.Count > 0)
             {
                 <button type="button" class="secondary delivery-control" @onclick="TogglePlan">
@@ -43,15 +47,21 @@
         <div class="initiative-plan">
             @foreach (var initiative in visibleInitiatives)
             {
-                var initiativeExpanded = expandedInitiativeIds.Contains(initiative.Id);
+                var initiativeExpanded = accordion.IsExpanded(AccordionGroup.PlanInitiative, initiative.Id);
                 <article @key="initiative.Id" class="initiative-plan-card" aria-labelledby="plan-initiative-@initiative.Id">
-                    <h2 id="plan-initiative-@initiative.Id">
-                        <button type="button" class="plan-initiative-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")"
-                                aria-controls="plan-projects-@initiative.Id" @onclick="() => ToggleExpansion(expandedInitiativeIds, initiative.Id)">
-                            <span class="plan-chevron" aria-hidden="true"></span>
-                            <span>@initiative.Name</span>
-                        </button>
-                    </h2>
+                    <div class="plan-initiative-heading">
+                        <h2 id="plan-initiative-@initiative.Id">
+                            <button type="button" class="plan-initiative-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")"
+                                    aria-controls="plan-projects-@initiative.Id" @onclick="() => accordion.Toggle(AccordionGroup.PlanInitiative, initiative.Id)">
+                                <span class="plan-chevron" aria-hidden="true"></span>
+                                <span>@initiative.Name</span>
+                            </button>
+                        </h2>
+                        @if (isAdmin && initiative.Id != DeliveryInitiative.UnassignedGroupId)
+                        {
+                            @ProjectAdd(initiative, $"plan-new-project-{initiative.Id}")
+                        }
+                    </div>
                     <div id="plan-projects-@initiative.Id" hidden="@(!initiativeExpanded)">
                         @if (initiativeExpanded)
                         {
@@ -61,10 +71,10 @@
                             }
                             @foreach (var project in initiative.VisibleProjects)
                             {
-                                var expanded = expandedProjectIds.Contains(project.Id);
+                                var expanded = accordion.IsExpanded(AccordionGroup.PlanProject, project.Id);
                                 <div class="plan-project" @key="project.Id">
                                     <button type="button" class="plan-project-toggle" aria-expanded="@(expanded ? "true" : "false")"
-                                            aria-controls="plan-activities-@project.Id" @onclick="() => ToggleExpansion(expandedProjectIds, project.Id)">
+                                            aria-controls="plan-activities-@project.Id" @onclick="() => accordion.Toggle(AccordionGroup.PlanProject, project.Id)">
                                         <span class="plan-chevron" aria-hidden="true"></span>
                                         <span class="plan-project-heading">
                                             <span class="plan-project-name">@project.Name</span>
@@ -82,14 +92,22 @@
                                     <div class="plan-project-details" id="plan-activities-@project.Id" hidden="@(!expanded)">
                                         @if (expanded)
                                         {
-                                            @if (project.Activities.Count == 0)
-                                            {
-                                                <p class="muted plan-empty">Sin actividades.</p>
-                                            }
-                                            else
-                                            {
-                                                @ActivityList(project.Activities)
-                                            }
+                                            <div class="plan-activity-row">
+                                                @if (personId is not null)
+                                                {
+                                                    <button type="button" id="plan-new-activity-@project.Id" class="secondary delivery-add"
+                                                            aria-label="@($"Nueva actividad en {project.Name}")" aria-haspopup="dialog"
+                                                            @onclick="() => OpenNewActivity(project.Id)">+</button>
+                                                }
+                                                @if (project.Activities.Count == 0)
+                                                {
+                                                    <p class="muted plan-empty">Sin actividades.</p>
+                                                }
+                                                else
+                                                {
+                                                    @ActivityList(project.Activities)
+                                                }
+                                            </div>
                                         }
                                     </div>
                                 </div>
@@ -107,16 +125,22 @@
             <div class="initiative-track">
                 @foreach (var initiative in visibleInitiatives)
                 {
-                    <button @key="initiative.Id" id="initiative-@initiative.Id" class="initiative-card @(initiative.Id == selectedId ? "selected" : "")"
-                            aria-pressed="@(initiative.Id == selectedId ? "true" : "false")" aria-controls="initiative-detail" @onclick="() => Select(initiative.Id)">
-                        <span class="card-heading"><strong title="@initiative.Name">@initiative.Name</strong><span class="delivery-state @initiative.State.ToString().ToLowerInvariant()">@InitiativeDeliveryRules.Label(initiative.State)</span></span>
-                        <span class="card-projects @(initiative.Projects.Count == 1 ? "single" : "")">
-                            @foreach (var project in initiative.Projects)
-                            {
-                                <span class="card-project"><span title="@project.Name">@project.Name</span><span class="summary-date" aria-label="@(project.SummaryDate is null ? "Sin fecha" : "Fecha de entrega")">@ShortDate(project.SummaryDate)</span></span>
-                            }
-                        </span>
-                    </button>
+                    <div @key="initiative.Id" class="carousel-card @(isAdmin ? "carousel-card-with-add" : "")">
+                        <button id="initiative-@initiative.Id" class="initiative-card @(initiative.Id == selectedId ? "selected" : "")"
+                                aria-pressed="@(initiative.Id == selectedId ? "true" : "false")" aria-controls="initiative-detail" @onclick="() => Select(initiative.Id)">
+                            <span class="card-heading"><strong title="@initiative.Name">@initiative.Name</strong><span class="delivery-state @initiative.State.ToString().ToLowerInvariant()">@InitiativeDeliveryRules.Label(initiative.State)</span></span>
+                            <span class="card-projects @(initiative.Projects.Count == 1 ? "single" : "")">
+                                @foreach (var project in initiative.Projects)
+                                {
+                                    <span class="card-project"><span title="@project.Name">@project.Name</span><span class="summary-date" aria-label="@(project.SummaryDate is null ? "Sin fecha" : "Fecha de entrega")">@ShortDate(project.SummaryDate)</span></span>
+                                }
+                            </span>
+                        </button>
+                        @if (isAdmin)
+                        {
+                            @ProjectAdd(initiative, $"carousel-new-project-{initiative.Id}")
+                        }
+                    </div>
                 }
             </div>
             <button class="carousel-arrow next" aria-label="Ver iniciativas siguientes" @onclick="() => Scroll(1)">›</button>
@@ -145,6 +169,21 @@
             }
         }
     }
+    <WorkDialog Open="@(workForm is not null)" Title="@WorkTitle" TriggerId="@workTriggerId"
+                FallbackId="initiative-workspace-title" OnCancel="CancelWorkAsync">
+        @if (workForm == WorkForm.Project)
+        {
+            <ProjectForm @ref="projectForm" InitialInitiativeId="initialInitiativeId" InitialPersonId="personId" Initiatives="projectInitiatives"
+                         OnCreated="OnProjectCreatedAsync" OnCancel="CancelWorkAsync" />
+        }
+        else if (workForm == WorkForm.Activity)
+        {
+            <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" InitialProjectId="initialProjectId"
+                          InitialPersonId="personId" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync"
+                          OnCancel="CancelWorkAsync" OnWorkChanged="RefreshWorkDataAsync" />
+        }
+    </WorkDialog>
+
     @if (editingProject is not null)
     {
         <div class="modal-backdrop" @onclick="CloseDate" @onkeydown="OnModalKeyDown">
@@ -174,8 +213,24 @@
 @code {
     private IReadOnlyList<DeliveryInitiative> initiatives = [];
     private IReadOnlyList<DeliveryInitiative> visibleInitiatives = [];
-    private readonly HashSet<int> expandedInitiativeIds = [];
-    private readonly HashSet<int> expandedProjectIds = [];
+    private AccordionPreferences accordion = new();
+    private int? personId;
+    private bool isAdmin;
+    private WorkForm? workForm;
+    private bool openingWorkForm, closingWorkForm;
+    private string? workTriggerId;
+    private int? initialProjectId, initialInitiativeId;
+    private Activity? editingActivity;
+    private IReadOnlyList<Initiative> projectInitiatives = [];
+    private ProjectForm? projectForm;
+    private ActivityForm? activityForm;
+    private string? WorkTitle => workForm switch
+    {
+        WorkForm.Project => "Nuevo proyecto",
+        WorkForm.Activity when editingActivity is not null => $"Editar actividad: {editingActivity.Title}",
+        WorkForm.Activity => "Nueva actividad",
+        _ => null
+    };
     private InitiativeFilter filter;
     private int? selectedId;
     private DeliveryInitiative? Selected => visibleInitiatives.FirstOrDefault(initiative => initiative.Id == selectedId);
@@ -194,7 +249,14 @@
     private Task? timerTask;
     private IJSObjectReference? module;
 
-    protected override async Task OnInitializedAsync() => await Refresh();
+    protected override async Task OnInitializedAsync()
+    {
+        accordion = Accordions.For((await AuthenticationStateProvider.GetAuthenticationStateAsync()).User);
+        var user = await Access.UserAsync();
+        isAdmin = WorkAccess.IsAdmin(user);
+        personId = WorkAccess.PersonIdOf(user);
+        await Refresh();
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -208,7 +270,7 @@
 
     private async Task Refresh()
     {
-        if (disposed || editingProject is not null || !await operations.WaitAsync(0, stop.Token)) return;
+        if (disposed || editingProject is not null || workForm is not null || !await operations.WaitAsync(0, stop.Token)) return;
         try { await ReadData(); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception) { if (!disposed) error = "No se pudieron actualizar las entregas. Se conservan los últimos datos disponibles."; }
@@ -220,8 +282,6 @@
         var result = await Service.GetAsync(stop.Token);
         if (disposed) return;
         initiatives = result;
-        expandedInitiativeIds.IntersectWith(initiatives.Select(initiative => initiative.Id));
-        expandedProjectIds.IntersectWith(initiatives.SelectMany(initiative => initiative.VisibleProjects).Select(project => project.Id));
         UpdateVisibleInitiatives();
         loaded = true;
         lastUpdate = DateTime.Now;
@@ -245,29 +305,110 @@
     }
 
     private bool PlanExpanded => visibleInitiatives.All(initiative =>
-        expandedInitiativeIds.Contains(initiative.Id) &&
-        initiative.VisibleProjects.All(project => expandedProjectIds.Contains(project.Id)));
+        accordion.IsExpanded(AccordionGroup.PlanInitiative, initiative.Id) &&
+        initiative.VisibleProjects.All(project => accordion.IsExpanded(AccordionGroup.PlanProject, project.Id)));
 
     private void TogglePlan()
     {
-        if (PlanExpanded)
+        var expanded = !PlanExpanded;
+        foreach (var initiative in visibleInitiatives)
         {
-            expandedInitiativeIds.Clear();
-            expandedProjectIds.Clear();
-            return;
+            accordion.SetExpanded(AccordionGroup.PlanInitiative, initiative.Id, expanded);
+            foreach (var project in initiative.VisibleProjects)
+                accordion.SetExpanded(AccordionGroup.PlanProject, project.Id, expanded);
         }
-
-        expandedInitiativeIds.UnionWith(visibleInitiatives.Select(initiative => initiative.Id));
-        expandedProjectIds.UnionWith(visibleInitiatives.SelectMany(initiative => initiative.VisibleProjects).Select(project => project.Id));
-    }
-
-    private static void ToggleExpansion(HashSet<int> expandedIds, int id)
-    {
-        if (!expandedIds.Remove(id))
-            expandedIds.Add(id);
     }
 
     private enum InitiativeFilter { All, InProgress }
+    private enum WorkForm { Project, Activity }
+
+    private bool CanOpenWorkForm => !disposed && !openingWorkForm && workForm is null && editingProject is null;
+
+    private async Task OpenNewProjectAsync(int initiativeId, string triggerId)
+    {
+        if (!CanOpenWorkForm || !isAdmin) return;
+        openingWorkForm = true;
+        try
+        {
+            projectInitiatives = await Projects.ListInitiativesAsync();
+            if (disposed) return;
+            initialInitiativeId = initiativeId;
+            workTriggerId = triggerId;
+            workForm = WorkForm.Project;
+        }
+        catch (Exception ex) { if (!disposed) error = ex.Message; }
+        finally { openingWorkForm = false; }
+    }
+
+    private void OpenNewActivity(int projectId)
+    {
+        if (!CanOpenWorkForm || personId is null) return;
+        initialProjectId = projectId;
+        workTriggerId = $"plan-new-activity-{projectId}";
+        workForm = WorkForm.Activity;
+    }
+
+    private async Task OpenActivityEditAsync(int activityId)
+    {
+        if (!CanOpenWorkForm || !isAdmin) return;
+        openingWorkForm = true;
+        try
+        {
+            var detail = await Time.GetDetailAsync(activityId);
+            if (disposed) return;
+            editingActivity = detail.Activity;
+            workTriggerId = $"initiative-edit-activity-{activityId}";
+            workForm = WorkForm.Activity;
+        }
+        catch (Exception ex) { if (!disposed) error = ex.Message; }
+        finally { openingWorkForm = false; }
+    }
+
+    private async Task RefreshWorkDataAsync()
+    {
+        if (disposed) return;
+        var acquired = false;
+        try
+        {
+            await operations.WaitAsync(stop.Token);
+            acquired = true;
+            await ReadData();
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception) { if (!disposed) error = "No se pudieron actualizar las entregas. Se conservan los últimos datos disponibles."; }
+        finally { if (acquired) operations.Release(); }
+    }
+
+    private Task CancelWorkAsync() => activityForm?.IsSaving == true || projectForm?.IsSaving == true
+        ? Task.CompletedTask
+        : CloseWorkAsync(refresh: editingActivity is not null);
+
+    private Task OnActivitySavedAsync(Activity _) => CloseWorkAsync(refresh: true);
+
+    private Task OnProjectCreatedAsync(Project project)
+    {
+        if (project.InitiativeId is int id)
+            accordion.SetExpanded(AccordionGroup.PlanInitiative, id, true);
+        return CloseWorkAsync(refresh: true);
+    }
+
+    private async Task CloseWorkAsync(bool refresh)
+    {
+        if (workForm is null || closingWorkForm) return;
+        closingWorkForm = true;
+        try
+        {
+            if (refresh) await RefreshWorkDataAsync();
+            workForm = null;
+            workTriggerId = null;
+            initialInitiativeId = null;
+            initialProjectId = null;
+            editingActivity = null;
+            projectForm = null;
+            activityForm = null;
+        }
+        finally { closingWorkForm = false; }
+    }
 
     private async Task RunTimer()
     {
@@ -284,6 +425,7 @@
     private async Task Scroll(int direction) { if (module is not null) await module.InvokeVoidAsync("scroll", workspace, direction); }
     private void OpenDate(DeliveryProject project, DateField field)
     {
+        if (workForm is not null || openingWorkForm) return;
         editingProject = project;
         editingField = field;
         dateInput = new() { Date = field == DateField.Agreed ? project.AgreedDate : project.EstimatedDate };
@@ -358,13 +500,26 @@
                 @if (project.DelayDays is int days) { <span class="delivery-delay">+@days @(days == 1 ? "día" : "días")</span> }
             </div>
         </div>
-        @ActivityList(project.Activities)
+        @ActivityList(project.Activities, measurement)
     </article>;
 
-    private RenderFragment ActivityList(IReadOnlyList<DeliveryActivity> activities) => @<div class="delivery-activities" aria-label="Actividades">
+    private RenderFragment ProjectAdd(DeliveryInitiative initiative, string triggerId) => @<button type="button"
+        id="@triggerId" class="secondary delivery-add" aria-label="@($"Nuevo proyecto en {initiative.Name}")" aria-haspopup="dialog"
+        @onclick="() => OpenNewProjectAsync(initiative.Id, triggerId)">+</button>;
+
+    private RenderFragment ActivityList(IReadOnlyList<DeliveryActivity> activities, bool measurement = false) => @<div class="delivery-activities" aria-label="Actividades">
         @foreach (var activity in activities)
         {
-            <span class="delivery-activity @activity.Status.ToString().ToLowerInvariant()" title="@ActivityLabel(activity.Status)">@activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span></span>
+            <div @key="activity.Id" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")" title="@ActivityLabel(activity.Status)">
+                @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
+                @if (isAdmin && !measurement)
+                {
+                    <button type="button" class="secondary delivery-edit" id="initiative-edit-activity-@activity.Id"
+                            aria-label="@($"Editar actividad {activity.Title}")" aria-haspopup="dialog" @onclick="() => OpenActivityEditAsync(activity.Id)">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20h4L20 8l-4-4L4 16v4Zm10-14 4 4" /></svg>
+                    </button>
+                }
+            </div>
         }
     </div>;
 }

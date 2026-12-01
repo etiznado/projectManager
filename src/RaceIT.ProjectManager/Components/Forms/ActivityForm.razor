@@ -2,6 +2,7 @@
 @inject ProjectService Projects
 @inject PersonService People
 @inject WorkAccess Access
+@inject WorkRecordService Time
 
 @if (error is not null) { <p role="alert">@error</p> }
 <EditForm Model="input" OnValidSubmit="SaveAsync" FormName="@(ExistingActivity is null ? "activity" : "edit-activity")">
@@ -32,10 +33,17 @@
         }
     </div>
 </EditForm>
+@if (detail is not null)
+{
+    <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="RefreshStatusAsync" OtherWriteInProgress="() => saving" />
+}
 
 @code {
     [Parameter] public bool AssignToCurrentPerson { get; set; }
     [Parameter] public Activity? ExistingActivity { get; set; }
+    [Parameter] public int? InitialProjectId { get; set; }
+    [Parameter] public int? InitialPersonId { get; set; }
+    [Parameter] public EventCallback OnWorkChanged { get; set; }
     [Parameter] public EventCallback<Activity> OnCreated { get; set; }
     [Parameter] public EventCallback<Activity> OnSaved { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
@@ -44,16 +52,21 @@
     private List<Project> projects = [];
     private List<Person> people = [];
     private bool isAdmin;
+    private int? ownPersonId;
     private bool saving;
-    public bool IsSaving => saving;
+    public bool IsSaving => saving || statusActions?.IsBusy == true;
+    private WorkStatusActions? statusActions;
+    private WorkRecordService.ActivityDetail? detail;
     private string? error;
     private int? initializedActivityId;
+    private bool initialized;
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
-        if (initializedActivityId == ExistingActivity?.Id) return;
+        if (initialized && initializedActivityId == ExistingActivity?.Id) return;
+        initialized = true;
         initializedActivityId = ExistingActivity?.Id;
-        input = ExistingActivity is null ? new() : new ActivityInput
+        input = ExistingActivity is null ? NewInput() : new ActivityInput
         {
             Title = ExistingActivity.Title,
             Description = ExistingActivity.Description,
@@ -63,14 +76,32 @@
             CurrentEstimateHours = ExistingActivity.CurrentEstimateHours
         };
         error = null;
+        detail = null;
+        if (ExistingActivity is not null)
+        {
+            try { detail = await Time.GetDetailAsync(ExistingActivity.Id); }
+            catch (Exception ex) { error = ex.Message; }
+        }
+    }
+
+    private async Task RefreshStatusAsync(int? _)
+    {
+        detail = await Time.GetDetailAsync(ExistingActivity!.Id);
+        await OnWorkChanged.InvokeAsync();
     }
 
     protected override async Task OnInitializedAsync()
     {
         isAdmin = await Access.IsAdminAsync();
         await ReloadOptionsAsync();
-        if (AssignToCurrentPerson && isAdmin) input.PersonId = await Access.PersonIdAsync();
+        if (AssignToCurrentPerson && isAdmin) ownPersonId = await Access.PersonIdAsync();
     }
+
+    private ActivityInput NewInput() => new()
+    {
+        ProjectId = InitialProjectId,
+        PersonId = InitialPersonId ?? ownPersonId
+    };
 
     private async Task ReloadOptionsAsync()
     {
@@ -82,7 +113,7 @@
 
     private async Task SaveAsync()
     {
-        if (saving) return;
+        if (IsSaving) return;
         saving = true;
         error = null;
         try
@@ -97,8 +128,7 @@
                 var activity = AssignToCurrentPerson
                     ? await Activities.CreateOwnAsync(input)
                     : await Activities.CreateAsync(input);
-                input = new();
-                if (AssignToCurrentPerson && isAdmin) input.PersonId = await Access.PersonIdAsync();
+                input = NewInput();
                 await ReloadOptionsAsync();
                 await OnCreated.InvokeAsync(activity);
             }
