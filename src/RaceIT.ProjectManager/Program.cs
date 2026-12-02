@@ -41,13 +41,15 @@ var authentication = builder.Services.AddAuthentication("Cookies").AddCookie("Co
             context.Principal.FindFirst("auth_source")?.Value == "google" && !googleEnabled ||
             context.Principal.FindFirst("auth_source")?.Value == "selector" && !SelectorAllowed(context.HttpContext, selectorEnabled))
         {
+            context.HttpContext.RequestServices.GetRequiredService<AccordionSessions>().Forget(context.Principal!);
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync("Cookies");
             return;
         }
-        if (context.Principal.IsInRole("Administrador") != (person.Role == PersonRole.Admin))
+        var accordionSession = context.Principal.FindFirst(AccordionSessions.ClaimType)?.Value;
+        if (accordionSession is null || context.Principal.IsInRole("Administrador") != (person.Role == PersonRole.Admin))
         {
-            context.ReplacePrincipal(CreatePrincipal(person, context.Principal.FindFirst("auth_source")!.Value));
+            context.ReplacePrincipal(CreatePrincipal(person, context.Principal.FindFirst("auth_source")!.Value, accordionSession));
             context.ShouldRenew = true;
         }
     };
@@ -94,6 +96,8 @@ builder.Services.AddJarvisPlanning(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<WorkAccess>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<AccordionSessions>();
 builder.Services.AddScoped<ThemeState>();
 builder.Services.AddScoped<GoogleAccessService>();
 
@@ -232,6 +236,7 @@ app.MapPost("/auth/invitations", async (HttpContext context, GoogleAccessService
 app.MapPost("/session/logout", async (HttpContext context) =>
 {
     await context.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>().ValidateRequestAsync(context);
+    context.RequestServices.GetRequiredService<AccordionSessions>().Forget(context.User);
     await context.SignOutAsync("Cookies");
     return Results.LocalRedirect("/login");
 });
@@ -252,7 +257,7 @@ static bool SelectorAllowed(HttpContext context, bool enabled) => enabled &&
         context.RequestServices.GetRequiredService<IConfiguration>().GetConnectionString("ProjectManager"),
         context.RequestServices.GetService<LocalTestProfile>());
 
-static ClaimsPrincipal CreatePrincipal(Person person, string source) => new(new ClaimsIdentity(
+static ClaimsPrincipal CreatePrincipal(Person person, string source, string? accordionSession = null) => new(new ClaimsIdentity(
     [new(ClaimTypes.NameIdentifier, $"person:{person.Id}"), new("PersonId", person.Id.ToString()),
      new(ClaimTypes.Name, person.Name), new(ClaimTypes.Role, person.Role == PersonRole.Admin ? "Administrador" : "Usuario"),
-     new("auth_source", source)], "Cookies"));
+     new("auth_source", source), new(AccordionSessions.ClaimType, accordionSession ?? Guid.NewGuid().ToString("N"))], "Cookies"));

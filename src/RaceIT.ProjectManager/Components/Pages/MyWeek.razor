@@ -4,6 +4,8 @@
 @inject IJSRuntime JS
 @inject ActivityService Activities
 @inject WorkRecordService Time
+@inject AccordionSessions Accordions
+@inject AuthenticationStateProvider AuthenticationStateProvider
 @inject WeeklyPlanService Plan
 @inject WorkAccess Access
 @inject TemplateService Templates
@@ -34,12 +36,12 @@
 @if (view is not null)
 {
     <div class="week-layout">
-        @if (poolCollapsed)
+        @if (PoolCollapsed)
         {
             <div class="pool-collapsed-drop @(CanReturnDrag ? "pool-can-return" : "") @(poolDropActive ? "pool-return-active" : "")"
                  title="Devolver actividad y conservar reparto" @ref="collapsedPoolDropElement"
                  @ondragover:preventDefault @ondragenter="EnterPoolDrop" @ondragleave="e => LeavePoolDropAsync(collapsedPoolDropElement, e)" @ondrop="DropToPoolAsync" @ondrop:stopPropagation>
-                <button class="pool-expand" aria-label="Expandir actividades disponibles" aria-expanded="false" disabled="@savingDrop" @onclick="() => poolCollapsed = false" title="Expandir actividades disponibles">
+                <button class="pool-expand" aria-label="Expandir actividades disponibles" aria-expanded="false" disabled="@savingDrop" @onclick="() => accordion.SetExpanded(AccordionGroup.WeeklyPool, null, true)" title="Expandir actividades disponibles">
                     <svg class="pool-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 6 6-6 6M13 6l6 6-6 6" /></svg>
                 </button>
             </div>
@@ -51,7 +53,7 @@
             <div class="pool-heading">
                 <h2>Actividades disponibles</h2>
                 <button class="secondary pool-create" title="Nueva actividad" aria-label="Nueva actividad" @onclick="OpenCreateActivity">+</button>
-                <button class="pool-collapse" aria-label="Colapsar actividades disponibles" aria-expanded="true" @onclick="() => poolCollapsed = true">
+                <button class="pool-collapse" aria-label="Colapsar actividades disponibles" aria-expanded="true" @onclick="() => accordion.SetExpanded(AccordionGroup.WeeklyPool, null, false)">
                     <svg class="pool-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 6-6 6 6 6M18 6l-6 6 6 6" /></svg>
                 </button>
             </div>
@@ -59,7 +61,7 @@
             @if (poolGroups.Count == 0) { <p class="muted">Sin actividades abiertas.</p> }
             @foreach (var group in poolGroups)
             {
-                var collapsed = collapsedProjects.Contains(group.ProjectId);
+                var collapsed = !accordion.IsExpanded(AccordionGroup.WeeklyPoolProject, group.ProjectId);
                 <div class="pool-group-block" @key="GroupKey(group.ProjectId)">
                     <button class="pool-group" aria-expanded="@(!collapsed)" @onclick="() => ToggleGroup(group.ProjectId)">
                         <svg class="pool-group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
@@ -210,23 +212,8 @@
                 }
                 <p class="muted">@Format(detail.Activity.CurrentEstimateHours) estimación · @Format(detail.RecordedHours) registradas · @Format(detail.RemainingHours) pendientes @if (detail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
 
-                <div class="form-actions">
-                    @if (detail.Activity.Status == ActivityStatus.Pending)
-                    {
-                        <button @onclick="StartAsync">Iniciar</button>
-                    }
-                    else if (detail.Activity.Status == ActivityStatus.InProgress)
-                    {
-                        @if (detail.OpenSession is not null) { <button @onclick="PauseAsync">Pausar</button> }
-                        else { <button @onclick="StartAsync">Reanudar</button> }
-                    }
-                    @if (detail.Activity.Status != ActivityStatus.Completed)
-                    {
-                        <button class="secondary" @onclick="() => showManual = !showManual">Registrar tiempo</button>
-                        <button class="secondary" @onclick="CompleteAsync">Completar</button>
-                        <button class="secondary" @onclick="ContinueAsync">Continuar</button>
-                    }
-                </div>
+                <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
+                                   OtherWriteInProgress="() => removingDetailBlock || savingDrop || savingDistribution" />
 
                 @if (DetailBlocks.Count > 1)
                 {
@@ -294,16 +281,6 @@
                     @if (distributionFeedback is not null) { <p role="status">@distributionFeedback</p> }
                 </div>
 
-                @if (showManual)
-                {
-                    <EditForm Model="manualInput" OnValidSubmit="RecordManualAsync" FormName="manual-time">
-                        <DataAnnotationsValidator /><ValidationSummary />
-                        <label>Horas<InputNumber @bind-Value="manualInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" /></label>
-                        <label>Nota (opcional)<InputText @bind-Value="manualInput.Note" /></label>
-                        <button type="submit">Guardar tiempo</button>
-                    </EditForm>
-                }
-
                 @if (detail.Records.Count > 0)
                 {
                     <h3>Registros recientes</h3>
@@ -339,7 +316,7 @@
 
     private List<ActivityService.ActivityRow> pool = [];
     private IReadOnlyList<ActivityPoolGroup> poolGroups = [];
-    private readonly HashSet<int?> collapsedProjects = [];
+    private AccordionPreferences accordion = new();
     private IReadOnlyList<WeekDayInfo> workingDays = [];
     private List<BlockVm> blocks = [];
     private IReadOnlyList<ActivityRowVm> activityRows = [];
@@ -357,8 +334,7 @@
     private long expectedPreparationRevision;
     private Dictionary<int, WeeklyPlanService.DistributionPreparation> preparations = [];
     private string? distributionFeedback;
-    private bool showManual;
-    private readonly ManualTimeInput manualInput = new();
+    private WorkStatusActions? statusActions;
     private int? detailBlockId;
     private bool showBlockHours;
     private readonly BlockHoursInput blockHoursInput = new();
@@ -389,7 +365,7 @@
     private IJSObjectReference? dropModule;
     private bool savingDrop;
     private bool generatingTemplate;
-    private bool poolCollapsed;
+    private bool PoolCollapsed => !accordion.IsExpanded(AccordionGroup.WeeklyPool);
 
     private void BeginDrag(int? activityId, int? blockId)
     {
@@ -535,6 +511,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        accordion = Accordions.For((await AuthenticationStateProvider.GetAuthenticationStateAsync()).User);
         weekStart = StartOfWeek(DateOnly.FromDateTime(DateTime.Today));
         await RefreshWeekAsync();
     }
@@ -600,9 +577,9 @@
         {
             await Plan.RemoveActivityFromWeekAsync(activityId, sourceWeek, snapshot);
             await RefreshWeekAsync();
-            poolCollapsed = false;
+            accordion.SetExpanded(AccordionGroup.WeeklyPool, null, true);
             var returned = pool.FirstOrDefault(row => row.Activity.Id == activityId);
-            if (returned is not null) collapsedProjects.Remove(returned.Activity.ProjectId);
+            if (returned is not null) accordion.SetExpanded(AccordionGroup.WeeklyPoolProject, returned.Activity.ProjectId, true);
             if (selectedId == activityId)
             {
                 selectedBlockId = null;
@@ -644,7 +621,7 @@
         selectedBlockId = blockId;
         error = null;
         distributionFeedback = null;
-        showManual = false;
+        statusActions?.CloseManual();
         showBlockHours = false;
         // Read the server before capturing the mode and revision for this modal session.
         await RefreshWeekAsync();
@@ -680,10 +657,7 @@
 
     private static string GroupKey(int? projectId) => projectId?.ToString() ?? "sin-proyecto";
 
-    private void ToggleGroup(int? projectId)
-    {
-        if (!collapsedProjects.Remove(projectId)) collapsedProjects.Add(projectId);
-    }
+    private void ToggleGroup(int? projectId) => accordion.Toggle(AccordionGroup.WeeklyPoolProject, projectId);
 
     private void OnCreateActivityKeyDown(KeyboardEventArgs e)
     {
@@ -692,17 +666,18 @@
 
     private async Task OnActivityCreatedAsync(Activity activity)
     {
-        collapsedProjects.Remove(activity.ProjectId);
+        accordion.SetExpanded(AccordionGroup.WeeklyPoolProject, activity.ProjectId, true);
         CloseCreateActivity();
         await RefreshWeekAsync();
     }
 
     private void CloseDetail()
     {
+        if (statusActions?.IsBusy == true) return;
         detail = null;
         selectedId = null;
         selectedBlockId = null;
-        showManual = false;
+        statusActions?.CloseManual();
         showBlockHours = false;
         detailBlockId = null;
         continuations = [];
@@ -742,27 +717,6 @@
                 blockHoursInput.MaxHours = Math.Max(0m, detail.RemainingHours);
             }
         }
-        catch (Exception ex) { error = ex.Message; }
-    }
-
-    private async Task StartAsync()
-    {
-        if (detail is null) return;
-        try { await Time.StartSessionAsync(detail.Activity.Id); await RefreshAfterDetailAsync(); }
-        catch (Exception ex) { error = ex.Message; }
-    }
-
-    private async Task PauseAsync()
-    {
-        if (detail is null) return;
-        try { await Time.PauseSessionAsync(detail.Activity.Id); await RefreshAfterDetailAsync(); }
-        catch (Exception ex) { error = ex.Message; }
-    }
-
-    private async Task RecordManualAsync()
-    {
-        if (detail is null) return;
-        try { await Time.RecordManualAsync(detail.Activity.Id, manualInput.Hours, manualInput.Note); showManual = false; await RefreshAfterDetailAsync(); }
         catch (Exception ex) { error = ex.Message; }
     }
 
@@ -820,13 +774,6 @@
         finally { savingDistribution = false; }
     }
 
-    private async Task CompleteAsync()
-    {
-        if (detail is null) return;
-        try { await Time.CompleteAsync(detail.Activity.Id); await RefreshAfterDetailAsync(); }
-        catch (Exception ex) { error = ex.Message; }
-    }
-
     private async Task RefreshAfterDetailAsync()
     {
         await RefreshWeekAsync();
@@ -845,12 +792,8 @@
         finally { generatingTemplate = false; }
     }
 
-    private async Task ContinueAsync()
-    {
-        if (detail is null) return;
-        try { var next = await Activities.ContinueActivityAsync(detail.Activity.Id); await RefreshWeekAsync(); await SelectAsync(next.Id); }
-        catch (Exception ex) { error = ex.Message; }
-    }
+    private Task OnWorkChangedAsync(int? continuationId) =>
+        continuationId is int id ? SelectAsync(id) : RefreshAfterDetailAsync();
 
     private static string Format(decimal value) => value.ToString("0.##") + " h";
     private static string Pct(decimal value, decimal total) => total <= 0 ? "0" : (value / total * 100m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);

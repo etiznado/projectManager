@@ -6,7 +6,7 @@
 @inject TemplateService Templates
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IConfiguration Configuration
-@inject IJSRuntime JS
+@inject AccordionSessions Accordions
 
 <PageTitle>Administración | RaceIT</PageTitle>
 <div class="admin-page">
@@ -124,18 +124,18 @@
     {
         var initiativeKey = initiativeGroup.Key.GetValueOrDefault();
         var initiativeId = $"admin-activities-initiative-{initiativeKey}";
-        var initiativeExpanded = !collapsedActivityInitiatives.Contains(initiativeKey);
+        var initiativeExpanded = accordion.IsExpanded(AccordionGroup.AdministrationInitiative, initiativeGroup.Key);
         <section class="admin-group" @key="initiativeKey">
-            <h3><button type="button" class="admin-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")" aria-controls="@initiativeId" @onclick="() => Toggle(collapsedActivityInitiatives, initiativeKey)">@InitiativeName(initiativeGroup.Key)</button></h3>
+            <h3><button type="button" class="admin-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")" aria-controls="@initiativeId" @onclick="() => accordion.Toggle(AccordionGroup.AdministrationInitiative, initiativeGroup.Key)">@InitiativeName(initiativeGroup.Key)</button></h3>
             <div id="@initiativeId" class="admin-activity-groups" hidden="@(!initiativeExpanded)">
                 @foreach (var projectGroup in initiativeGroup.GroupBy(row => row.Activity.ProjectId).OrderBy(group => group.Key is null).ThenBy(group => group.First().Activity.Project?.Name))
                 {
                     var projectKey = projectGroup.Key.GetValueOrDefault();
                     var projectId = $"admin-activities-project-{projectKey}";
                     var projectName = projectGroup.First().Activity.Project?.Name ?? "Sin proyecto";
-                    var projectExpanded = !collapsedActivityProjects.Contains(projectKey);
+                    var projectExpanded = accordion.IsExpanded(AccordionGroup.AdministrationProject, projectGroup.Key);
                     <section class="admin-activity-group" @key="projectKey">
-                        <h4><button type="button" class="admin-toggle" aria-expanded="@(projectExpanded ? "true" : "false")" aria-controls="@projectId" @onclick="() => Toggle(collapsedActivityProjects, projectKey)">@projectName</button></h4>
+                        <h4><button type="button" class="admin-toggle" aria-expanded="@(projectExpanded ? "true" : "false")" aria-controls="@projectId" @onclick="() => accordion.Toggle(AccordionGroup.AdministrationProject, projectGroup.Key)">@projectName</button></h4>
                         <div id="@projectId" class="admin-activity-table" hidden="@(!projectExpanded)">
                             <table aria-label="@($"Actividades: {projectName}")">
                                 <thead><tr><th>Título</th><th>Responsable</th><th>Estimación</th><th>Pendiente</th><th>Estado</th><th>Acciones</th></tr></thead>
@@ -168,31 +168,21 @@
 </section>
 }
 
-@if (workDialogOpen)
-{
-    <dialog class="modal-backdrop admin-work-dialog" aria-labelledby="admin-work-dialog-title" @ref="workDialog" @onclick="CancelWorkDialogAsync">
-        <section class="modal" @onclick:stopPropagation>
-            <div class="modal-head">
-                <h2 id="admin-work-dialog-title">@WorkDialogTitle</h2>
-                <button type="button" class="modal-close" aria-label="Cerrar formulario" @onclick="CancelWorkDialogAsync">✕</button>
-            </div>
-            <div class="modal-body">
-                @if (section == AdminSection.Projects)
-                {
-                    <ProjectForm @ref="projectForm" ExistingProject="editingProject" Initiatives="initiatives" OnCreated="OnProjectSavedAsync" OnSaved="OnProjectSavedAsync" OnCancel="CancelWorkDialogAsync" />
-                }
-                else if (section == AdminSection.Activities)
-                {
-                    <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync" OnCancel="CancelWorkDialogAsync" />
-                }
-                else if (section == AdminSection.Templates)
-                {
-                    <TemplateForm @ref="templateForm" ExistingTemplate="editingTemplate" OnSaved="OnTemplateSavedAsync" OnCancel="CancelWorkDialogAsync" />
-                }
-            </div>
-        </section>
-    </dialog>
-}
+<WorkDialog Open="workDialogOpen" Title="@(workDialogOpen ? WorkDialogTitle : null)" TriggerId="@workDialogTriggerId"
+            FallbackId="@(workDialogOpen ? CreateButtonId : workDialogFallbackId)" OnCancel="CancelWorkDialogAsync">
+    @if (section == AdminSection.Projects)
+    {
+        <ProjectForm @ref="projectForm" ExistingProject="editingProject" Initiatives="initiatives" OnCreated="OnProjectSavedAsync" OnSaved="OnProjectSavedAsync" OnCancel="CancelWorkDialogAsync" />
+    }
+    else if (section == AdminSection.Activities)
+    {
+        <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync" OnCancel="CancelWorkDialogAsync" />
+    }
+    else if (section == AdminSection.Templates)
+    {
+        <TemplateForm @ref="templateForm" ExistingTemplate="editingTemplate" OnSaved="OnTemplateSavedAsync" OnCancel="CancelWorkDialogAsync" />
+    }
+</WorkDialog>
 
 @if (section == AdminSection.Templates)
 {
@@ -253,16 +243,13 @@
     private Activity? editingActivity;
     private readonly HashSet<int> collapsedProjectInitiatives = [];
     private readonly HashSet<int> expandedMilestones = [];
-    private readonly HashSet<int> collapsedActivityInitiatives = [];
-    private readonly HashSet<int> collapsedActivityProjects = [];
+    private AccordionPreferences accordion = new();
     private ProjectForm? projectForm;
     private ActivityForm? activityForm;
-    private ElementReference workDialog;
     private bool workDialogOpen;
-    private bool workDialogNeedsFocus;
     private bool closingWorkDialog;
     private string? workDialogTriggerId;
-    private (string TriggerId, string FallbackId)? restoreWorkFocus;
+    private string? workDialogFallbackId;
     private string CreateButtonId => section switch
     {
         AdminSection.Projects => "admin-create-project",
@@ -302,21 +289,6 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (workDialogNeedsFocus || restoreWorkFocus is not null)
-        {
-            await using var modalModule = await JS.InvokeAsync<IJSObjectReference>(
-                "import", "./Components/Pages/Administration.razor.js");
-            if (workDialogNeedsFocus)
-            {
-                workDialogNeedsFocus = false;
-                await modalModule.InvokeVoidAsync("openWorkDialog", workDialog);
-            }
-            if (restoreWorkFocus is { } focus)
-            {
-                restoreWorkFocus = null;
-                await modalModule.InvokeVoidAsync("restoreWorkFocus", focus.TriggerId, focus.FallbackId);
-            }
-        }
         if (focusDeleteTemplateModal)
         {
             focusDeleteTemplateModal = false;
@@ -334,6 +306,7 @@
     protected override async Task OnInitializedAsync()
     {
         var user = (await AuthenticationStateProvider.GetAuthenticationStateAsync()).User;
+        accordion = Accordions.For(user);
         canIssueGoogleInvitation = Configuration.GetValue<bool>("Authentication:Google:Enabled") &&
             user.FindFirst("auth_source")?.Value == "google";
         await Load();
@@ -391,7 +364,7 @@
     {
         workDialogTriggerId = triggerId;
         workDialogOpen = true;
-        workDialogNeedsFocus = true;
+        workDialogFallbackId = CreateButtonId;
     }
 
     private Task CancelWorkDialogAsync() =>
@@ -417,8 +390,8 @@
             if (refresh) await Load();
             if (savedActivityId is int id && rows.FirstOrDefault(row => row.Activity.Id == id) is { } savedRow)
             {
-                collapsedActivityInitiatives.Remove(savedRow.Activity.Project?.InitiativeId ?? 0);
-                collapsedActivityProjects.Remove(savedRow.Activity.ProjectId.GetValueOrDefault());
+                accordion.SetExpanded(AccordionGroup.AdministrationInitiative, savedRow.Activity.Project?.InitiativeId, true);
+                accordion.SetExpanded(AccordionGroup.AdministrationProject, savedRow.Activity.ProjectId, true);
             }
             workDialogOpen = false;
             editingProject = null;
@@ -427,7 +400,6 @@
             activityForm = null;
             editingTemplate = null;
             templateForm = null;
-            if (workDialogTriggerId is { } triggerId) restoreWorkFocus = (triggerId, CreateButtonId);
             workDialogTriggerId = null;
         }
         finally { closingWorkDialog = false; }

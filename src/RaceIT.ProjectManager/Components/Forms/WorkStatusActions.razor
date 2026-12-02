@@ -1,0 +1,79 @@
+@inject WorkRecordService Time
+@inject ActivityService Activities
+
+@if (Detail.Activity.Status != ActivityStatus.Completed)
+{
+    @if (error is not null) { <p role="alert">@error</p> }
+    <div class="form-actions">
+        @if (Detail.Activity.Status == ActivityStatus.Pending)
+        {
+            <button type="button" disabled="@Blocked" @onclick="StartAsync">Iniciar</button>
+        }
+        else if (Detail.OpenSession is not null)
+        {
+            <button type="button" disabled="@Blocked" @onclick="PauseAsync">Pausar</button>
+        }
+        else
+        {
+            <button type="button" disabled="@Blocked" @onclick="StartAsync">Reanudar</button>
+        }
+        <button type="button" class="secondary" disabled="@Blocked" @onclick="() => showManual = !showManual">Registrar tiempo</button>
+        <button type="button" class="secondary" disabled="@Blocked" @onclick="CompleteAsync">Completar</button>
+        <button type="button" class="secondary" disabled="@Blocked" @onclick="ContinueAsync">Continuar</button>
+    </div>
+    @if (showManual)
+    {
+        <EditForm Model="manualInput" OnValidSubmit="RecordManualAsync" FormName="manual-time">
+            <DataAnnotationsValidator /><ValidationSummary />
+            <label>Horas<InputNumber @bind-Value="manualInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" disabled="@Blocked" /></label>
+            <label>Nota (opcional)<InputText @bind-Value="manualInput.Note" disabled="@Blocked" /></label>
+            <button type="submit" disabled="@Blocked">Guardar tiempo</button>
+        </EditForm>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public WorkRecordService.ActivityDetail Detail { get; set; } = default!;
+    [Parameter] public EventCallback<int?> OnChanged { get; set; }
+    [Parameter] public Func<bool>? OtherWriteInProgress { get; set; }
+
+    private ManualTimeInput manualInput = new();
+    private bool showManual;
+    private string? error;
+    public bool IsBusy { get; private set; }
+    private bool Blocked => IsBusy || OtherWriteInProgress?.Invoke() == true;
+
+    public void CloseManual() => showManual = false;
+
+    private Task StartAsync() => RunAsync(() => Time.StartSessionAsync(Detail.Activity.Id));
+    private Task PauseAsync() => RunAsync(() => Time.PauseSessionAsync(Detail.Activity.Id));
+    private Task CompleteAsync() => RunAsync(() => Time.CompleteAsync(Detail.Activity.Id));
+
+    private Task RecordManualAsync() => RunAsync(async () =>
+    {
+        await Time.RecordManualAsync(Detail.Activity.Id, manualInput.Hours, manualInput.Note);
+        showManual = false;
+    });
+
+    private Task ContinueAsync() => RunAsync(async () =>
+    {
+        var next = await Activities.ContinueActivityAsync(Detail.Activity.Id);
+        return next.Id;
+    });
+
+    private Task RunAsync(Func<Task> action) => RunAsync(async () =>
+    {
+        await action();
+        return (int?)null;
+    });
+
+    private async Task RunAsync(Func<Task<int?>> action)
+    {
+        if (Blocked) return;
+        IsBusy = true;
+        error = null;
+        try { await OnChanged.InvokeAsync(await action()); }
+        catch (Exception ex) { error = ex.Message; }
+        finally { IsBusy = false; }
+    }
+}

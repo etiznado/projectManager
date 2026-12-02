@@ -13,6 +13,6 @@ export function restoreWorkFocus(triggerId, fallbackId) {
     if (trigger?.getClientRects().length) {
         trigger.focus();
     } else {
-        document.getElementById(fallbackId)?.focus();
+        if (fallbackId) document.getElementById(fallbackId)?.focus();
     }
 }

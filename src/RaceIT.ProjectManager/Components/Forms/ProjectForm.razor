@@ -35,6 +35,8 @@
 @code {
     [Parameter] public IReadOnlyList<Initiative> Initiatives { get; set; } = [];
     [Parameter] public Project? ExistingProject { get; set; }
+    [Parameter] public int? InitialInitiativeId { get; set; }
+    [Parameter] public int? InitialPersonId { get; set; }
     [Parameter] public EventCallback<Project> OnCreated { get; set; }
     [Parameter] public EventCallback<Project> OnSaved { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
@@ -46,12 +48,14 @@
     public bool IsSaving => saving;
     private string? error;
     private int? initializedProjectId;
+    private bool initialized;
 
     protected override void OnParametersSet()
     {
-        if (initializedProjectId == ExistingProject?.Id) return;
+        if (initialized && initializedProjectId == ExistingProject?.Id) return;
+        initialized = true;
         initializedProjectId = ExistingProject?.Id;
-        input = ExistingProject is null ? new() : new ProjectInput
+        input = ExistingProject is null ? new() { InitiativeId = InitialInitiativeId, PersonId = InitialPersonId } : new ProjectInput
         {
             Name = ExistingProject.Name,
             Description = ExistingProject.Description,

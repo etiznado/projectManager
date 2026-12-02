@@ -41,6 +41,20 @@ public sealed class InitiativeDeliveryServiceTests
     }
 
     [Fact]
+    public async Task Only_administrators_can_open_project_creation_from_a_collapsed_initiative()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+
+        var adminHtml = await RenderInitiatives(fixture);
+        var memberHtml = await RenderInitiatives(fixture, personId: 2);
+
+        Assert.Contains("id=\"plan-new-project-1\"", adminHtml);
+        Assert.DoesNotContain("plan-new-project-", memberHtml);
+        Assert.DoesNotContain("plan-new-activity-", adminHtml);
+        Assert.DoesNotContain("plan-new-activity-", memberHtml);
+    }
+
+    [Fact]
     public async Task Unassigned_plan_group_is_visible_but_not_counted_as_an_initiative()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -272,12 +286,16 @@ public sealed class InitiativeDeliveryServiceTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => SetDate(1, null));
     }
 
-    private static async Task<string> RenderInitiatives(Fixture fixture)
+    private static async Task<string> RenderInitiatives(Fixture fixture, int personId = 1)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(fixture.Factory);
-        services.AddScoped(_ => new WorkAccess(new Authentication(Actor(1)), fixture.Factory));
+        services.AddScoped<AuthenticationStateProvider>(_ => new Authentication(Actor(personId)));
+        services.AddScoped<WorkAccess>();
+        services.AddMemoryCache();
+        services.AddSingleton<AccordionSessions>();
+        services.AddScoped<WorkRecordService>();
         services.AddScoped<InitiativeDeliveryService>();
         services.AddScoped<ProjectService>();
         services.AddSingleton<IJSRuntime>(new NonInteractiveJS());
