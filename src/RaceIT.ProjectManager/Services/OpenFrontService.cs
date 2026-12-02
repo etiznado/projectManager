@@ -8,7 +8,7 @@ using RaceIT.ProjectManager.Domain;
 namespace RaceIT.ProjectManager.Services;
 
 /// <summary>Personal front operations. Callers supply a server-authenticated actor, never a client owner ID.</summary>
-public sealed partial class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> factory, JarvisConnectorAccess? connector = null)
+public sealed partial class OpenFrontService(IDbContextFactory<ProjectManagerDbContext> factory, JarvisConnectorAccess? connector = null, MobileReviewProfile? mobileProfile = null)
 {
     public async Task<IReadOnlyList<OpenFront>> ListAsync(ClaimsPrincipal actor)
     {
@@ -241,12 +241,17 @@ public sealed partial class OpenFrontService(IDbContextFactory<ProjectManagerDbC
         return connector.PersonId;
     }
 
-    private static async Task<int> RequireActiveActorAsync(ProjectManagerDbContext db, ClaimsPrincipal actor)
+    private async Task<int> RequireActiveActorAsync(ProjectManagerDbContext db, ClaimsPrincipal actor)
     {
         var personId = WorkAccess.PersonIdOf(actor);
-        if (actor.Identity?.IsAuthenticated != true || personId is null ||
-            actor.FindFirst("auth_source")?.Value is not ("google" or "selector") ||
-            !await db.People.AsNoTracking().AnyAsync(x => x.Id == personId && x.IsActive))
+        var source = actor.FindFirst("auth_source")?.Value;
+        var sourceAllowed = mobileProfile is null ? source is "google" or "selector" : source == MobileReviewProfile.Source;
+        if (actor.Identity?.IsAuthenticated != true || personId is null || !sourceAllowed)
+            throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        var active = mobileProfile is null
+            ? await db.People.AsNoTracking().AnyAsync(x => x.Id == personId && x.IsActive)
+            : await mobileProfile.FindAsync(db, personId.Value) is not null;
+        if (!active)
             throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         return personId.Value;
     }

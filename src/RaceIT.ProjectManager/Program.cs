@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.Google;
@@ -10,10 +11,15 @@ using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+var mobileProfile = MobileReviewProfile.Load(builder.Environment.EnvironmentName, Environment.MachineName, builder.Configuration);
+if (builder.Environment.IsEnvironment(MobileReviewProfile.EnvironmentName) && mobileProfile is null)
+    throw new InvalidOperationException("El perfil móvil sintético requiere habilitación explícita.");
+mobileProfile?.Configure(builder);
+if (mobileProfile is not null) builder.Services.AddSingleton(mobileProfile);
 var localTestProfile = LocalTestProfile.Load(builder.Environment.EnvironmentName, builder.Configuration);
 localTestProfile?.Configure(builder);
 if (localTestProfile is not null) builder.Services.AddSingleton(localTestProfile);
-if (builder.Environment.IsEnvironment("PrivateQa"))
+if (mobileProfile is not null || builder.Environment.IsEnvironment("PrivateQa"))
 {
     builder.WebHost.UseStaticWebAssets();
 }
@@ -30,6 +36,37 @@ var authentication = builder.Services.AddAuthentication("Cookies").AddCookie("Co
     options.LoginPath = "/login";
     options.AccessDeniedPath = "/mi-semana";
     options.Cookie.Name = localTestProfile is null ? "RaceIT.Session" : LocalTestProfile.CookieName;
+    if (mobileProfile is not null)
+    {
+        options.Cookie.Name = MobileReviewProfile.CookieName;
+        options.Cookie.Path = "/";
+        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Events.OnValidatePrincipal = async context =>
+        {
+            if (mobileProfile.Allows(context.HttpContext) &&
+                context.Principal?.FindFirst("auth_source")?.Value == MobileReviewProfile.Source &&
+                WorkAccess.PersonIdOf(context.Principal) is int id)
+            {
+                var factory = context.HttpContext.RequestServices.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
+                await using var db = await factory.CreateDbContextAsync(context.HttpContext.RequestAborted);
+                var person = await mobileProfile.FindAsync(db, id, context.HttpContext.RequestAborted);
+                if (person is not null)
+                {
+                    if (context.Principal.IsInRole("Administrador") != (person.Role == PersonRole.Admin))
+                    {
+                        context.ReplacePrincipal(CreatePrincipal(person, MobileReviewProfile.Source));
+                        context.ShouldRenew = true;
+                    }
+                    return;
+                }
+            }
+            context.RejectPrincipal();
+            await context.HttpContext.SignOutAsync("Cookies");
+        };
+        return;
+    }
     options.ExpireTimeSpan = TimeSpan.FromHours(8);
     options.Events.OnValidatePrincipal = async context =>
     {
@@ -89,8 +126,11 @@ if (googleEnabled)
     });
 }
 builder.Services.AddAuthorization();
-builder.Services.AddJarvisConnector(builder.Configuration);
-builder.Services.AddJarvisPlanning(builder.Configuration);
+if (mobileProfile is null)
+{
+    builder.Services.AddJarvisConnector(builder.Configuration);
+    builder.Services.AddJarvisPlanning(builder.Configuration);
+}
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<WorkAccess>();
@@ -105,6 +145,7 @@ builder.Services.AddDbContextFactory<ProjectManagerDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("ProjectManager")
         ?? throw new InvalidOperationException("Falta la conexión ProjectManager."));
     if (localTestProfile is not null) options.AddInterceptors(localTestProfile.ConnectionGuard());
+    if (mobileProfile is not null) options.AddInterceptors(MobileReviewProfile.ConnectionGuard());
 });
 
 builder.Services.AddScoped<PersonService>();
@@ -119,6 +160,22 @@ builder.Services.AddScoped<OpenFrontService>();
 
 var app = builder.Build();
 if (localTestProfile is not null) await localTestProfile.VerifyExistingSchemaAsync(app.Services);
+if (mobileProfile is not null)
+{
+    var factory = app.Services.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
+    await using var db = await factory.CreateDbContextAsync();
+    await mobileProfile.VerifyFixtureAsync(db);
+
+    app.Use(async (context, next) =>
+    {
+        if (!mobileProfile.Allows(context))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        await next(context);
+    });
+}
 
 if (args.Contains("--issue-bootstrap-invitation"))
 {
@@ -159,8 +216,27 @@ app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api/jarvis"), 
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
-app.MapJarvisOpenFronts();
-app.MapJarvisPlanning();
+if (mobileProfile is null)
+{
+    app.MapJarvisOpenFronts();
+    app.MapJarvisPlanning();
+}
+else
+{
+    app.MapPost("/session/mobile-review", async (HttpContext context, IAntiforgery antiforgery,
+        IDbContextFactory<ProjectManagerDbContext> factory) =>
+    {
+        if (!mobileProfile.Allows(context)) return Results.NotFound();
+        if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+        var form = await context.Request.ReadFormAsync(context.RequestAborted);
+        if (form["user"].Count != 1 || !int.TryParse(form["user"], out var id)) return Results.BadRequest();
+        await using var db = await factory.CreateDbContextAsync(context.RequestAborted);
+        var person = await mobileProfile.FindAsync(db, id, context.RequestAborted);
+        if (person is null) return Results.BadRequest("Selecciona un usuario de prueba válido.");
+        await context.SignInAsync("Cookies", CreatePrincipal(person, MobileReviewProfile.Source));
+        return Results.LocalRedirect(person.Role == PersonRole.Admin ? "/administracion" : "/mi-semana");
+    }).AllowAnonymous();
+}
 
 app.MapPost("/session/login", async (HttpContext context, IDbContextFactory<ProjectManagerDbContext> factory) =>
 {

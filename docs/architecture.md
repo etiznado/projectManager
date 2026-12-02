@@ -40,7 +40,9 @@ Las reglas puras se prueban sin SQL. `PlanningRules.RemainingHours` resta tiempo
 
 Emitir una invitación requiere un administrador activo con sesión Google. El bootstrap inicial es un comando de operador, sin endpoint público de emisión. La configuración real y su activación requieren autorización operativa; que el código exista no demuestra que Google esté configurado en una instancia.
 
-El selector de personas es exclusivo de `PrivateQa`, con habilitación explícita, marca de datos sintéticos, cliente loopback y destino aceptado por `AuthenticationGate` o por el perfil privado validado. No es un login general sin contraseña. POST de sesión usa antiforgery; las cookies incluyen `auth_source` y se revalidan contra la persona activa y la fuente permitida. `DataSeeder` no se invoca automáticamente en el arranque actual.
+El selector histórico de personas es exclusivo de `PrivateQa`, con habilitación explícita, marca de datos sintéticos, cliente loopback y destino aceptado por `AuthenticationGate` o por el perfil privado validado. No es un login general sin contraseña. POST de sesión usa antiforgery; las cookies incluyen `auth_source` y se revalidan contra la persona activa y la fuente permitida. `DataSeeder` no se invoca automáticamente en el arranque actual.
+
+El perfil independiente [de revisión móvil](local-test.md#revisión-móvil-sintética-en-dev-01) comprueba el listener HTTPS y el cliente permitido por socket, fija un catálogo sintético y limita las sesiones a identidades activas de su lista explícita. Su ruta, fuente de sesión y cookie son independientes. Google y Jarvis quedan deshabilitados en esa instancia.
 
 `WorkAccess` centraliza identidad, rol y propiedad. Administrador dispone de gestión global; Usuario gestiona trabajo propio/asignado según las comprobaciones concretas del servicio. Los permisos interactivos no sustituyen los del conector:
 
