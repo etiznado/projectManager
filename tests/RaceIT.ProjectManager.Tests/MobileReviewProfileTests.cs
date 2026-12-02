@@ -46,11 +46,11 @@ public sealed class MobileReviewProfileTests
     }
 
     [Fact]
-    public void AllowsOnlyThePinnedHttpsSocketEvenWithForwardingHeaders()
+    public void AllowsOnlyThePinnedHttpSocketEvenWithForwardingHeaders()
     {
         var profile = Load(Settings());
         var context = new DefaultHttpContext();
-        context.Request.Scheme = "https";
+        context.Request.Scheme = "http";
         context.Connection.LocalIpAddress = IPAddress.Parse("192.168.8.10");
         context.Connection.LocalPort = 5443;
         context.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:192.168.8.20");
@@ -58,9 +58,9 @@ public sealed class MobileReviewProfileTests
         Assert.False(AuthenticationGate.SelectorEnabled(true, true, true, context.Connection.RemoteIpAddress,
             @"Server=(localdb)\RaceIT_PM_SyntheticQA;Database=RaceIT_PM_SyntheticQA"));
 
-        context.Request.Scheme = "http";
-        Assert.False(profile.Allows(context));
         context.Request.Scheme = "https";
+        Assert.False(profile.Allows(context));
+        context.Request.Scheme = "http";
         context.Connection.LocalPort = 5444;
         Assert.False(profile.Allows(context));
         context.Connection.LocalPort = 5443;
@@ -135,7 +135,6 @@ public sealed class MobileReviewProfileTests
             ["MobileReview:ListenIp"] = "192.168.8.10",
             ["MobileReview:ClientIp"] = "192.168.8.20",
             ["MobileReview:Port"] = "5443",
-            ["MobileReview:CertificatePath"] = Path.GetFullPath("example.pfx"),
             ["MobileReview:Identities:2"] = "qa-user@feat033.invalid"
         }).Build();
 }

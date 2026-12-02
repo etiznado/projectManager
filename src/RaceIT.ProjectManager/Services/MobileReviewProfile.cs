@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +13,7 @@ public sealed class MobileReviewProfile
 {
     public const string EnvironmentName = "MobileReviewQa";
     public const string Source = "mobile-review";
-    public const string CookieName = "__Host-RaceIT.MobileReview";
+    public const string CookieName = "RaceIT.MobileReview.Session";
     public const string ConnectionString = @"Server=.\SQLEXPRESS;Database=RaceIT_PM_FEAT033_Synthetic;Integrated Security=true;Encrypt=true;TrustServerCertificate=true";
     private const string Invalid = "La configuración del perfil móvil sintético no es válida.";
     private const string SyntheticDomain = "@feat033.invalid";
@@ -22,15 +21,13 @@ public sealed class MobileReviewProfile
     private readonly IPAddress listener;
     private readonly int port;
     private readonly Dictionary<int, string> identities;
-    private readonly string certificatePath;
 
-    private MobileReviewProfile(IPAddress client, IPAddress listener, int port, Dictionary<int, string> identities, string certificatePath)
+    private MobileReviewProfile(IPAddress client, IPAddress listener, int port, Dictionary<int, string> identities)
     {
         this.client = client;
         this.listener = listener;
         this.port = port;
         this.identities = identities;
-        this.certificatePath = certificatePath;
     }
 
     public static MobileReviewProfile? Load(string environment, string machine, IConfiguration configuration)
@@ -42,8 +39,7 @@ public sealed class MobileReviewProfile
             !settings.GetValue<bool>("SyntheticDataOnly") ||
             !TryPrivateAddress(settings["ClientIp"], out var client) ||
             !TryPrivateAddress(settings["ListenIp"], out var listener) || client.Equals(listener) ||
-            !int.TryParse(settings["Port"], out var port) || port is < 1024 or > 65535 ||
-            settings["CertificatePath"] is not { } certificatePath || !Path.IsPathFullyQualified(certificatePath))
+            !int.TryParse(settings["Port"], out var port) || port is < 1024 or > 65535)
             throw new InvalidOperationException(Invalid);
 
         var identities = new Dictionary<int, string>();
@@ -57,10 +53,10 @@ public sealed class MobileReviewProfile
         if (identities.Count == 0 || identities.Values.Distinct(StringComparer.Ordinal).Count() != identities.Count)
             throw new InvalidOperationException(Invalid);
 
-        return new MobileReviewProfile(client, listener, port, identities, certificatePath);
+        return new MobileReviewProfile(client, listener, port, identities);
     }
 
-    public bool Allows(HttpContext context) => context.Request.IsHttps &&
+    public bool Allows(HttpContext context) => string.Equals(context.Request.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
         client.Equals(SocketAddress(context.Connection.RemoteIpAddress)) &&
         listener.Equals(SocketAddress(context.Connection.LocalIpAddress)) && context.Connection.LocalPort == port;
 
@@ -92,17 +88,6 @@ public sealed class MobileReviewProfile
 
     public void Configure(WebApplicationBuilder builder)
     {
-        var password = System.Environment.GetEnvironmentVariable("RACEIT_MOBILE_REVIEW_PFX_PASSWORD");
-        System.Environment.SetEnvironmentVariable("RACEIT_MOBILE_REVIEW_PFX_PASSWORD", null);
-        var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath, password, X509KeyStorageFlags.EphemeralKeySet);
-        if (!certificate.HasPrivateKey || DateTime.UtcNow < certificate.NotBefore.ToUniversalTime() ||
-            DateTime.UtcNow >= certificate.NotAfter.ToUniversalTime())
-        {
-            certificate.Dispose();
-            throw new InvalidOperationException(Invalid);
-        }
-
-        builder.Services.AddSingleton<X509Certificate2>(_ => certificate);
         builder.Services.AddDataProtection().SetApplicationName("RaceIT.ProjectManager.MobileReview")
             .UseEphemeralDataProtectionProvider();
 
@@ -113,7 +98,7 @@ public sealed class MobileReviewProfile
             ["ConnectionStrings:ProjectManager"] = ConnectionString
         });
         builder.WebHost.ConfigureKestrel(options =>
-            options.Listen(listener, port, endpoint => endpoint.UseHttps(certificate)));
+            options.Listen(listener, port));
     }
 
     public static DbConnectionInterceptor ConnectionGuard() => new MobileConnectionGuard();

@@ -42,7 +42,7 @@ Emitir una invitación requiere un administrador activo con sesión Google. El b
 
 El selector histórico de personas es exclusivo de `PrivateQa`, con habilitación explícita, marca de datos sintéticos, cliente loopback y destino aceptado por `AuthenticationGate` o por el perfil privado validado. No es un login general sin contraseña. POST de sesión usa antiforgery; las cookies incluyen `auth_source` y se revalidan contra la persona activa y la fuente permitida. `DataSeeder` no se invoca automáticamente en el arranque actual.
 
-El perfil independiente [de revisión móvil](local-test.md#revisión-móvil-sintética-en-dev-01) comprueba el listener HTTPS y el cliente permitido por socket, fija un catálogo sintético y limita las sesiones a identidades activas de su lista explícita. Su ruta, fuente de sesión y cookie son independientes. Google y Jarvis quedan deshabilitados en esa instancia.
+El perfil independiente [de revisión móvil](local-test.md#revisión-móvil-sintética-en-dev-01) comprueba el listener HTTP privado y el cliente permitido por socket, fija un catálogo sintético y limita las sesiones a identidades activas de su lista explícita. Su ruta, fuente de sesión y cookie son independientes. Google y Jarvis quedan deshabilitados en esa instancia.
 
 `WorkAccess` centraliza identidad, rol y propiedad. Administrador dispone de gestión global; Usuario gestiona trabajo propio/asignado según las comprobaciones concretas del servicio. Los permisos interactivos no sustituyen los del conector:
 

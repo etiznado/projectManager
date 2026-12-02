@@ -40,7 +40,7 @@ var authentication = builder.Services.AddAuthentication("Cookies").AddCookie("Co
     {
         options.Cookie.Name = MobileReviewProfile.CookieName;
         options.Cookie.Path = "/";
-        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.None;
         options.Cookie.HttpOnly = true;
         options.Cookie.SameSite = SameSiteMode.Strict;
         options.Events.OnValidatePrincipal = async context =>
@@ -194,7 +194,7 @@ if (args.Contains("--issue-bootstrap-invitation"))
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
-    if (localTestProfile is null) app.UseHsts();
+    if (localTestProfile is null && mobileProfile is null) app.UseHsts();
 }
 if (localTestProfile is not null)
 {
@@ -210,7 +210,7 @@ app.UseJarvisApiErrors();
 app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api/jarvis"), branch =>
 {
     branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-    if (localTestProfile is null) branch.UseHttpsRedirection();
+    if (localTestProfile is null && mobileProfile is null) branch.UseHttpsRedirection();
 });
 
 app.UseAuthentication();
