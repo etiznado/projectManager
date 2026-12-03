@@ -44,3 +44,11 @@ La página consulta sus datos cada **30 segundos** mientras está abierta, sin r
 El sondeo omite un turno si hay guardado, recarga explícita u otra lectura en curso. Conserva errores/conflictos de cada ficha hasta su resolución explícita. Si una consulta periódica falla, quedan las últimas fichas válidas y el siguiente turno reintenta. Al salir se cancela el ciclo; una lectura tardía no actualiza una página eliminada.
 
 Compilación/pruebas automatizadas no sustituyen la comprobación de arranque/reinicio ni la revisión de Edgar observando un cambio real aparecer en el siguiente turno. La aprobación del perfil local no autoriza bases habituales, más permisos, publicación o despliegue.
+
+## Revisión móvil sintética en DEV-01
+
+El entorno dedicado `MobileReviewQa` abre un único listener HTTP en una dirección IPv4 privada de DEV-01 y acepta la dirección IPv4 privada exacta del teléfono. La comprobación usa el socket. El perfil deshabilita Google, Jarvis y el selector histórico, y emite una cookie propia con HttpOnly, SameSite Strict y claves efímeras por proceso. El formulario sigue protegido por antiforgery.
+
+El operador prepara **desde vacío** un catálogo desechable `RaceIT_PM_FEAT033_Synthetic` sobre `.\SQLEXPRESS` de DEV-01 con autenticación integrada. Verificar servidor, catálogo, exclusividad, procedencia y esquema antes del arranque. Aplicar las migraciones de la revisión y crear personas ficticias con correos únicos bajo `@feat033.invalid`. El arranque comprueba migraciones pendientes, registros de Google e identidades autorizadas. El catálogo se fija en código y se revalida antes de cada apertura EF. El arranque carece de operaciones de creación y siembra. Mantener el catálogo separado de las demás vistas.
+
+Configurar `MobileReview__Enabled=true`, `MobileReview__SyntheticDataOnly=true`, `MobileReview__ListenIp`, `MobileReview__ClientIp` y `MobileReview__Port` para delimitar la instancia. Abrir `http://<ip-privada>:<puerto>/login` desde el teléfono autorizado. El perfil móvil funciona sin certificado. Para cada usuario de prueba, configurar `MobileReview__Identities__<id>` con su correo ficticio exacto. Mantener los valores de red e identidades fuera de Git. El entorno dedicado requiere habilitación explícita para arrancar. Los demás entornos ignoran esas claves. No habilitar reenviadores, túneles ni publicación externa.

@@ -1,5 +1,7 @@
 @page "/login"
+@using Microsoft.EntityFrameworkCore
 @attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
 @inject PersonService PersonService
 @inject IConfiguration Configuration
 @inject IWebHostEnvironment Environment
@@ -37,7 +39,24 @@
         <button type="submit">Entrar</button>
     </form>
     }
-    @if (!googleEnabled && !selectorEnabled) { <p role="alert">No hay un método de acceso habilitado.</p> }
+    @if (mobileEnabled)
+    {
+        <p class="muted">Acceso de prueba con datos sintéticos.</p>
+        <form method="post" action="/session/mobile-review" data-enhance="false">
+            <AntiforgeryToken />
+            <label>Usuario de prueba
+                <select name="user" required>
+                    <option value="">Selecciona un usuario</option>
+                    @foreach (var person in people)
+                    {
+                        <option value="@person.Id">@person.Name · @(person.Role == PersonRole.Admin ? "Administrador" : "Usuario")</option>
+                    }
+                </select>
+            </label>
+            <button type="submit">Entrar</button>
+        </form>
+    }
+    @if (!googleEnabled && !selectorEnabled && !mobileEnabled) { <p role="alert">No hay un método de acceso habilitado.</p> }
 </section>
 
 @code {
@@ -45,9 +64,21 @@
     private string? error;
     private bool googleEnabled;
     private bool selectorEnabled;
+    private bool mobileEnabled;
 
     protected override async Task OnInitializedAsync()
     {
+        if (Services.GetService<MobileReviewProfile>() is { } mobileProfile)
+        {
+            if (HttpContextAccessor.HttpContext is { } context && mobileProfile.Allows(context))
+            {
+                var factory = Services.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
+                await using var db = await factory.CreateDbContextAsync(context.RequestAborted);
+                people = await mobileProfile.ListAsync(db, context.RequestAborted);
+                mobileEnabled = people.Count > 0;
+            }
+            return;
+        }
         googleEnabled = Configuration.GetValue<bool>("Authentication:Google:Enabled") &&
             !string.IsNullOrWhiteSpace(Configuration["Authentication:Google:ClientId"]) &&
             !string.IsNullOrWhiteSpace(Configuration["Authentication:Google:ClientSecret"]);

@@ -8,16 +8,20 @@ namespace RaceIT.ProjectManager.Services;
 
 public enum WorkPermission { ReadOwnWork, ManageOwnWork, ManageProjects, ReadAll, ManageUsers }
 
-public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbContextFactory<ProjectManagerDbContext> factory)
+public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbContextFactory<ProjectManagerDbContext> factory, MobileReviewProfile? mobileProfile = null)
 {
     public async Task<ClaimsPrincipal> UserAsync()
     {
         var user = (await authentication.GetAuthenticationStateAsync()).User;
         var id = PersonIdOf(user);
-        if (user.Identity?.IsAuthenticated != true || id is null || user.FindFirst("auth_source")?.Value is not ("google" or "selector"))
+        var source = user.FindFirst("auth_source")?.Value;
+        var sourceAllowed = mobileProfile is null ? source is "google" or "selector" : source == MobileReviewProfile.Source;
+        if (user.Identity?.IsAuthenticated != true || id is null || !sourceAllowed)
             return new ClaimsPrincipal(new ClaimsIdentity());
         await using var db = await factory.CreateDbContextAsync();
-        var person = await db.People.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.IsActive);
+        var person = mobileProfile is null
+            ? await db.People.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.IsActive)
+            : await mobileProfile.FindAsync(db, id.Value);
         if (person is null) return new ClaimsPrincipal(new ClaimsIdentity());
         var claims = new List<Claim>
         {
@@ -25,7 +29,7 @@ public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbCo
             new(ClaimTypes.NameIdentifier, $"person:{person.Id}"),
             new(ClaimTypes.Name, person.Name),
             new(ClaimTypes.Role, person.Role == PersonRole.Admin ? "Administrador" : "Usuario"),
-            new("auth_source", user.FindFirst("auth_source")!.Value)
+            new("auth_source", source!)
         };
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "Cookies"));
     }
