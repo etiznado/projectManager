@@ -119,3 +119,19 @@
     .fronts-filter { transition: none; }
     .fronts-refresh-fill { animation-timing-function: steps(1, end); }
 }
+
+.fronts-heading-actions { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
+.fronts-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem; }
+.fronts-card-actions .fronts-context { margin-right: auto; }
+.fronts-card-actions .fronts-filter, .fronts-heading-actions .fronts-filter { min-height: 32px; padding: .33rem .65rem; }
+.fronts-dialog-context { color: var(--muted); overflow-wrap: anywhere; }
+.fronts-dialog-error { color: var(--danger, var(--text)); font-weight: 600; }
+.fronts-share-options { display: grid; gap: .35rem; max-height: 40vh; overflow: auto; border: 1px solid var(--panel-border); border-radius: 8px; }
+.fronts-share-option { display: flex; align-items: center; gap: .65rem; padding: .25rem .35rem; overflow-wrap: anywhere; }
+.fronts-share-option input { width: 1rem; height: 1rem; flex: none; }
+.fronts-comment-list { list-style: none; margin: 0 0 1rem; padding: 0; max-height: 35vh; overflow: auto; }
+.fronts-comment-list li { border-bottom: 1px solid var(--panel-border); padding: .6rem 0; }
+.fronts-comment-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; overflow-wrap: anywhere; }
+.fronts-comment-heading time { color: var(--muted); font-size: .82rem; }
+.fronts-comment-text { margin: .4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fronts-comment-text a { color: var(--accent); text-decoration: underline; }

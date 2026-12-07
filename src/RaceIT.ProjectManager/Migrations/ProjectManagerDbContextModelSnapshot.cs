@@ -476,6 +476,52 @@ namespace RaceIT.ProjectManager.Migrations
                     b.ToTable("OpenFrontChanges");
                 });
 
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFrontCollaborator", b =>
+                {
+                    b.Property<int>("OpenFrontId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PersonId")
+                        .HasColumnType("int");
+
+                    b.HasKey("OpenFrontId", "PersonId");
+
+                    b.HasIndex("PersonId", "OpenFrontId");
+
+                    b.ToTable("OpenFrontCollaborators");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFrontComment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AuthorId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("OpenFrontId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuthorId");
+
+                    b.HasIndex("OpenFrontId", "Id");
+
+                    b.ToTable("OpenFrontComments");
+                });
+
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.Person", b =>
                 {
                     b.Property<int>("Id")
@@ -928,6 +974,40 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsRequired();
 
                     b.Navigation("OpenFront");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFrontCollaborator", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.OpenFront", null)
+                        .WithMany()
+                        .HasForeignKey("OpenFrontId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", "Person")
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Person");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFrontComment", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", "Author")
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("RaceIT.ProjectManager.Domain.OpenFront", null)
+                        .WithMany()
+                        .HasForeignKey("OpenFrontId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Author");
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.PersonWorkday", b =>

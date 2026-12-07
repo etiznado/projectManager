@@ -23,6 +23,8 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     public DbSet<GoogleInvitation> GoogleInvitations => Set<GoogleInvitation>();
     public DbSet<AuthenticationAuditEvent> AuthenticationAuditEvents => Set<AuthenticationAuditEvent>();
     public DbSet<OpenFront> OpenFronts => Set<OpenFront>();
+    public DbSet<OpenFrontCollaborator> OpenFrontCollaborators => Set<OpenFrontCollaborator>();
+    public DbSet<OpenFrontComment> OpenFrontComments => Set<OpenFrontComment>();
     public DbSet<OpenFrontChange> OpenFrontChanges => Set<OpenFrontChange>();
     public DbSet<JarvisPlanningState> JarvisPlanningStates => Set<JarvisPlanningState>();
     public DbSet<JarvisPlanningChange> JarvisPlanningChanges => Set<JarvisPlanningChange>();
@@ -72,6 +74,19 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             .IsUnique().HasFilter("[GitHubRepository] IS NOT NULL AND [GitHubIssueNumber] IS NOT NULL");
         model.Entity<OpenFrontChange>().HasIndex(x => new { x.OpenFrontId, x.Revision }).IsUnique();
         model.Entity<OpenFrontChange>().HasOne(x => x.OpenFront).WithMany().HasForeignKey(x => x.OpenFrontId);
+        model.Entity<OpenFrontCollaborator>(entity =>
+        {
+            entity.HasKey(x => new { x.OpenFrontId, x.PersonId });
+            entity.HasIndex(x => new { x.PersonId, x.OpenFrontId });
+            entity.HasOne<OpenFront>().WithMany().HasForeignKey(x => x.OpenFrontId);
+            entity.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.NoAction);
+        });
+        model.Entity<OpenFrontComment>(entity =>
+        {
+            entity.HasIndex(x => new { x.OpenFrontId, x.Id });
+            entity.HasOne<OpenFront>().WithMany().HasForeignKey(x => x.OpenFrontId);
+            entity.HasOne(x => x.Author).WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.NoAction);
+        });
         model.Entity<OpenFront>().ToTable(t =>
         {
             t.HasCheckConstraint("CK_OpenFront_Status", "[Status] >= 0 AND [Status] <= 3");
@@ -133,6 +148,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<GoogleIdentityLink>().Property(x => x.Subject).HasMaxLength(255);
         model.Entity<GoogleInvitation>().Property(x => x.ExpectedEmail).HasMaxLength(320);
         model.Entity<GoogleInvitation>().Property(x => x.ExpectedSubject).HasMaxLength(255);
+        model.Entity<OpenFrontComment>().Property(x => x.Body).HasMaxLength(OpenFrontComment.MaxBodyLength);
         model.Entity<OpenFront>().Property(x => x.LastAdvance).HasMaxLength(2000);
         model.Entity<OpenFront>().Property(x => x.NextStep).HasMaxLength(2000);
         model.Entity<OpenFrontChange>().Property(x => x.OldValue).HasMaxLength(2000);
