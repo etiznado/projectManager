@@ -12,6 +12,7 @@ public sealed class Person
     public string Name { get; set; } = "";
     public string? Email { get; set; }
     public PersonRole Role { get; set; }
+    public int? DefaultWeekPersonId { get; set; }
     public PlanningMode PlanningMode { get; set; }
     public decimal WeeklyCapacityHours { get; set; } = 45;
     public bool IsActive { get; set; } = true;

@@ -1,0 +1,178 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Microsoft.Extensions.DependencyInjection;
+using RaceIT.ProjectManager.Data;
+using RaceIT.ProjectManager.Domain;
+using RaceIT.ProjectManager.Services;
+
+namespace RaceIT.ProjectManager.Tests;
+
+public sealed class DefaultWeekPreferenceTests
+{
+    private static readonly DateOnly Monday = new(2026, 12, 7);
+
+    [Fact]
+    public async Task Preference_belongs_to_the_signed_in_admin_and_survives_a_new_service_context()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var first = fixture.Preferences(1);
+        var initial = await first.GetWeekPreferenceAsync();
+        Assert.Equal(1, initial.EffectivePersonId);
+        Assert.Equal(new[] { 1, 3, 2 }, initial.People.Select(p => p.Id));
+
+        await first.SaveWeekPreferenceAsync(2);
+        Assert.Equal(2, (await fixture.Preferences(1).GetWeekPreferenceAsync()).EffectivePersonId);
+        Assert.Equal(3, (await fixture.Preferences(3).GetWeekPreferenceAsync()).EffectivePersonId);
+        Assert.Equal("Propio", Assert.Single((await fixture.Plan(1).GetWeekAsync(Monday)).Layout.Blocks).Title);
+        Assert.Equal(2, (await first.GetWeekPreferenceAsync()).EffectivePersonId);
+
+        await first.SaveWeekPreferenceAsync(1);
+        Assert.Equal(1, (await fixture.Preferences(1).GetWeekPreferenceAsync()).EffectivePersonId);
+
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.All(await db.People.ToListAsync(), person => Assert.Null(person.DefaultWeekPersonId));
+    }
+
+    [Fact]
+    public async Task Foreign_week_and_detail_are_scoped_to_person_and_date()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var plan = fixture.Plan(1);
+        var week = await plan.GetWeekAsync(Monday, 2);
+        Assert.Equal(30m, week.Layout.WeeklyCapacityHours);
+        Assert.Equal(0m, Assert.Single(week.Layout.VisibleDays).WorkingHours);
+
+        Assert.Equal("Ajeno", Assert.Single(week.Layout.Blocks).Title);
+        Assert.Empty(week.Preparations);
+        Assert.Equal("Siguiente", Assert.Single((await plan.GetWeekAsync(Monday.AddDays(7), 2)).Layout.Blocks).Title);
+        Assert.Equal("Propio", Assert.Single((await plan.GetWeekAsync(Monday, 1)).Layout.Blocks).Title);
+
+        var detail = await plan.GetPlannedBlockDetailAsync(Monday, 2, 2);
+        Assert.Equal("Descripción para consulta", detail.Description);
+        Assert.Equal(2m, detail.PlannedHours);
+        Assert.Equal(Monday, detail.ScheduledDate);
+        await Assert.ThrowsAsync<ArgumentException>(() => plan.GetPlannedBlockDetailAsync(Monday, 2, 1));
+        await Assert.ThrowsAsync<ArgumentException>(() => plan.GetPlannedBlockDetailAsync(Monday, 2, 3));
+
+        Assert.Equal(0, (await plan.GetWeekAsync(Monday.AddDays(14), 2)).PlanId);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(3, await db.WeeklyPlans.CountAsync());
+        Assert.Equal(new[] { 1m, 2m, 3m }, await db.PlanBlocks.OrderBy(b => b.Id).Select(b => b.PlannedHours).ToArrayAsync());
+        Assert.Equal(1, await db.WeeklyDistributionDrafts.CountAsync());
+    }
+
+    [Fact]
+    public async Task Role_is_revalidated_and_unavailable_targets_fall_back_without_writing()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Plan(2).GetWeekAsync(Monday, 1));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Plan(2).GetPlannedBlockDetailAsync(Monday, 1, 1));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Preferences(2).GetWeekPreferenceAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Preferences(2).SaveWeekPreferenceAsync(1));
+        var preferences = fixture.Preferences(1);
+        await preferences.SaveWeekPreferenceAsync(2);
+        await Assert.ThrowsAsync<ArgumentException>(() => preferences.SaveWeekPreferenceAsync(4));
+        await Assert.ThrowsAsync<ArgumentException>(() => preferences.SaveWeekPreferenceAsync(99));
+
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            Assert.Null((await db.People.FindAsync(2))!.DefaultWeekPersonId);
+            (await db.People.FindAsync(2))!.IsActive = false;
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, (await preferences.GetWeekPreferenceAsync()).EffectivePersonId);
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Plan(1).GetWeekAsync(Monday, 2));
+        await using var check = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(2, (await check.People.FindAsync(1))!.DefaultWeekPersonId);
+    }
+
+    [Fact]
+    public void Sql_server_migration_adds_a_nullable_preference_without_data_updates()
+    {
+        using var db = new ProjectManagerDbContext(new DbContextOptionsBuilder<ProjectManagerDbContext>()
+            .UseSqlServer("Server=unused.invalid;Database=OfflineOnly;Integrated Security=True;Encrypt=True").Options);
+        var assembly = db.GetService<IMigrationsAssembly>();
+        var migration = assembly.CreateMigration(
+            assembly.Migrations.Single(m => m.Key.EndsWith("_DefaultWeekPreference", StringComparison.Ordinal)).Value,
+            db.Database.ProviderName!);
+
+        Assert.Equal(3, migration.UpOperations.Count);
+        var column = Assert.Single(migration.UpOperations.OfType<AddColumnOperation>());
+        Assert.Equal("People", column.Table);
+        Assert.Equal("DefaultWeekPersonId", column.Name);
+        Assert.True(column.IsNullable);
+        Assert.Equal(new[] { column.Name }, Assert.Single(migration.UpOperations.OfType<CreateIndexOperation>()).Columns);
+        var foreignKey = Assert.Single(migration.UpOperations.OfType<AddForeignKeyOperation>());
+        Assert.Equal("People", foreignKey.PrincipalTable);
+        Assert.Equal(ReferentialAction.NoAction, foreignKey.OnDelete);
+        Assert.Collection(migration.DownOperations,
+            operation => Assert.IsType<DropForeignKeyOperation>(operation),
+            operation => Assert.IsType<DropIndexOperation>(operation),
+            operation => Assert.IsType<DropColumnOperation>(operation));
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    private sealed class Fixture(SqliteConnection connection, ServiceProvider provider) : IAsyncDisposable
+    {
+        public IDbContextFactory<ProjectManagerDbContext> Factory =>
+            provider.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
+
+        public WeeklyPlanService Plan(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
+        public UserPreferencesService Preferences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
+
+        public static async Task<Fixture> CreateAsync()
+        {
+            var connection = new SqliteConnection("Data Source=:memory:");
+            await connection.OpenAsync();
+            var services = new ServiceCollection();
+            services.AddDbContextFactory<ProjectManagerDbContext>(options => options.UseSqlite(connection));
+            var fixture = new Fixture(connection, services.BuildServiceProvider());
+            await using var db = await fixture.Factory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            db.People.AddRange(
+                new Person { Id = 2, Name = "Otro usuario", WeeklyCapacityHours = 30 },
+                new Person { Id = 3, Name = "Otra cuenta admin", Role = PersonRole.Admin },
+                new Person { Id = 4, Name = "Usuario inactivo", IsActive = false });
+
+            db.Activities.AddRange(
+                new Activity { Id = 1, PersonId = 1, Title = "Propio", CurrentEstimateHours = 8 },
+                new Activity { Id = 2, PersonId = 2, Title = "Ajeno", Description = "Descripción para consulta", CurrentEstimateHours = 8 },
+                new Activity { Id = 3, PersonId = 2, Title = "Siguiente", CurrentEstimateHours = 8 },
+                new Activity { Id = 4, PersonId = 2, Title = "Preparación", CurrentEstimateHours = 8 });
+            db.WeeklyPlans.AddRange(
+                new WeeklyPlan { Id = 1, PersonId = 1, WeekStart = Monday },
+                new WeeklyPlan { Id = 2, PersonId = 2, WeekStart = Monday },
+                new WeeklyPlan { Id = 3, PersonId = 2, WeekStart = Monday.AddDays(7) });
+            db.PlanBlocks.AddRange(
+                new PlanBlock { Id = 1, WeeklyPlanId = 1, ActivityId = 1, Position = 1, PlannedHours = 1 },
+                new PlanBlock { Id = 2, WeeklyPlanId = 2, ActivityId = 2, Position = 1, PlannedHours = 2, ScheduledDate = Monday },
+                new PlanBlock { Id = 3, WeeklyPlanId = 3, ActivityId = 3, Position = 1, PlannedHours = 3 });
+            db.WeeklyDistributionDrafts.Add(new WeeklyDistributionDraft
+            {
+                PersonId = 2, ActivityId = 4, WeekStart = Monday, DaysMask = 1, HoursPerDay = 1, Revision = 1
+            });
+            await db.SaveChangesAsync();
+            return fixture;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await provider.DisposeAsync();
+            await connection.DisposeAsync();
+        }
+    }
+
+    private sealed class Authentication(int personId) : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
+            Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("PersonId", personId.ToString()), new Claim("auth_source", "selector"),
+                    new Claim(ClaimTypes.Role, "Administrador")], "Test"))));
+    }
+}

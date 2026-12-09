@@ -33,6 +33,10 @@
                             </svg>
                         </button>
                         <div id="app-settings" class="settings-panel" hidden="@(!settingsOpen)">
+                            @if (session.User.IsInRole("Administrador"))
+                            {
+                                <a class="user-settings-link" href="/configuracion-de-usuario" @onclick="CloseNavigation">Configuración de usuario</a>
+                            }
                             <span aria-hidden="true">Modo oscuro</span>
                             <button type="button" class="theme-toggle" role="switch" aria-label="Modo oscuro"
                                     aria-checked="@(Theme.IsDark ? "true" : "false")"

@@ -1,0 +1,60 @@
+@page "/configuracion-de-usuario"
+@attribute [Authorize(Roles = "Administrador")]
+@inject UserPreferencesService Preferences
+
+<PageTitle>Configuración de usuario | RaceIT</PageTitle>
+<h1>Configuración de usuario</h1>
+
+<section class="panel">
+    @if (preference is not null)
+    {
+        <label for="default-week-person">Semana predeterminada</label>
+        <select id="default-week-person" @bind="selectedPersonId" @bind:after="ClearMessages" disabled="@saving">
+            @foreach (var person in preference.People)
+            {
+                <option value="@person.Id">@(person.Id == preference.OwnPersonId ? "Mi semana" : person.Name)</option>
+            }
+        </select>
+        <button type="button" @onclick="SaveAsync" disabled="@saving">Guardar</button>
+    }
+    @if (saved) { <p role="status">Preferencia guardada.</p> }
+    @if (error is not null) { <p role="alert">@error</p> }
+</section>
+
+@code {
+    private UserPreferencesService.WeekPreference? preference;
+    private int selectedPersonId;
+    private bool saving;
+    private bool saved;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            preference = await Preferences.GetWeekPreferenceAsync();
+            selectedPersonId = preference.EffectivePersonId;
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private void ClearMessages()
+    {
+        saved = false;
+        error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (saving || preference is null) return;
+        saving = true;
+        ClearMessages();
+        try
+        {
+            await Preferences.SaveWeekPreferenceAsync(selectedPersonId);
+            saved = true;
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { saving = false; }
+    }
+}

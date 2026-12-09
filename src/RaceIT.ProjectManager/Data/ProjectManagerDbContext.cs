@@ -102,6 +102,8 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             t.HasCheckConstraint("CK_PersonWorkday_Hours", "[WorkingHours] >= 0 AND [WorkingHours] <= 24");
             t.HasCheckConstraint("CK_PersonWorkday_Day", "[DayOfWeek] >= 0 AND [DayOfWeek] <= 6");
         });
+        model.Entity<Person>().HasOne<Person>().WithMany().HasForeignKey(p => p.DefaultWeekPersonId)
+            .OnDelete(DeleteBehavior.NoAction);
         model.Entity<Person>().ToTable(t => t.HasCheckConstraint("CK_Person_Capacity", "[WeeklyCapacityHours] >= 0"));
         model.Entity<Activity>().ToTable(t => t.HasCheckConstraint("CK_Activity_Estimate", "[CurrentEstimateHours] >= 0"));
         model.Entity<ActivityDependency>().ToTable(t => t.HasCheckConstraint("CK_Dependency_NotSelf", "[PredecessorId] <> [SuccessorId]"));
