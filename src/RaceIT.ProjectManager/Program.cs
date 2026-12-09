@@ -211,12 +211,7 @@ if (localTestProfile is not null)
     });
 }
 // API errors retain JSON and status codes; bearer credentials are never redirected over HTTP.
-app.UseJarvisApiErrors();
-app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api/jarvis"), branch =>
-{
-    branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-    if (localTestProfile is null && mobileProfile is null) branch.UseHttpsRedirection();
-});
+app.UseConnectorApiAndBrowserPipeline(redirectBrowserToHttps: localTestProfile is null && mobileProfile is null);
 
 app.UseAuthentication();
 app.UseAuthorization();

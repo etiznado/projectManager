@@ -10,8 +10,24 @@ public static class JarvisOpenFrontEndpoints
 {
     public const string Prefix = "/api/jarvis/v1/fronts";
 
-    public static IApplicationBuilder UseJarvisApiErrors(this IApplicationBuilder app) => app.UseWhen(
-        context => context.Request.Path.StartsWithSegments("/api/jarvis"), branch => branch.Use(async (context, next) =>
+    public static IApplicationBuilder UseJarvisApiErrors(this IApplicationBuilder app) =>
+        UseConnectorApiErrors(app, context => context.Request.Path.StartsWithSegments("/api/jarvis"));
+
+    public static IApplicationBuilder UseConnectorApiAndBrowserPipeline(this IApplicationBuilder app, bool redirectBrowserToHttps)
+    {
+        UseConnectorApiErrors(app, IsConnectorApi);
+        return app.UseWhen(context => !IsConnectorApi(context), branch =>
+        {
+            branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+            if (redirectBrowserToHttps) branch.UseHttpsRedirection();
+        });
+    }
+
+    private static bool IsConnectorApi(HttpContext context) =>
+        context.Request.Path.StartsWithSegments("/api/jarvis") || context.Request.Path.StartsWithSegments("/api/dot");
+
+    private static IApplicationBuilder UseConnectorApiErrors(this IApplicationBuilder app, Func<HttpContext, bool> isConnectorApi) =>
+        app.UseWhen(isConnectorApi, branch => branch.Use(async (context, next) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             try { await next(context); }

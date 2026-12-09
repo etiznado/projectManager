@@ -206,6 +206,11 @@ public sealed class DotMyWeekApiTests
         await f.ExpectAsync(HttpStatusCode.Unauthorized, HttpMethod.Get, Week, token: f.LegacyToken);
         await f.ExpectAsync(HttpStatusCode.Unauthorized, HttpMethod.Get, Week, token: Fixture.NewToken());
         await f.ExpectAsync(HttpStatusCode.Unauthorized, HttpMethod.Get, "http://localhost" + DotMyWeekEndpoints.Prefix + Week, absolute: true);
+        await f.ExpectAsync(HttpStatusCode.TemporaryRedirect, HttpMethod.Get, "http://localhost/browser-only", absolute: true);
+        var missingRoute = await f.SendAsync(HttpMethod.Get, "/never-mapped/child");
+        Assert.Equal(HttpStatusCode.NotFound, missingRoute.StatusCode);
+        Assert.Equal("application/json", missingRoute.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("not_found", (await JsonSerializer.DeserializeAsync<JsonElement>(await missingRoute.Content.ReadAsStreamAsync())).GetProperty("error").GetString());
         await f.ExpectAsync(HttpStatusCode.OK, HttpMethod.Get, "/browser-only", token: "", absolute: true, cookie: true);
         await f.ExpectAsync(HttpStatusCode.Unauthorized, HttpMethod.Get, Week, token: "", cookie: true);
 
@@ -310,6 +315,7 @@ public sealed class DotMyWeekApiTests
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Logging.ClearProviders();
             builder.WebHost.UseTestServer();
+            builder.Services.AddHttpsRedirection(options => options.HttpsPort = 443);
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Authentication:Jarvis:Enabled"] = "true",
@@ -338,7 +344,7 @@ public sealed class DotMyWeekApiTests
             builder.Services.AddScoped<WorkRecordService>();
             builder.Services.AddScoped<OpenFrontService>();
             app = builder.Build();
-            app.UseJarvisApiErrors();
+            app.UseConnectorApiAndBrowserPipeline(redirectBrowserToHttps: true);
             app.UseAuthentication();
             app.UseAuthorization();
             app.MapJarvisOpenFronts();
