@@ -126,7 +126,7 @@ public sealed class LocalTestProfile
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:ProjectManager"] = settings.ConnectionString,
-                ["Authentication:Selector:Enabled"] = "true",
+                ["Authentication:Google:Enabled"] = "false", ["Authentication:Selector:Enabled"] = "true",
                 ["Authentication:Selector:SyntheticDataOnly"] = "true", ["Authentication:Jarvis:Enabled"] = "true",
                 ["Authentication:Jarvis:ConnectorId"] = settings.ConnectorId, ["Authentication:Jarvis:PersonId"] = settings.PersonId.ToString(),
                 ["Authentication:Jarvis:TokenSha256"] = settings.TokenSha256,

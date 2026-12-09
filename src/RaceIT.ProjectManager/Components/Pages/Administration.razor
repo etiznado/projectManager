@@ -5,7 +5,7 @@
 @inject ActivityService Activities
 @inject TemplateService Templates
 @inject AuthenticationStateProvider AuthenticationStateProvider
-@inject GoogleAccessAvailability GoogleAccess
+@inject IConfiguration Configuration
 @inject AccordionSessions Accordions
 
 <PageTitle>Administración | RaceIT</PageTitle>
@@ -307,7 +307,7 @@
     {
         var user = (await AuthenticationStateProvider.GetAuthenticationStateAsync()).User;
         accordion = Accordions.For(user);
-        canIssueGoogleInvitation = GoogleAccess.IsAvailable &&
+        canIssueGoogleInvitation = Configuration.GetValue<bool>("Authentication:Google:Enabled") &&
             user.FindFirst("auth_source")?.Value == "google";
         await Load();
     }

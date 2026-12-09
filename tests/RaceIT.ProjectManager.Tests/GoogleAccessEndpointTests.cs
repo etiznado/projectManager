@@ -134,12 +134,10 @@ public sealed partial class GoogleAccessTests
         Assert.Empty(await db.AuthenticationAuditEvents.ToListAsync());
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("false")]
-    public async Task Google_credentials_enable_sign_in_acceptance_and_authorized_issuance(string? legacyEnabled)
+    [Fact]
+    public async Task Enabled_google_with_credentials_allows_sign_in_acceptance_and_authorized_issuance()
     {
-        await using var host = await EndpointHost.CreateAsync(legacyEnabled: legacyEnabled);
+        await using var host = await EndpointHost.CreateAsync(enabled: "true");
         using var start = await host.GetAsync("/auth/google/start");
         Assert.Equal("accounts.google.com", start.Headers.Location?.Host);
         using var admin = await host.GetAsync("/test/admin");
@@ -161,15 +159,15 @@ public sealed partial class GoogleAccessTests
     }
 
     [Theory]
-    [InlineData("synthetic-client", "synthetic-secret", true)]
-    [InlineData(null, "synthetic-secret", false)]
-    [InlineData("synthetic-client", null, false)]
-    [InlineData(" ", "synthetic-secret", false)]
-    [InlineData("synthetic-client", " ", false)]
-    public async Task Private_qa_or_incomplete_credentials_disable_google_endpoints(string? clientId, string? clientSecret,
-        bool privateQa)
+    [InlineData(null, "synthetic-client", "synthetic-secret")]
+    [InlineData("false", "synthetic-client", "synthetic-secret")]
+    [InlineData("true", null, "synthetic-secret")]
+    [InlineData("true", "synthetic-client", null)]
+    [InlineData("true", " ", "synthetic-secret")]
+    [InlineData("true", "synthetic-client", " ")]
+    public async Task Google_routes_require_the_explicit_flag_and_both_credentials(string? enabled, string? clientId, string? clientSecret)
     {
-        await using var host = await EndpointHost.CreateAsync(clientId, clientSecret, privateQa: privateQa);
+        await using var host = await EndpointHost.CreateAsync(clientId, clientSecret, enabled);
         using var start = await host.GetAsync("/auth/google/start");
         using var accept = await host.PostAsync("/auth/google/accept", new() { ["invitation"] = "short" },
             includeAntiforgery: false);
@@ -206,7 +204,7 @@ public sealed partial class GoogleAccessTests
         }
 
         public static async Task<EndpointHost> CreateAsync(string? clientId = "synthetic-client",
-            string? clientSecret = "synthetic-secret", string? legacyEnabled = null, bool privateQa = false)
+            string? clientSecret = "synthetic-secret", string? enabled = "true")
         {
             var data = await Fixture.CreateAsync();
             var builder = WebApplication.CreateSlimBuilder();
@@ -217,18 +215,19 @@ public sealed partial class GoogleAccessTests
             var settings = new Dictionary<string, string?>();
             if (clientId is not null) settings["Authentication:Google:ClientId"] = clientId;
             if (clientSecret is not null) settings["Authentication:Google:ClientSecret"] = clientSecret;
-            if (legacyEnabled is not null) settings["Authentication:Google:Enabled"] = legacyEnabled;
+            if (enabled is not null) settings["Authentication:Google:Enabled"] = enabled;
             builder.Configuration.AddInMemoryCollection(settings);
             var google = builder.Configuration.GetSection("Authentication:Google");
-            var availability = new GoogleAccessAvailability(google["ClientId"], google["ClientSecret"], privateQa);
-            builder.Services.AddSingleton(availability);
+            var googleEnabled = google.GetValue<bool>("Enabled") &&
+                !string.IsNullOrWhiteSpace(google["ClientId"]) &&
+                !string.IsNullOrWhiteSpace(google["ClientSecret"]);
             builder.Services.AddAntiforgery();
             builder.Services.AddAuthorization();
             builder.Services.AddSingleton(data.Service);
             var authentication = builder.Services.AddAuthentication("Cookies")
                 .AddCookie("Cookies", options => options.Cookie.Name = SessionCookie)
                 .AddCookie("GoogleTemp");
-            if (availability.IsAvailable)
+            if (googleEnabled)
             {
                 authentication.AddGoogle("Google", options =>
                 {
@@ -241,7 +240,7 @@ public sealed partial class GoogleAccessTests
             app.UseAuthentication();
             app.UseAuthorization();
             app.UseAntiforgery();
-            app.MapGoogleAccess(availability);
+            app.MapGoogleAccess(googleEnabled);
             app.MapGet("/test/antiforgery", (HttpContext context, IAntiforgery antiforgery) =>
                 Results.Text(antiforgery.GetAndStoreTokens(context).RequestToken!));
             app.MapGet("/test/admin", async (HttpContext context) =>

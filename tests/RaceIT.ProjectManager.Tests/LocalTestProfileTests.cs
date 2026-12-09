@@ -265,20 +265,24 @@ public sealed class LocalTestProfileTests
     }
 
     [Fact]
-    public void Private_profile_removes_inherited_google_credentials()
+    public void Private_profile_disables_google_and_removes_inherited_credentials()
     {
         using var fixture = new PrivateProfileFiles();
         var profile = LocalTestProfile.Load("PrivateQa", fixture.Configuration)!;
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "PrivateQa" });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["Authentication:Google:Enabled"] = "true",
             ["Authentication:Google:ClientId"] = "synthetic-client",
             ["Authentication:Google:ClientSecret"] = "synthetic-secret"
         });
         fixture.Configure(profile, builder);
         using var services = builder.Services.BuildServiceProvider();
         _ = services.GetRequiredService<X509Certificate2>();
-        Assert.Empty(builder.Configuration.GetSection("Authentication:Google").GetChildren());
+        var google = builder.Configuration.GetSection("Authentication:Google");
+        Assert.Equal("false", google["Enabled"]);
+        Assert.Null(google["ClientId"]);
+        Assert.Null(google["ClientSecret"]);
     }
 
     [Fact]
