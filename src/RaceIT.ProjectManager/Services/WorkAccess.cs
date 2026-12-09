@@ -8,10 +8,22 @@ namespace RaceIT.ProjectManager.Services;
 
 public enum WorkPermission { ReadOwnWork, ManageOwnWork, ManageProjects, ReadAll, ManageUsers }
 
-public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbContextFactory<ProjectManagerDbContext> factory, MobileReviewProfile? mobileProfile = null)
+public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbContextFactory<ProjectManagerDbContext> factory,
+    MobileReviewProfile? mobileProfile = null, DotMyWeekRequest? dotRequest = null)
 {
+    internal DotMyWeekRequest? DotRequest => dotRequest?.PersonId is not null ? dotRequest : null;
+
     public async Task<ClaimsPrincipal> UserAsync()
     {
+        if (DotRequest?.PersonId is int dotPersonId)
+        {
+            await using var dotDb = await factory.CreateDbContextAsync();
+            await DotMyWeekRequest.RequireActiveAsync(dotDb, dotPersonId);
+            return new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim("PersonId", dotPersonId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                new Claim(ClaimTypes.Role, "Usuario")
+            ], DotMyWeekAccess.Scheme));
+        }
         var user = (await authentication.GetAuthenticationStateAsync()).User;
         var id = PersonIdOf(user);
         var source = user.FindFirst("auth_source")?.Value;

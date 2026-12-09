@@ -68,6 +68,28 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
         return activity;
     }
 
+    internal async Task EditOwnAsync(int activityId, string title, string? description, bool changeDescription)
+    {
+        var personId = access.DotRequest?.PersonId ?? throw DotMyWeekRequest.Missing();
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        var activity = await db.Activities.SingleOrDefaultAsync(x => x.Id == activityId && x.PersonId == personId)
+            ?? throw DotMyWeekRequest.Missing();
+
+        var input = new ActivityInput
+        {
+            Title = title,
+            Description = changeDescription ? description : activity.Description,
+            CurrentEstimateHours = activity.CurrentEstimateHours
+        };
+        ValidateInput(input, activity.CurrentEstimateHours);
+        activity.Title = input.Title.Trim();
+        activity.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description;
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+
     private async Task<Activity> CreateCoreAsync(ActivityInput input, bool ownWorkOnly)
     {
         await access.RequireAuthenticatedAsync();
@@ -79,11 +101,15 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
             : isAdmin
             ? input.PersonId
             : await access.PersonIdAsync() ?? throw new ArgumentException("Selecciona un usuario válido.");
+        var dot = access.DotRequest;
+        await using var ownTransaction = dot is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        if (dot?.PersonId is int dotPersonId) await DotMyWeekRequest.RequireActiveAsync(db, dotPersonId);
         if (input.ProjectId is int projectId)
         {
             var project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(x => x.Id == projectId);
             if (project is null || !WorkAccess.CanCreateActivityInProject(isAdmin, ownWorkOnly, personId, project.PersonId))
-                throw new ArgumentException("Selecciona un proyecto disponible para ti.");
+                throw dot is null ? new ArgumentException("Selecciona un proyecto disponible para ti.") : DotMyWeekRequest.Missing();
         }
         if (personId is int pid && !await db.People.AnyAsync(x => x.Id == pid))
             throw new ArgumentException("Selecciona un responsable válido.");
@@ -97,11 +123,11 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
             Status = ActivityStatus.Pending
         };
         db.Activities.Add(entity);
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        await using var transaction = ownTransaction is null ? await db.Database.BeginTransactionAsync() : null;
         await db.SaveChangesAsync();
         if (input.PredecessorIds.Count > 0)
             await SetDependenciesCoreAsync(db, entity.Id, input.PredecessorIds);
-        await transaction.CommitAsync();
+        await (ownTransaction ?? transaction!).CommitAsync();
         return entity;
     }
 

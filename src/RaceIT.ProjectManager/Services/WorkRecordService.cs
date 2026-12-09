@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
@@ -51,13 +52,22 @@ public sealed class WorkRecordService(IDbContextFactory<ProjectManagerDbContext>
 
     public async Task StartSessionAsync(int activityId)
     {
-        await access.RequireAuthenticatedAsync();
+        var actor = await access.UserAsync();
+        if (actor.Identity?.IsAuthenticated != true) throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
-        var (activity, personId) = await ResolveOwnedAsync(db, activityId);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var (activity, personId) = await ResolveTimerActivityAsync(db, activityId, actor);
         var now = DateTimeOffset.Now;
         var openSessions = await db.WorkRecords
             .Where(x => x.PersonId == personId && x.Kind == WorkRecordKind.Session && x.End == null)
             .ToListAsync();
+        if (access.DotRequest is not null)
+        {
+            if (openSessions.Count == 1 && openSessions[0].ActivityId == activityId) return;
+            if (await db.WorkRecords.AnyAsync(x => x.PersonId == personId && x.Kind == WorkRecordKind.Session &&
+                x.End == null && (x.Activity.PersonId == null || x.Activity.PersonId != personId)))
+                throw DotMyWeekRequest.Conflict();
+        }
         foreach (var open in openSessions)
         {
             var start = open.Start ?? now;
@@ -73,21 +83,36 @@ public sealed class WorkRecordService(IDbContextFactory<ProjectManagerDbContext>
         });
         if (activity.Status == ActivityStatus.Pending) activity.Status = ActivityStatus.InProgress;
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     public async Task PauseSessionAsync(int activityId)
     {
-        await access.RequireAuthenticatedAsync();
+        var actor = await access.UserAsync();
+        if (actor.Identity?.IsAuthenticated != true) throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
-        var (_, personId) = await ResolveOwnedAsync(db, activityId);
-        var open = await db.WorkRecords.SingleOrDefaultAsync(x =>
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var (_, personId) = await ResolveTimerActivityAsync(db, activityId, actor);
+        var sessions = db.WorkRecords.Where(x =>
             x.PersonId == personId && x.ActivityId == activityId && x.Kind == WorkRecordKind.Session && x.End == null);
-        if (open is null) throw new ArgumentException("No hay una sesión abierta para esta actividad.");
+        WorkRecord open;
+        if (access.DotRequest is null)
+        {
+            open = await sessions.SingleOrDefaultAsync()
+                ?? throw new ArgumentException("No hay una sesión abierta para esta actividad.");
+        }
+        else
+        {
+            var pending = await sessions.Take(2).ToListAsync();
+            if (pending.Count != 1) throw DotMyWeekRequest.Conflict();
+            open = pending[0];
+        }
         var now = DateTimeOffset.Now;
         var start = open.Start ?? now;
         open.End = now;
         open.Hours = PlanningRules.SessionHours(start, now);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     public async Task RecordManualAsync(int activityId, decimal hours, string? note)
@@ -124,6 +149,26 @@ public sealed class WorkRecordService(IDbContextFactory<ProjectManagerDbContext>
         }
         activity.Status = ActivityStatus.Completed;
         await db.SaveChangesAsync();
+    }
+
+    private async Task<(Activity Activity, int PersonId)> ResolveTimerActivityAsync(ProjectManagerDbContext db, int activityId, ClaimsPrincipal actor)
+    {
+        if (access.DotRequest?.PersonId is not int personId)
+        {
+            var legacyActivity = await db.Activities.SingleOrDefaultAsync(x => x.Id == activityId)
+                ?? throw new ArgumentException("La actividad no existe.");
+            if (!WorkAccess.IsAdmin(actor) && (legacyActivity.PersonId is null || legacyActivity.PersonId != WorkAccess.PersonIdOf(actor)))
+                throw new UnauthorizedAccessException("El trabajo no está asignado a ti.");
+            return (legacyActivity, legacyActivity.PersonId ?? throw new ArgumentException("La actividad no tiene responsable asignado."));
+        }
+
+        await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        var activity = await db.Activities.SingleOrDefaultAsync(x => x.Id == activityId && x.PersonId == personId)
+            ?? throw DotMyWeekRequest.Missing();
+        if (activity.Status == ActivityStatus.Completed || await db.WorkRecords.AnyAsync(x =>
+            x.ActivityId == activityId && x.PersonId != personId && x.Kind == WorkRecordKind.Session && x.End == null))
+            throw DotMyWeekRequest.Conflict();
+        return (activity, personId);
     }
 
     private async Task<(Activity Activity, int PersonId)> ResolveOwnedAsync(ProjectManagerDbContext db, int activityId)

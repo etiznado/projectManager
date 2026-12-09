@@ -132,6 +132,7 @@ if (mobileProfile is null)
 {
     builder.Services.AddJarvisConnector(builder.Configuration);
     builder.Services.AddJarvisPlanning(builder.Configuration);
+    builder.Services.AddDotMyWeek(builder.Configuration);
 }
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddCascadingAuthenticationState();
@@ -224,6 +225,7 @@ if (mobileProfile is null)
 {
     app.MapJarvisOpenFronts();
     app.MapJarvisPlanning();
+    app.MapDotMyWeek();
 }
 else
 {
