@@ -71,6 +71,12 @@ Administración usa formularios compartidos de creación/edición y una sección
 
 `TemplateItem` conserva opcionalmente `DistributionDaysMask` (bits lunes–domingo) y `DistributionHoursPerDay` (`decimal(10,2)`); ambos null indican ausencia de reparto. Un check exige pareja completa, días válidos y horas positivas. `TemplateRules` comparte la validación de precisión y total frente a estimación entre edición y generación. `TemplateService.GenerateAsync` recibe explícitamente la semana seleccionada y guarda las actividades nuevas con sus `WeeklyDistributionDraft` en un solo `SaveChangesAsync`, sin planes, bloques ni registros de trabajo. Las preparaciones son copias independientes y solo el arrastre las incorpora. La migración aditiva `TemplateItemDistribution` conserva plantillas existentes sin reparto y protege el rollback cuando hay configuraciones guardadas.
 
+## Días libres
+
+`LeaveDayService` exige una sesión administradora activa para consultar o registrar movimientos de cualquier persona. El saldo por tipo se calcula del mismo conjunto de movimientos que el historial, sumando abonos y restando usos. Cada movimiento se agrega a `LeaveDayMovements` con vínculo requerido a la persona, cantidad `decimal(10,2)` y fecha de registro UTC. La vista convierte esa marca a la fecha local de `America/Denver` y muestra las cantidades con punto decimal y sin ceros finales.
+
+La migración aditiva `LeaveDayMovements` crea la tabla sin poblarla y restringe el borrado de personas con movimientos. El índice único filtrado por persona y referencia normalizada impide acreditar dos veces la misma edición de una carrera. El rollback se detiene si hay movimientos que perder.
+
 ## Frentes abiertos y API privada
 
 La lista interactiva excluye `Archived` y ordena por `UpdatedAtUtc` descendente con ID como desempate; la lista del conector conserva su contrato y permisos. Crear desde el modal usa la misma validación e inserción atómica de tarjeta/historial que el conector, con actor `person`, sin conceder procedencia de creación de conector. Archivar usa el cambio de estado existente con revisión e historial; el tablero solo retira la tarjeta tras éxito y reordena tras guardados y lecturas. La fecha mostrada junto al último avance procede de la marca persistida y se presenta en hora local.
