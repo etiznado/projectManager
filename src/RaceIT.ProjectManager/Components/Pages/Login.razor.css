@@ -1,0 +1,48 @@
+.google-access {
+    display: grid;
+    justify-items: start;
+    gap: 1rem;
+}
+
+.google-sign-in {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid #747775;
+    border-radius: 4px;
+    background: #fff;
+    color: #1f1f1f;
+    font: 500 14px/20px "Google Sans", "Segoe UI", sans-serif;
+    text-decoration: none;
+}
+
+.google-sign-in:hover {
+    background: #f5f8ff;
+}
+
+.google-sign-in img {
+    flex: none;
+    object-fit: contain;
+}
+
+.invitation summary {
+    cursor: pointer;
+}
+
+.invitation form {
+    display: grid;
+    justify-items: start;
+    gap: .5rem;
+}
+
+.invitation input {
+    width: min(100%, 20rem);
+}
+
+.google-sign-in:focus-visible,
+.invitation summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}

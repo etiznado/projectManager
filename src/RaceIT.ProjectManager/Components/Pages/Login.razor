@@ -15,12 +15,21 @@
     @if (error is not null) { <p role="alert">@error</p> }
     @if (googleEnabled)
     {
-        <p><a class="button" href="/auth/google/start">Continuar con Google</a></p>
-        <form method="post" action="/auth/google/accept" data-enhance="false">
-            <AntiforgeryToken />
-            <label>Invitación privada <input name="invitation" autocomplete="off" required /></label>
-            <button type="submit">Aceptar invitación con Google</button>
-        </form>
+        <div class="google-access">
+            <a class="google-sign-in" href="/auth/google/start">
+                <img src="/images/google-g.png" alt="" width="20" height="20" />
+                Continuar con Google
+            </a>
+            <details class="invitation">
+                <summary>¿Tienes una invitación?</summary>
+                <form method="post" action="/auth/google/accept" data-enhance="false">
+                    <AntiforgeryToken />
+                    <label for="invitation-code">Código de invitación</label>
+                    <input id="invitation-code" name="invitation" autocomplete="off" required />
+                    <button type="submit">Aceptar invitación con Google</button>
+                </form>
+            </details>
+        </div>
     }
     @if (selectorEnabled)
     {
