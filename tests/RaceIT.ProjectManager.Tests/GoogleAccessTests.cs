@@ -11,7 +11,7 @@ using RaceIT.ProjectManager.Services;
 
 namespace RaceIT.ProjectManager.Tests;
 
-public sealed class GoogleAccessTests
+public sealed partial class GoogleAccessTests
 {
     private const string QaConnection = @"Server=(localdb)\RaceIT_PM_SyntheticQA;Database=RaceIT_PM_SyntheticQA;Integrated Security=True";
     private static ClaimsPrincipal GoogleClaims(string verified = "true", string email = "person@example.test", string subject = "subject-1") => new(new ClaimsIdentity(
@@ -125,6 +125,35 @@ public sealed class GoogleAccessTests
             await db.SaveChangesAsync();
         }
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Service.IssueInvitationAsync(Admin("google"), 2, "person@example.test", DateTimeOffset.UtcNow.AddHours(1)));
+        await using var resultDb = await fixture.Factory.CreateDbContextAsync();
+        Assert.Empty(await resultDb.GoogleInvitations.ToListAsync());
+        Assert.Collection(await resultDb.AuthenticationAuditEvents.OrderBy(x => x.Id).ToListAsync(),
+            row => AssertRejection(row, "invitation_issue_rejected"),
+            row => AssertRejection(row, "invitation_issue_rejected"));
+    }
+
+    [Fact]
+    public async Task Invalid_and_ineligible_bootstrap_issuance_are_audited()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var expiry = DateTimeOffset.UtcNow.AddHours(1);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Service.IssueBootstrapAsync(1, "person@example.test", expiry, "https://accounts.google.com", ""));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Service.IssueBootstrapAsync(2, "person@example.test", expiry, "https://accounts.google.com", "subject-1"));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Empty(await db.GoogleInvitations.ToListAsync());
+        Assert.Collection(await db.AuthenticationAuditEvents.OrderBy(x => x.Id).ToListAsync(),
+            row => AssertRejection(row, "bootstrap_issue_rejected"),
+            row => AssertRejection(row, "bootstrap_issue_rejected"));
+    }
+
+    private static void AssertRejection(AuthenticationAuditEvent row, string action)
+    {
+        Assert.Equal(action, row.Action);
+        Assert.Null(row.PersonId);
+        Assert.Equal(TimeSpan.Zero, row.AtUtc.Offset);
+        Assert.NotEqual(default, row.AtUtc);
     }
 
     [Fact]
@@ -186,6 +215,10 @@ public sealed class GoogleAccessTests
             await updateDb.SaveChangesAsync();
         }
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.IssueBootstrapAsync(2, "other@example.test", DateTimeOffset.UtcNow.AddHours(1), identity.Issuer, "subject-2"));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Single(await db.GoogleInvitations.ToListAsync());
+        AssertRejection(await db.AuthenticationAuditEvents.SingleAsync(x => x.Action == "bootstrap_issue_rejected"),
+            "bootstrap_issue_rejected");
     }
 
     private sealed class Fixture : IAsyncDisposable

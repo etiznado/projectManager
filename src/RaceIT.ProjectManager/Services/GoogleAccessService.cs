@@ -52,6 +52,9 @@ public static class GoogleAttemptState
         return true;
     }
 
+    public static bool IsAcceptance(AuthenticationProperties? properties) =>
+        properties?.Items.TryGetValue(PurposeKey, out var purpose) == true && purpose == AcceptancePurpose;
+
     public static void ClearInvitation(HttpContext context) => context.Response.Cookies.Delete(CookieName);
 
     private static AuthenticationProperties Properties(string purpose)
@@ -85,9 +88,12 @@ public sealed class GoogleAccessService(IDbContextFactory<ProjectManagerDbContex
 
     public async Task<string> IssueInvitationAsync(ClaimsPrincipal issuer, int personId, string expectedEmail, DateTimeOffset expiresAtUtc)
     {
-        if (issuer.Identity?.IsAuthenticated != true || issuer.FindFirst("auth_source")?.Value != "google")
+        if (issuer.Identity?.IsAuthenticated != true || issuer.FindFirst("auth_source")?.Value != "google" ||
+            WorkAccess.PersonIdOf(issuer) is not int issuerId)
+        {
+            await RecordIssuanceRejectionAsync();
             throw new UnauthorizedAccessException();
-        var issuerId = WorkAccess.PersonIdOf(issuer) ?? throw new UnauthorizedAccessException();
+        }
         return await IssueCoreAsync(personId, expectedEmail, expiresAtUtc, false, issuerId, null, null);
     }
 
@@ -96,22 +102,51 @@ public sealed class GoogleAccessService(IDbContextFactory<ProjectManagerDbContex
         string expectedIssuer, string expectedSubject) =>
         IssueCoreAsync(personId, expectedEmail, expiresAtUtc, true, null, expectedIssuer, expectedSubject);
 
+    public Task RecordIssuanceRejectionAsync(bool bootstrap = false) => RecordRejectionAsync(IssuanceRejectionAction(bootstrap));
+
+    public Task RecordAcceptanceRejectionAsync() => RecordRejectionAsync("invitation_rejected");
+
+    private async Task RecordRejectionAsync(string action)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        await RecordRejectionAsync(db, action);
+    }
+
+    private static async Task RecordRejectionAsync(ProjectManagerDbContext db, string action, int? personId = null)
+    {
+        db.AuthenticationAuditEvents.Add(new AuthenticationAuditEvent { Action = action, PersonId = personId, AtUtc = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync();
+    }
+
+    private static string IssuanceRejectionAction(bool bootstrap) => bootstrap ? "bootstrap_issue_rejected" : "invitation_issue_rejected";
+
     private async Task<string> IssueCoreAsync(int personId, string expectedEmail, DateTimeOffset expiresAtUtc, bool bootstrap, int? issuerId,
         string? expectedIssuer, string? expectedSubject)
     {
         if (string.IsNullOrWhiteSpace(expectedEmail) || !System.Net.Mail.MailAddress.TryCreate(expectedEmail.Trim(), out var address) ||
             expiresAtUtc <= DateTimeOffset.UtcNow || expiresAtUtc > DateTimeOffset.UtcNow.AddDays(7) ||
             bootstrap && (expectedIssuer != "https://accounts.google.com" || string.IsNullOrWhiteSpace(expectedSubject) || expectedSubject.Length > 255))
+        {
+            await RecordIssuanceRejectionAsync(bootstrap);
             throw new ArgumentException("Invitación inválida.");
+        }
         await using var db = await factory.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         if (issuerId is int adminId && !await db.People.AnyAsync(x => x.Id == adminId && x.IsActive && x.Role == PersonRole.Admin))
+        {
+            await RecordRejectionAsync(db, IssuanceRejectionAction(bootstrap));
+            await tx.CommitAsync();
             throw new UnauthorizedAccessException();
+        }
         if (!await db.People.AnyAsync(x => x.Id == personId && x.IsActive && (!bootstrap || x.Role == PersonRole.Admin)) ||
             await db.GoogleIdentityLinks.AnyAsync(x => x.PersonId == personId) ||
             bootstrap && (await db.GoogleIdentityLinks.AnyAsync(x => x.Person.IsActive && x.Person.Role == PersonRole.Admin) ||
                 await db.GoogleInvitations.AnyAsync(x => x.IsBootstrap && x.ConsumedAtUtc != null)))
+        {
+            await RecordRejectionAsync(db, IssuanceRejectionAction(bootstrap));
+            await tx.CommitAsync();
             throw new InvalidOperationException("No se puede emitir la invitación.");
+        }
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         db.GoogleInvitations.Add(new GoogleInvitation
         {
@@ -129,7 +164,11 @@ public sealed class GoogleAccessService(IDbContextFactory<ProjectManagerDbContex
 
     public async Task<Person?> AcceptAsync(string token, VerifiedGoogleIdentity identity)
     {
-        if (string.IsNullOrWhiteSpace(token)) return null;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            await RecordAcceptanceRejectionAsync();
+            return null;
+        }
         try
         {
             return await AcceptCoreAsync(token, identity);
@@ -156,8 +195,7 @@ public sealed class GoogleAccessService(IDbContextFactory<ProjectManagerDbContex
                 await db.GoogleInvitations.AnyAsync(x => x.IsBootstrap && x.ConsumedAtUtc != null)) ||
             await db.GoogleIdentityLinks.AnyAsync(x => x.PersonId == invitation.PersonId || x.Issuer == identity.Issuer && x.Subject == identity.Subject))
         {
-            db.AuthenticationAuditEvents.Add(new AuthenticationAuditEvent { Action = "invitation_rejected", PersonId = invitation?.PersonId, AtUtc = DateTimeOffset.UtcNow });
-            await db.SaveChangesAsync();
+            await RecordRejectionAsync(db, "invitation_rejected", invitation?.PersonId);
             await tx.CommitAsync();
             return null;
         }
@@ -182,11 +220,7 @@ public sealed class GoogleAccessService(IDbContextFactory<ProjectManagerDbContex
                     x.PersonId == invitation.PersonId || x.Issuer == identity.Issuer && x.Subject == identity.Subject);
                 if (conflict)
                 {
-                    db.AuthenticationAuditEvents.Add(new AuthenticationAuditEvent
-                    {
-                        Action = "invitation_rejected", PersonId = invitation.PersonId, AtUtc = DateTimeOffset.UtcNow
-                    });
-                    await db.SaveChangesAsync();
+                    await RecordRejectionAsync(db, "invitation_rejected", invitation.PersonId);
                     return true;
                 }
             }
