@@ -8,14 +8,14 @@ namespace RaceIT.ProjectManager.Api;
 
 public static class GoogleAccessEndpoints
 {
-    public static void MapGoogleAccess(this IEndpointRouteBuilder endpoints, bool googleEnabled)
+    public static void MapGoogleAccess(this IEndpointRouteBuilder endpoints, GoogleAccessAvailability availability)
     {
         endpoints.MapGet("/auth/google/start", (HttpContext context) =>
-            googleEnabled ? Results.Challenge(GoogleAttemptState.StartSignIn(context), ["Google"]) : Results.NotFound()).AllowAnonymous();
+            availability.IsAvailable ? Results.Challenge(GoogleAttemptState.StartSignIn(context), ["Google"]) : Results.NotFound()).AllowAnonymous();
 
         endpoints.MapPost("/auth/google/accept", async (HttpContext context) =>
         {
-            if (!googleEnabled) return Results.NotFound();
+            if (!availability.IsAvailable) return Results.NotFound();
             await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context);
             var form = await context.Request.ReadFormAsync();
             var token = form["invitation"].ToString();
@@ -30,7 +30,7 @@ public static class GoogleAccessEndpoints
 
         endpoints.MapGet("/auth/google/complete", async (HttpContext context, GoogleAccessService service) =>
         {
-            if (!googleEnabled) return Results.NotFound();
+            if (!availability.IsAvailable) return Results.NotFound();
             var external = await context.AuthenticateAsync("GoogleTemp");
             await context.SignOutAsync("GoogleTemp");
             var validAttempt = GoogleAttemptState.TryReadCompletion(context, external.Properties, out var invitationToken);
@@ -57,7 +57,7 @@ public static class GoogleAccessEndpoints
 
         endpoints.MapPost("/auth/invitations", async (HttpContext context, GoogleAccessService service) =>
         {
-            if (!googleEnabled) return Results.NotFound();
+            if (!availability.IsAvailable) return Results.NotFound();
             await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context);
             var form = await context.Request.ReadFormAsync();
             if (!int.TryParse(form["personId"], out var personId) || !DateTimeOffset.TryParse(form["expiresUtc"], out var expiresUtc))

@@ -24,9 +24,11 @@ if (mobileProfile is not null || builder.Environment.IsEnvironment("PrivateQa"))
 {
     builder.WebHost.UseStaticWebAssets();
 }
-var googleEnabled = builder.Configuration.GetValue<bool>("Authentication:Google:Enabled") &&
-    !string.IsNullOrWhiteSpace(builder.Configuration["Authentication:Google:ClientId"]) &&
-    !string.IsNullOrWhiteSpace(builder.Configuration["Authentication:Google:ClientSecret"]);
+var google = builder.Configuration.GetSection("Authentication:Google");
+var googleClientId = google["ClientId"];
+var googleClientSecret = google["ClientSecret"];
+var googleAccessAvailability = new GoogleAccessAvailability(googleClientId, googleClientSecret);
+builder.Services.AddSingleton(googleAccessAvailability);
 var selectorEnabled = builder.Environment.IsEnvironment("PrivateQa") &&
     builder.Configuration.GetValue<bool>("Authentication:Selector:Enabled") &&
     builder.Configuration.GetValue<bool>("Authentication:Selector:SyntheticDataOnly") &&
@@ -76,7 +78,7 @@ var authentication = builder.Services.AddAuthentication("Cookies").AddCookie("Co
         await using var db = await factory.CreateDbContextAsync();
         var person = id is int personId ? await db.People.AsNoTracking().SingleOrDefaultAsync(x => x.Id == personId && x.IsActive) : null;
         if (person is null || context.Principal!.FindFirst("auth_source")?.Value is not ("google" or "selector") ||
-            context.Principal.FindFirst("auth_source")?.Value == "google" && !googleEnabled ||
+            context.Principal.FindFirst("auth_source")?.Value == "google" && !googleAccessAvailability.IsAvailable ||
             context.Principal.FindFirst("auth_source")?.Value == "selector" && !SelectorAllowed(context.HttpContext, selectorEnabled))
         {
             context.HttpContext.RequestServices.GetRequiredService<AccordionSessions>().Forget(context.Principal!);
@@ -99,12 +101,12 @@ authentication.AddCookie("GoogleTemp", options =>
     options.Cookie.SameSite = SameSiteMode.Lax;
     options.ExpireTimeSpan = TimeSpan.FromMinutes(10);
 });
-if (googleEnabled)
+if (googleAccessAvailability.IsAvailable)
 {
     authentication.AddGoogle("Google", options =>
     {
-        options.ClientId = builder.Configuration["Authentication:Google:ClientId"]!;
-        options.ClientSecret = builder.Configuration["Authentication:Google:ClientSecret"]!;
+        options.ClientId = googleClientId!;
+        options.ClientSecret = googleClientSecret!;
         options.SignInScheme = "GoogleTemp";
         options.CallbackPath = "/signin-google";
         options.UserInformationEndpoint = "https://openidconnect.googleapis.com/v1/userinfo";
@@ -186,7 +188,7 @@ if (args.Contains("--issue-bootstrap-invitation"))
 {
     using var scope = app.Services.CreateScope();
     var googleAccess = scope.ServiceProvider.GetRequiredService<GoogleAccessService>();
-    if (!googleEnabled || !int.TryParse(Environment.GetEnvironmentVariable("RACEIT_BOOTSTRAP_PERSON_ID"), out var personId) ||
+    if (!googleAccessAvailability.IsAvailable || !int.TryParse(Environment.GetEnvironmentVariable("RACEIT_BOOTSTRAP_PERSON_ID"), out var personId) ||
         !DateTimeOffset.TryParse(Environment.GetEnvironmentVariable("RACEIT_BOOTSTRAP_EXPIRES_UTC"), out var expiry))
     {
         await googleAccess.RecordIssuanceRejectionAsync(bootstrap: true);
@@ -260,7 +262,7 @@ app.MapPost("/session/login", async (HttpContext context, IDbContextFactory<Proj
     return Results.LocalRedirect(person.Role == PersonRole.Admin ? "/administracion" : "/mi-semana");
 }).AllowAnonymous();
 
-app.MapGoogleAccess(googleEnabled);
+app.MapGoogleAccess(googleAccessAvailability);
 
 app.MapPost("/session/logout", async (HttpContext context) =>
 {

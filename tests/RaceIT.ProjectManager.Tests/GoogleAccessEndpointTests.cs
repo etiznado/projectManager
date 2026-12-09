@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -133,17 +134,54 @@ public sealed partial class GoogleAccessTests
         Assert.Empty(await db.AuthenticationAuditEvents.ToListAsync());
     }
 
-    [Fact]
-    public async Task Disabled_google_endpoints_return_not_found_without_recording_an_attempt()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    public async Task Google_credentials_enable_sign_in_acceptance_and_authorized_issuance(string? legacyEnabled)
     {
-        await using var host = await EndpointHost.CreateAsync(googleEnabled: false);
+        await using var host = await EndpointHost.CreateAsync(legacyEnabled: legacyEnabled);
+        using var start = await host.GetAsync("/auth/google/start");
+        Assert.Equal("accounts.google.com", start.Headers.Location?.Host);
+        using var admin = await host.GetAsync("/test/admin");
+        Assert.Equal(HttpStatusCode.NoContent, admin.StatusCode);
+        using var issue = await host.PostAsync("/auth/invitations", new()
+        {
+            ["personId"] = "2",
+            ["email"] = "person@example.test",
+            ["expiresUtc"] = DateTimeOffset.UtcNow.AddHours(1).ToString("O")
+        });
+        Assert.Equal(HttpStatusCode.OK, issue.StatusCode);
+        var code = await issue.Content.ReadAsStringAsync();
+        host.ClearSession();
+
+        await host.StartAcceptanceAsync(code, verified: true);
+        using var complete = await host.GetAsync("/auth/google/complete");
+        Assert.Equal("/mi-semana", complete.Headers.Location?.OriginalString);
+        Assert.True(host.HasSession);
+    }
+
+    [Theory]
+    [InlineData(null, "synthetic-secret")]
+    [InlineData("synthetic-client", null)]
+    [InlineData(" ", "synthetic-secret")]
+    [InlineData("synthetic-client", " ")]
+    public async Task Missing_or_blank_credentials_disable_google_endpoints(string? clientId, string? clientSecret)
+    {
+        await using var host = await EndpointHost.CreateAsync(clientId, clientSecret);
         using var start = await host.GetAsync("/auth/google/start");
         using var accept = await host.PostAsync("/auth/google/accept", new() { ["invitation"] = "short" },
             includeAntiforgery: false);
+        using var complete = await host.GetAsync("/auth/google/complete");
+        using var admin = await host.GetAsync("/test/admin");
+        Assert.Equal(HttpStatusCode.NoContent, admin.StatusCode);
+        using var issue = await host.PostAsync("/auth/invitations", new() { ["personId"] = "2" });
 
         Assert.Equal(HttpStatusCode.NotFound, start.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, accept.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, complete.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, issue.StatusCode);
         await using var db = await host.Data.Factory.CreateDbContextAsync();
+        Assert.Empty(await db.GoogleInvitations.ToListAsync());
         Assert.Empty(await db.AuthenticationAuditEvents.ToListAsync());
     }
 
@@ -165,30 +203,43 @@ public sealed partial class GoogleAccessTests
             client.BaseAddress = new Uri("https://localhost");
         }
 
-        public static async Task<EndpointHost> CreateAsync(bool googleEnabled = true)
+        public static async Task<EndpointHost> CreateAsync(string? clientId = "synthetic-client",
+            string? clientSecret = "synthetic-secret", string? legacyEnabled = null)
         {
             var data = await Fixture.CreateAsync();
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
             builder.WebHost.UseTestServer();
             builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            builder.Configuration.Sources.Clear();
+            var settings = new Dictionary<string, string?>();
+            if (clientId is not null) settings["Authentication:Google:ClientId"] = clientId;
+            if (clientSecret is not null) settings["Authentication:Google:ClientSecret"] = clientSecret;
+            if (legacyEnabled is not null) settings["Authentication:Google:Enabled"] = legacyEnabled;
+            builder.Configuration.AddInMemoryCollection(settings);
+            var google = builder.Configuration.GetSection("Authentication:Google");
+            var availability = new GoogleAccessAvailability(google["ClientId"], google["ClientSecret"]);
+            builder.Services.AddSingleton(availability);
             builder.Services.AddAntiforgery();
             builder.Services.AddAuthorization();
             builder.Services.AddSingleton(data.Service);
-            builder.Services.AddAuthentication("Cookies")
+            var authentication = builder.Services.AddAuthentication("Cookies")
                 .AddCookie("Cookies", options => options.Cookie.Name = SessionCookie)
-                .AddCookie("GoogleTemp")
-                .AddGoogle("Google", options =>
+                .AddCookie("GoogleTemp");
+            if (availability.IsAvailable)
+            {
+                authentication.AddGoogle("Google", options =>
                 {
-                    options.ClientId = "synthetic-client";
-                    options.ClientSecret = "synthetic-placeholder";
+                    options.ClientId = google["ClientId"]!;
+                    options.ClientSecret = google["ClientSecret"]!;
                     options.SignInScheme = "GoogleTemp";
                 });
+            }
             var app = builder.Build();
             app.UseAuthentication();
             app.UseAuthorization();
             app.UseAntiforgery();
-            app.MapGoogleAccess(googleEnabled);
+            app.MapGoogleAccess(availability);
             app.MapGet("/test/antiforgery", (HttpContext context, IAntiforgery antiforgery) =>
                 Results.Text(antiforgery.GetAndStoreTokens(context).RequestToken!));
             app.MapGet("/test/admin", async (HttpContext context) =>

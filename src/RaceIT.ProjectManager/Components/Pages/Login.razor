@@ -4,6 +4,7 @@
 @attribute [ExcludeFromInteractiveRouting]
 @inject PersonService PersonService
 @inject IConfiguration Configuration
+@inject GoogleAccessAvailability GoogleAccess
 @inject IWebHostEnvironment Environment
 @inject IHttpContextAccessor HttpContextAccessor
 @inject NavigationManager Navigation
@@ -13,7 +14,7 @@
 <section class="panel">
     <h1>Iniciar sesión</h1>
     @if (error is not null) { <p role="alert">@error</p> }
-    @if (googleEnabled)
+    @if (GoogleAccess.IsAvailable)
     {
         <div class="google-access">
             <a class="google-sign-in" href="/auth/google/start">
@@ -65,13 +66,12 @@
             <button type="submit">Entrar</button>
         </form>
     }
-    @if (!googleEnabled && !selectorEnabled && !mobileEnabled) { <p role="alert">No hay un método de acceso habilitado.</p> }
+    @if (!GoogleAccess.IsAvailable && !selectorEnabled && !mobileEnabled) { <p role="alert">No hay un método de acceso habilitado.</p> }
 </section>
 
 @code {
     private List<Person> people = [];
     private string? error;
-    private bool googleEnabled;
     private bool selectorEnabled;
     private bool mobileEnabled;
 
@@ -88,9 +88,6 @@
             }
             return;
         }
-        googleEnabled = Configuration.GetValue<bool>("Authentication:Google:Enabled") &&
-            !string.IsNullOrWhiteSpace(Configuration["Authentication:Google:ClientId"]) &&
-            !string.IsNullOrWhiteSpace(Configuration["Authentication:Google:ClientSecret"]);
         if (Navigation.ToAbsoluteUri(Navigation.Uri).Query.Contains("google=failed", StringComparison.Ordinal))
             error = "No se pudo iniciar sesión con Google. Comprueba la invitación o intenta de nuevo.";
         selectorEnabled = AuthenticationGate.SelectorEnabled(Environment.IsEnvironment("PrivateQa"),
