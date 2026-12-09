@@ -23,7 +23,7 @@ public sealed class DefaultWeekPreferenceTests
         var first = fixture.Preferences(1);
         var initial = await first.GetWeekPreferenceAsync();
         Assert.Equal(1, initial.EffectivePersonId);
-        Assert.Equal(new[] { 1, 3, 2 }, initial.People.Select(p => p.Id));
+        Assert.Equal(new[] { 1, 2 }, initial.People.Select(p => p.Id));
 
         await first.SaveWeekPreferenceAsync(2);
         Assert.Equal(2, (await fixture.Preferences(1).GetWeekPreferenceAsync()).EffectivePersonId);
@@ -88,6 +88,49 @@ public sealed class DefaultWeekPreferenceTests
 
         Assert.Equal(1, (await preferences.GetWeekPreferenceAsync()).EffectivePersonId);
         await Assert.ThrowsAsync<ArgumentException>(() => fixture.Plan(1).GetWeekAsync(Monday, 2));
+        await using var check = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(2, (await check.People.FindAsync(1))!.DefaultWeekPersonId);
+    }
+
+    [Fact]
+    public async Task Another_administrator_is_excluded_and_cannot_be_read_or_saved()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var preferences = fixture.Preferences(3);
+        await preferences.SaveWeekPreferenceAsync(2);
+
+        var options = await preferences.GetWeekPreferenceAsync();
+        Assert.Equal(new[] { 3, 2 }, options.People.Select(p => p.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Plan(3).GetWeekAsync(Monday, 1));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Plan(3).GetPlannedBlockDetailAsync(Monday, 1, 1));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => preferences.SaveWeekPreferenceAsync(1));
+        Assert.Equal(2, (await preferences.GetWeekPreferenceAsync()).EffectivePersonId);
+
+        Assert.Equal("Propio", Assert.Single((await fixture.Plan(1).GetWeekAsync(Monday, 1)).Layout.Blocks).Title);
+        Assert.Equal("Propio", (await fixture.Plan(1).GetPlannedBlockDetailAsync(Monday, 1, 1)).Title);
+    }
+
+    [Fact]
+    public async Task Promotion_makes_the_stored_target_ineligible_without_rewriting_the_preference()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var preferences = fixture.Preferences(1);
+        await preferences.SaveWeekPreferenceAsync(2);
+
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            (await db.People.FindAsync(2))!.Role = PersonRole.Admin;
+            await db.SaveChangesAsync();
+        }
+
+        var fallback = await fixture.Preferences(1).GetWeekPreferenceAsync();
+        Assert.Equal(1, fallback.EffectivePersonId);
+        Assert.Equal(1, Assert.Single(fallback.People).Id);
+        Assert.Equal("Propio", Assert.Single((await fixture.Plan(1).GetWeekAsync(Monday, fallback.EffectivePersonId)).Layout.Blocks).Title);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Plan(1).GetWeekAsync(Monday, 2));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Plan(1).GetPlannedBlockDetailAsync(Monday, 2, 2));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => preferences.SaveWeekPreferenceAsync(2));
+
         await using var check = await fixture.Factory.CreateDbContextAsync();
         Assert.Equal(2, (await check.People.FindAsync(1))!.DefaultWeekPersonId);
     }

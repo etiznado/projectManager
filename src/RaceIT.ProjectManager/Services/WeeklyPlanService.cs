@@ -22,8 +22,7 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
     {
         var (ownId, personId) = await AuthorizeWeekReadAsync(targetId);
         await using var db = await factory.CreateDbContextAsync();
-        var person = await UserPreferencesService.FindActiveAsync(db, personId, mobileProfile)
-            ?? throw new ArgumentException("Selecciona un usuario activo.");
+        var person = await UserPreferencesService.RequireEligibleWeekTargetAsync(db, ownId, personId, mobileProfile);
         var workdays = await LoadWorkdaysAsync(db, personId);
         var plan = await db.WeeklyPlans.AsNoTracking()
             .Include(x => x.Blocks).ThenInclude(x => x.Activity).ThenInclude(x => x.Project)
@@ -45,10 +44,9 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
 
     public async Task<PlannedBlockDetail> GetPlannedBlockDetailAsync(DateOnly weekStart, int targetId, int blockId)
     {
-        var (_, personId) = await AuthorizeWeekReadAsync(targetId);
+        var (ownId, personId) = await AuthorizeWeekReadAsync(targetId);
         await using var db = await factory.CreateDbContextAsync();
-        if (await UserPreferencesService.FindActiveAsync(db, personId, mobileProfile) is null)
-            throw new ArgumentException("Selecciona un usuario activo.");
+        await UserPreferencesService.RequireEligibleWeekTargetAsync(db, ownId, personId, mobileProfile);
 
         return await db.PlanBlocks.AsNoTracking()
             .Where(b => b.Id == blockId && b.WeeklyPlan.PersonId == personId && b.WeeklyPlan.WeekStart == weekStart)

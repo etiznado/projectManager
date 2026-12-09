@@ -48,7 +48,7 @@ El perfil independiente [de revisión móvil](local-test.md#revisión-móvil-sin
 
 - `ProjectService.ListProjectsAsync` filtra por responsable para Usuario; sus proyectos nuevos son independientes. Solo Administrador asocia iniciativas o cambia responsable.
 - La edición propia de proyecto permite nombre y fecha meta; el administrador puede cambiar además iniciativa y responsable.
-- Mi semana usa `ListOwnProjectsAsync` y `ActivityService.CreateOwnAsync`: incluso un administrador crea allí actividades para sí y en proyectos propios. La gestión global está en Administración. La lectura de una semana ajena exige el rol Administrador revalidado en el servidor y limita el detalle al bloque del usuario y semana seleccionados. La preferencia se guarda en SQL Server en `Person.DefaultWeekPersonId`; un valor nulo o un usuario no disponible abre la semana propia.
+- Mi semana usa `ListOwnProjectsAsync` y `ActivityService.CreateOwnAsync`: incluso un administrador crea allí actividades para sí y en proyectos propios. La gestión global está en Administración. La lectura de una semana ajena exige el rol Administrador revalidado en el servidor. El servicio valida que la otra cuenta esté activa y carezca del rol Administrador antes de leer su plan o guardar una preferencia. El detalle se limita al bloque del usuario y semana seleccionados. La preferencia se guarda en SQL Server en `Person.DefaultWeekPersonId`. Un valor nulo o un usuario que deja de ser elegible abre la semana propia.
 - `ListInitiativesAsync` interactivo carga iniciativas con sus proyectos; no debe reutilizarse suponiendo que proporciona aislamiento por propietario a una API privada.
 
 ## Planificación e interacción

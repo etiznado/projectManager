@@ -18,8 +18,9 @@ public sealed class UserPreferencesService(
             ? await db.People.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.Name).ThenBy(p => p.Id).ToListAsync()
             : await mobileProfile.ListAsync(db, CancellationToken.None);
         var own = candidates.Single(p => p.Id == ownId);
-        var effectiveId = own.DefaultWeekPersonId is int target && candidates.Any(p => p.Id == target) ? target : ownId;
-        return new(ownId, effectiveId, candidates.Select(p => new WeekPerson(p.Id, p.Name)).ToArray());
+        var people = candidates.Where(p => IsEligibleWeekTarget(p, ownId)).Select(p => new WeekPerson(p.Id, p.Name)).ToArray();
+        var effectiveId = own.DefaultWeekPersonId is int target && people.Any(p => p.Id == target) ? target : ownId;
+        return new(ownId, effectiveId, people);
     }
 
     public async Task SaveWeekPreferenceAsync(int targetId)
@@ -28,17 +29,27 @@ public sealed class UserPreferencesService(
         await using var db = await factory.CreateDbContextAsync();
         var own = await db.People.SingleOrDefaultAsync(p => p.Id == ownId && p.IsActive && p.Role == PersonRole.Admin)
             ?? throw new UnauthorizedAccessException("Esta operación requiere permisos de administrador.");
-        if (targetId != ownId && await FindActiveAsync(db, targetId, mobileProfile) is null)
-            throw new ArgumentException("Selecciona un usuario activo.");
+        if (targetId != ownId)
+            await RequireEligibleWeekTargetAsync(db, ownId, targetId, mobileProfile);
         own.DefaultWeekPersonId = targetId == ownId ? null : targetId;
         db.Entry(own).Property(p => p.DefaultWeekPersonId).IsModified = true;
         await db.SaveChangesAsync();
     }
 
-    internal static Task<Person?> FindActiveAsync(ProjectManagerDbContext db, int id, MobileReviewProfile? mobileProfile) =>
-        mobileProfile is null
-            ? db.People.AsNoTracking().SingleOrDefaultAsync(p => p.Id == id && p.IsActive)
-            : mobileProfile.FindAsync(db, id);
+    internal static async Task<Person> RequireEligibleWeekTargetAsync(
+        ProjectManagerDbContext db, int ownId, int targetId, MobileReviewProfile? mobileProfile)
+    {
+        var target = mobileProfile is null
+            ? await db.People.AsNoTracking().SingleOrDefaultAsync(p => p.Id == targetId && p.IsActive)
+            : await mobileProfile.FindAsync(db, targetId);
+        if (target is null) throw new ArgumentException("Selecciona un usuario activo.");
+        if (!IsEligibleWeekTarget(target, ownId))
+            throw new UnauthorizedAccessException("No puedes consultar la semana de otro administrador.");
+        return target;
+    }
+
+    private static bool IsEligibleWeekTarget(Person person, int ownId) =>
+        person.Id == ownId || person.Role != PersonRole.Admin;
 
     private async Task<int> RequireAdminIdAsync()
     {

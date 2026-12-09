@@ -57,7 +57,7 @@ La forma de planear es independiente del rol y usa los mismos proyectos, activid
 
 ## Mi semana
 
-Un administrador puede elegir un usuario activo y consultar su planificación para la semana seleccionada. La consulta de otra cuenta es de solo lectura y conserva el usuario al cambiar de semana. Volver a la semana propia recupera las acciones habituales de edición.
+Un administrador puede elegir su propia cuenta o consultar la planificación semanal de un usuario activo sin rol Administrador. La consulta de otra cuenta es de solo lectura y conserva el usuario al cambiar de semana. Volver a la semana propia recupera las acciones habituales de edición.
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
 
