@@ -39,7 +39,7 @@ Los logs y el estado de proceso permanecen en `.local-test/`, sin cuerpos/cabece
 
 ## Actualización de Radar
 
-La página consulta sus datos cada **30 segundos** mientras está abierta, sin recargar el documento ni navegar. Así puede mostrar el estado, último avance y próximo paso guardados por Jarvis. Las lecturas respetan el propietario de la sesión y no generan historial.
+La página consulta sus datos cada **30 segundos** mientras está abierta, sin recargar el documento ni navegar. Así puede mostrar el estado, último avance y próximo paso guardados por Jarvis. Las lecturas muestran los frentes abiertos propios y los que se compartieron con la persona de la sesión. El sondeo no registra cambios.
 
 El sondeo omite un turno si hay guardado, recarga explícita u otra lectura en curso. Conserva errores/conflictos de cada ficha hasta su resolución explícita. Si una consulta periódica falla, quedan las últimas fichas válidas y el siguiente turno reintenta. Al salir se cancela el ciclo; una lectura tardía no actualiza una página eliminada.
 

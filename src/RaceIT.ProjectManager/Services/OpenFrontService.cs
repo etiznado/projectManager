@@ -14,7 +14,7 @@ public sealed partial class OpenFrontService(IDbContextFactory<ProjectManagerDbC
     {
         await using var db = await factory.CreateDbContextAsync();
         var personId = await RequireActiveActorAsync(db, actor);
-        var fronts = await db.OpenFronts.AsNoTracking().Where(x => x.PersonId == personId && x.Status != OpenFrontStatus.Archived).ToListAsync();
+        var fronts = await VisibleOpenFronts(db, personId).ToListAsync();
         return fronts.OrderByDescending(x => x.UpdatedAtUtc).ThenByDescending(x => x.Id).ToList();
     }
 

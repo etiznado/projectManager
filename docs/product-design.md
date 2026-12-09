@@ -107,6 +107,8 @@ Las tarjetas de seguimiento de Race Control muestran el repositorio y número de
 
 Radar permite crear una tarjeta propia con título, contexto, último avance y próximo paso, inicialmente En curso. El botón Nuevo frente abre un modal también cuando el tablero está vacío. Cancelar no guarda; un error conserva formulario y datos. El tablero ordena las tarjetas por su última actualización guardada, de más reciente a más antigua, y muestra esa fecha y hora junto a Último avance; recargar no modifica esa marca.
 
+Los frentes nuevos son privados. El dueño puede abrir **Compartir** en una tarjeta y agregar a uno o más usuarios activos de Project Manager. Cada colaborador ve esa tarjeta en su Radar y puede publicar comentarios con enlaces HTTP o HTTPS, incluso si no tiene Dot. El dueño conserva las acciones de compartir, cambiar el estado y archivar. Un Administrador puede usar **Unirme a un frente** con el ID de una tarjeta abierta que le proporcione su dueño. Esa acción solo lo incorpora como colaborador de esa tarjeta. El archivo retira el frente de los tableros y conserva sus comentarios y colaboradores.
+
 Archivado es el cuarto estado, disponible en el selector y en un botón con icono Archivar. La tarjeta se retira de la vista principal solo tras guardar, permanece fuera al recargar y conserva su historial. No hay borrado ni una vista nueva de restauración. En móvil, el menú principal se abre y se cierra con una transición y se pliega al elegir un destino. En escritorio permanecen disponibles los enlaces según los permisos. El engranaje Configuración abre el interruptor Modo oscuro. El cierre de sesión usa un icono con nombre accesible Cerrar sesión.
 
 ## Registro de trabajo

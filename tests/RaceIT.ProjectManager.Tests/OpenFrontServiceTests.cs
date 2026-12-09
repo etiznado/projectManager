@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
@@ -163,6 +164,155 @@ public sealed class OpenFrontServiceTests
         Assert.Equal(OpenFrontStatus.Waiting, Assert.Single(await fixture.Service.ListAsync(Actor(1))).Status);
     }
 
+    [Fact]
+    public async Task New_front_is_private_and_only_the_selected_front_is_shared_with_multiple_users()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var selected = await fixture.Service.CreateOwnAsync(Actor(1), "Synthetic selected front");
+
+        Assert.Equal(new[] { 1, selected.Id }, (await fixture.Service.ListAsync(Actor(1))).Select(front => front.Id).Order());
+        Assert.Empty(await fixture.Service.ListAsync(Actor(4, "Usuario")));
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.ListCommentsAsync(Actor(4), selected.Id));
+
+        var options = await fixture.Service.ListShareOptionsAsync(Actor(1), selected.Id);
+        Assert.DoesNotContain(options, person => person.Id is 1 or 3);
+        Assert.Contains(options, person => person.Id == 4);
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.AddCollaboratorsAsync(Actor(1), selected.Id, [4, 999]));
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.AddCollaboratorsAsync(Actor(1), selected.Id, [4, 3]));
+        Assert.Empty(await fixture.Service.ListAsync(Actor(4)));
+
+        await fixture.Service.AddCollaboratorsAsync(Actor(1), selected.Id, [2, 4]);
+        await fixture.Service.AddCollaboratorsAsync(Actor(1), selected.Id, [2, 4, 4]);
+        Assert.Equal(selected.Id, Assert.Single(await fixture.Service.ListAsync(Actor(4))).Id);
+        Assert.Equal(new[] { 2, selected.Id }, (await fixture.Service.ListAsync(Actor(2))).Select(front => front.Id).Order());
+        Assert.Empty(await fixture.Service.ListAsync(Actor(6)));
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.ListCommentsAsync(Actor(2), 1));
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.ListCommentsAsync(Actor(6), selected.Id));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(2, await db.OpenFrontCollaborators.CountAsync());
+    }
+
+    [Fact]
+    public async Task Collaborator_comment_is_persisted_attributed_and_links_stay_in_the_selected_front()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var before = Assert.Single(await fixture.Service.ListAsync(Actor(1)));
+        await fixture.Service.AddCollaboratorsAsync(Actor(1), 1, [4]);
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.AddCommentAsync(Actor(6), 1, "Foreign"));
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.AddCommentAsync(Actor(4), 1, " "));
+        await Assert.ThrowsAsync<ArgumentException>(() => fixture.Service.AddCommentAsync(Actor(4), 1, new string('x', 2001)));
+
+        const string body = "Grabación https://example.test/video?ref=radar&source=test";
+        var posted = await fixture.Service.AddCommentAsync(Actor(4, "Usuario"), 1, body);
+        Assert.Equal("Synthetic empty owner", posted.Author);
+        Assert.Equal(body, posted.Body);
+        Assert.Equal(posted, Assert.Single(await new OpenFrontService(fixture.Factory).ListCommentsAsync(Actor(1), 1)));
+        Assert.Equal(posted, Assert.Single(await fixture.Service.ListCommentsAsync(Actor(4), 1)));
+        Assert.Empty(await fixture.Service.ListCommentsAsync(Actor(2), 2));
+
+        var after = Assert.Single(await fixture.Service.ListAsync(Actor(1)));
+        Assert.Equal(before.Revision, after.Revision);
+        Assert.Equal(before.UpdatedAtUtc, after.UpdatedAtUtc);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(4, (await db.OpenFrontComments.SingleAsync()).AuthorId);
+        Assert.Empty(await db.OpenFrontChanges.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Collaborator_cannot_share_change_state_or_archive_and_owner_archive_removes_access()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Service.AddCollaboratorsAsync(Actor(1), 1, [4]);
+        await fixture.Service.AddCommentAsync(Actor(4), 1, "Synthetic comment");
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.ListShareOptionsAsync(Actor(4), 1));
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.AddCollaboratorsAsync(Actor(4), 1, [6]));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Service.ChangeStatusAsync(Actor(4), 1, OpenFrontStatus.Waiting, 0));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Service.ChangeStatusAsync(Actor(4), 1, OpenFrontStatus.Archived, 0));
+        Assert.Empty(await fixture.Service.ListAsync(Actor(6)));
+
+        var waiting = await fixture.Service.ChangeStatusAsync(Actor(1), 1, OpenFrontStatus.Waiting, 0);
+        Assert.Equal(OpenFrontStatus.Waiting, Assert.Single(await fixture.Service.ListAsync(Actor(4))).Status);
+        await fixture.Service.ChangeStatusAsync(Actor(1), 1, OpenFrontStatus.Archived, waiting.Revision);
+        Assert.Empty(await fixture.Service.ListAsync(Actor(4)));
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.ListCommentsAsync(Actor(4), 1));
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.AddCommentAsync(Actor(4), 1, "Too late"));
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.AddCollaboratorsAsync(Actor(1), 1, [6]));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(OpenFrontStatus.Archived, (await db.OpenFronts.SingleAsync(front => front.Id == 1)).Status);
+        Assert.Single(await db.OpenFrontCollaborators.ToListAsync());
+        Assert.Single(await db.OpenFrontComments.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Administrator_can_join_only_as_self_using_current_role_and_does_not_expand_connector_scope()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var other = await fixture.Service.CreateOwnAsync(Actor(1), "Separate synthetic front");
+        Assert.Empty(await fixture.Service.ListAsync(Actor(5)));
+
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.JoinAsAdministratorAsync(Actor(4), 1));
+        var joined = await fixture.Service.JoinAsAdministratorAsync(Actor(5, "Usuario"), 1);
+        await fixture.Service.JoinAsAdministratorAsync(Actor(5), 1);
+        await fixture.Service.AddCommentAsync(Actor(5), 1, "https://example.test/admin");
+        Assert.Equal(1, joined.PersonId);
+        Assert.Equal(1, Assert.Single(await fixture.Service.ListAsync(Actor(5))).Id);
+        Assert.Equal("Synthetic administrator", Assert.Single(await fixture.Service.ListCommentsAsync(Actor(1), 1)).Author);
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.ListCommentsAsync(Actor(5), other.Id));
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Authentication:Jarvis:Enabled"] = "true",
+            ["Authentication:Jarvis:ConnectorId"] = "synthetic",
+            ["Authentication:Jarvis:TokenSha256"] = new string('0', 64),
+            ["Authentication:Jarvis:PersonId"] = "5",
+            ["Authentication:Jarvis:AllowAllOwnerFronts"] = "true"
+        }).Build();
+        var service = new OpenFrontService(fixture.Factory, JarvisConnectorAccess.Read(config));
+        var connector = new ClaimsPrincipal(new ClaimsIdentity([
+            new(ClaimTypes.NameIdentifier, "connector:synthetic"), new("auth_source", "jarvis"), new("PersonId", "5")
+        ], JarvisConnectorAccess.Scheme));
+        Assert.Empty(await service.ListForConnectorAsync(connector));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.ListCommentsAsync(connector, 1));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var member = Assert.Single(await db.OpenFrontCollaborators.ToListAsync());
+        Assert.Equal((1, 5), (member.OpenFrontId, member.PersonId));
+    }
+
+    [Fact]
+    public async Task Administrator_cannot_join_archived_own_or_missing_front_or_use_owner_actions()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var archived = await fixture.Service.CreateOwnAsync(Actor(1), "Archived synthetic front");
+        await fixture.Service.ChangeStatusAsync(Actor(1), archived.Id, OpenFrontStatus.Archived, archived.Revision);
+        var own = await fixture.Service.CreateOwnAsync(Actor(5), "Synthetic administrator front");
+        await fixture.Service.JoinAsAdministratorAsync(Actor(5), 1);
+
+        var unavailable = await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.JoinAsAdministratorAsync(Actor(5), 999));
+        foreach (var frontId in new[] { archived.Id, own.Id })
+        {
+            var exception = await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.JoinAsAdministratorAsync(Actor(5), frontId));
+            Assert.Equal(unavailable.Message, exception.Message);
+        }
+        await Assert.ThrowsAsync<OpenFrontUnavailableException>(() => fixture.Service.AddCollaboratorsAsync(Actor(5), 1, [6]));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Service.ChangeStatusAsync(Actor(5), 1, OpenFrontStatus.Waiting, 0));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Service.ChangeStatusAsync(Actor(5), 1, OpenFrontStatus.Archived, 0));
+
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Single(await db.OpenFrontCollaborators.ToListAsync());
+        Assert.Equal(OpenFrontStatus.InProgress, (await db.OpenFronts.SingleAsync(front => front.Id == 1)).Status);
+        Assert.Equal(1, (await db.OpenFronts.SingleAsync(front => front.Id == archived.Id)).PersonId);
+    }
+
+    [Fact]
+    public void Only_well_formed_absolute_http_links_are_interactive()
+    {
+        const string body = "<b>texto</b>\nhttps://example.test/video?x=1&y=2 http://example.test/copy javascript:alert(1) data:text/html,x //example.test";
+        var parts = OpenFrontCommentPresentation.Parts(body).ToList();
+        Assert.Equal(body, string.Concat(parts.Select(part => part.Text)));
+        Assert.Equal(new[] { "https://example.test/video?x=1&y=2", "http://example.test/copy" },
+            parts.Where(part => part.Link is not null).Select(part => part.Link!.AbsoluteUri));
+    }
+
     private sealed class SaveFailure : SaveChangesInterceptor
     {
         public bool RejectSave { get; set; }
@@ -188,7 +338,10 @@ public sealed class OpenFrontServiceTests
             await using var db = await fixture.Factory.CreateDbContextAsync();
             await db.Database.EnsureCreatedAsync();
             db.People.AddRange(new Person { Id = 2, Name = "Synthetic second owner", IsActive = true },
-                new Person { Id = 3, Name = "Synthetic inactive", IsActive = false }, new Person { Id = 4, Name = "Synthetic empty owner", IsActive = true });
+                new Person { Id = 3, Name = "Synthetic inactive", IsActive = false },
+                new Person { Id = 4, Name = "Synthetic empty owner", IsActive = true },
+                new Person { Id = 5, Name = "Synthetic administrator", Role = PersonRole.Admin, IsActive = true },
+                new Person { Id = 6, Name = "Synthetic outsider", IsActive = true });
             db.OpenFronts.AddRange(new OpenFront { Id = 1, PersonId = 1, Title = "Frente propio", Context = "Contexto original", LastAdvance = "Avance original", NextStep = "Paso original" },
                 new OpenFront { Id = 2, PersonId = 2, Title = "Otro frente", Status = OpenFrontStatus.NeedsDecision, LastAdvance = "Otro avance", NextStep = "Otro paso" });
             db.Activities.Add(new Activity { Id = 1, PersonId = 1, Title = "Actividad sintética", CurrentEstimateHours = 8 });

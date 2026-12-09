@@ -17,9 +17,15 @@
                 <span class="fronts-refresh-fill" @key="refreshCycle" style="animation-duration: @(OpenFrontRefreshController.Interval.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))s"></span>
             }
         </div>
-        <button type="button" class="secondary fronts-new fronts-icon-button" aria-label="Nuevo frente" title="Nuevo frente" @onclick="OpenCreate">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </button>
+        <div class="fronts-heading-actions">
+            @if (canJoin)
+            {
+                <button type="button" id="front-join" class="fronts-filter" @onclick="OpenJoin">Unirme a un frente</button>
+            }
+            <button type="button" id="front-create" class="secondary fronts-new fronts-icon-button" aria-label="Nuevo frente" title="Nuevo frente" @onclick="OpenCreate">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+        </div>
     </header>
     @if (feedback is not null) { <p class="fronts-feedback" role="status">@feedback</p> }
 
@@ -41,6 +47,7 @@
             @foreach (var card in cards)
             {
                 var front = card.Front;
+                var isOwner = front.PersonId == currentPersonId;
                 <article class="fronts-card @OpenFrontPresentation.StatusClass(front.Status)" @key="front.Id">
                     <div class="fronts-card-head">
                         @if (front.GitHubRepository is { } repository && front.GitHubIssueNumber is { } issueNumber)
@@ -51,6 +58,10 @@
                         else
                         {
                             <p class="fronts-context">@(front.Context ?? "Frente independiente")</p>
+                            @if (!isOwner)
+                            {
+                                <span class="fronts-status">@OpenFrontPresentation.Label(front.Status)</span>
+                            }
                         }
                     </div>
                     <h2><span class="fronts-id">#@front.Id</span> · @front.Title</h2>
@@ -62,7 +73,7 @@
                         <span class="fronts-detail-label">Próximo paso</span>
                         <p>@front.NextStep</p>
                     </div>
-                    @if (!front.RaceControlPhase.HasValue)
+                    @if (isOwner && !front.RaceControlPhase.HasValue)
                     {
                         <div class="fronts-edit">
                             <div class="fronts-state-labels" role="group" aria-label="Cambiar estado de @front.Title">
@@ -87,6 +98,17 @@
                             </button>
                         </div>
                     }
+                    <div class="fronts-card-actions">
+                        @if (!isOwner)
+                        {
+                            <span class="fronts-context">Compartido contigo</span>
+                        }
+                        <button id="@CommentsTrigger(front.Id)" type="button" class="fronts-filter" @onclick="() => OpenCommentsAsync(card)">Comentarios</button>
+                        @if (isOwner)
+                        {
+                            <button id="@ShareTrigger(front.Id)" type="button" class="fronts-filter" @onclick="() => OpenShareAsync(card)">Compartir</button>
+                        }
+                    </div>
                 </article>
             }
         </section>
@@ -112,6 +134,109 @@
     </div>
 }
 
+<WorkDialog Open="@(collaborationAction is not null)" Title="@CollaborationTitle" TriggerId="@collaborationTrigger"
+            FallbackId="front-create" OnCancel="CloseCollaboration">
+    @if (collaborationCard is { } selected)
+    {
+        <p class="fronts-dialog-context">#@selected.Front.Id · @selected.Front.Title</p>
+    }
+    @if (collaborationError is not null)
+    {
+        <p class="fronts-dialog-error" role="alert">@collaborationError</p>
+    }
+    @if (collaborationBusy)
+    {
+        <p class="muted" role="status">Un momento…</p>
+    }
+    @if (collaborationAction is CollaborationAction.Join)
+    {
+        <form @onsubmit="JoinAsync" @onsubmit:preventDefault>
+            <label>
+                ID del frente
+                <input type="number" min="1" required @bind="joinId" disabled="@collaborationBusy" />
+            </label>
+            <p class="muted">Pide al dueño el número que aparece en la tarjeta.</p>
+            <div class="form-actions">
+                <button type="submit" disabled="@collaborationBusy">Unirme</button>
+                <button type="button" class="secondary" disabled="@collaborationBusy" @onclick="CloseCollaboration">Cancelar</button>
+            </div>
+        </form>
+    }
+    else if (collaborationReady && collaborationAction is CollaborationAction.Share)
+    {
+        @if (shareOptions.Count == 0)
+        {
+            <p class="muted">No hay otros usuarios disponibles para agregar.</p>
+        }
+        else
+        {
+            <form @onsubmit="ShareAsync" @onsubmit:preventDefault>
+                <fieldset class="fronts-share-options" disabled="@collaborationBusy">
+                    <legend>Usuarios de Project Manager</legend>
+                    @foreach (var person in shareOptions)
+                    {
+                        <label class="fronts-share-option" @key="person.Id">
+                            <input type="checkbox" checked="@shareSelection.Contains(person.Id)"
+                                   @onchange="eventArgs => ToggleSelection(person.Id, eventArgs.Value is true)" />
+                            <span>@person.Name <small class="muted">#@person.Id</small></span>
+                        </label>
+                    }
+                </fieldset>
+                <div class="form-actions">
+                    <button type="submit" disabled="@(collaborationBusy || shareSelection.Count == 0)">Agregar</button>
+                    <button type="button" class="secondary" disabled="@collaborationBusy" @onclick="CloseCollaboration">Cancelar</button>
+                </div>
+            </form>
+        }
+    }
+    else if (collaborationReady && collaborationAction is CollaborationAction.Comments)
+    {
+        @if (comments.Count == 0)
+        {
+            <p class="muted">Todavía no hay comentarios.</p>
+        }
+        else
+        {
+            <ol class="fronts-comment-list" aria-label="Historial de comentarios">
+                @foreach (var comment in comments)
+                {
+                    <li @key="comment.Id">
+                        <div class="fronts-comment-heading">
+                            <strong>@comment.Author</strong>
+                            <time datetime="@comment.CreatedAtUtc.ToString("O")">@comment.CreatedAtUtc.ToLocalTime().ToString("dd/MM/yy HH:mm")</time>
+                        </div>
+                        <p class="fronts-comment-text">@foreach (var part in OpenFrontCommentPresentation.Parts(comment.Body))
+                            {
+                                if (part.Link is { } link)
+                                {
+                                    <a href="@link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@part.Text</a>
+                                }
+                                else
+                                {
+                                    @part.Text
+                                }
+                            }</p>
+                    </li>
+                }
+            </ol>
+        }
+        <form @onsubmit="PostCommentAsync" @onsubmit:preventDefault>
+            <label>
+                Nuevo comentario
+                <textarea rows="3" maxlength="@OpenFrontComment.MaxBodyLength" required disabled="@collaborationBusy"
+                          @bind="commentDraft" @bind:event="oninput"></textarea>
+            </label>
+            <div class="form-actions">
+                <button type="submit" disabled="@(collaborationBusy || string.IsNullOrWhiteSpace(commentDraft))">Publicar</button>
+            </div>
+        </form>
+    }
+    else if (collaborationAction is not null && !collaborationBusy)
+    {
+        <button type="button" class="secondary" @onclick="LoadCollaborationAsync">Reintentar</button>
+    }
+</WorkDialog>
+
 @code {
     private List<CardEdit> cards = [];
     private bool loading = true;
@@ -129,10 +254,10 @@
     protected override Task OnInitializedAsync()
     {
         refresh = new OpenFrontRefreshController(
-            async _ => await Service.ListAsync(await Access.UserAsync()),
+            ReadCardsAsync,
             ApplyBackgroundRefresh,
             operation => InvokeAsync(operation),
-            exception => Logger.LogWarning(exception, "Unable to refresh personal fronts."),
+            HandleRefreshError,
             scheduleTick: () => { refreshCycle++; StateHasChanged(); });
         return LoadAsync();
     }
@@ -152,6 +277,28 @@
         }
     }
 
+    private async Task<IReadOnlyList<OpenFront>> ReadCardsAsync(CancellationToken token)
+    {
+        var actor = await Access.UserAsync();
+        var fronts = await Service.ListAsync(actor);
+        if (!token.IsCancellationRequested)
+        {
+            currentPersonId = WorkAccess.PersonIdOf(actor);
+            canJoin = WorkAccess.IsAdmin(actor);
+        }
+        return fronts;
+    }
+
+    private void HandleRefreshError(Exception exception)
+    {
+        if (exception is UnauthorizedAccessException)
+        {
+            ClearSessionCards();
+            StateHasChanged();
+        }
+        else Logger.LogWarning(exception, "Unable to refresh personal fronts.");
+    }
+
     private void ApplyBackgroundRefresh(IReadOnlyList<OpenFront> fronts)
     {
         var previous = cards.ToDictionary(card => card.Front.Id);
@@ -162,6 +309,10 @@
             // A successful read does not retry or silently clear a failed local write.
             return card;
         }).ToList();
+        if (!canJoin && collaborationAction is CollaborationAction.Join)
+            CloseCollaboration();
+        if (collaborationCard is { } selected && !cards.Contains(selected))
+            RemoveUnavailableSelection();
         loading = false;
         loadError = null;
         StateHasChanged();
@@ -175,8 +326,12 @@
             loadError = null;
             try
             {
-                var fronts = await Service.ListAsync(await Access.UserAsync());
+                var fronts = await ReadCardsAsync(token);
                 if (!token.IsCancellationRequested) cards = fronts.Select(x => new CardEdit(x)).ToList();
+            }
+            catch (UnauthorizedAccessException) when (!token.IsCancellationRequested)
+            {
+                ClearSessionCards();
             }
             catch (Exception ex)
             {
