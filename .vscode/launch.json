@@ -38,8 +38,7 @@
         "ASPNETCORE_URLS": "http://127.0.0.1:5244",
         "ConnectionStrings__ProjectManager": "Server=(localdb)\\RaceIT_PM_SyntheticQA;Database=RaceIT_PM_SyntheticQA;Integrated Security=True;Encrypt=True;TrustServerCertificate=True",
         "Authentication__Selector__Enabled": "true",
-        "Authentication__Selector__SyntheticDataOnly": "true",
-        "Authentication__Google__Enabled": "false"
+        "Authentication__Selector__SyntheticDataOnly": "true"
       },
       "serverReadyAction": {
         "action": "openExternally",

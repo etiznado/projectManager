@@ -27,7 +27,8 @@ if (mobileProfile is not null || builder.Environment.IsEnvironment("PrivateQa"))
 var google = builder.Configuration.GetSection("Authentication:Google");
 var googleClientId = google["ClientId"];
 var googleClientSecret = google["ClientSecret"];
-var googleAccessAvailability = new GoogleAccessAvailability(googleClientId, googleClientSecret);
+var googleAccessAvailability = new GoogleAccessAvailability(googleClientId, googleClientSecret,
+    privateQa: builder.Environment.IsEnvironment("PrivateQa"));
 builder.Services.AddSingleton(googleAccessAvailability);
 var selectorEnabled = builder.Environment.IsEnvironment("PrivateQa") &&
     builder.Configuration.GetValue<bool>("Authentication:Selector:Enabled") &&

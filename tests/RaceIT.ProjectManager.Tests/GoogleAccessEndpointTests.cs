@@ -161,13 +161,15 @@ public sealed partial class GoogleAccessTests
     }
 
     [Theory]
-    [InlineData(null, "synthetic-secret")]
-    [InlineData("synthetic-client", null)]
-    [InlineData(" ", "synthetic-secret")]
-    [InlineData("synthetic-client", " ")]
-    public async Task Missing_or_blank_credentials_disable_google_endpoints(string? clientId, string? clientSecret)
+    [InlineData("synthetic-client", "synthetic-secret", true)]
+    [InlineData(null, "synthetic-secret", false)]
+    [InlineData("synthetic-client", null, false)]
+    [InlineData(" ", "synthetic-secret", false)]
+    [InlineData("synthetic-client", " ", false)]
+    public async Task Private_qa_or_incomplete_credentials_disable_google_endpoints(string? clientId, string? clientSecret,
+        bool privateQa)
     {
-        await using var host = await EndpointHost.CreateAsync(clientId, clientSecret);
+        await using var host = await EndpointHost.CreateAsync(clientId, clientSecret, privateQa: privateQa);
         using var start = await host.GetAsync("/auth/google/start");
         using var accept = await host.PostAsync("/auth/google/accept", new() { ["invitation"] = "short" },
             includeAntiforgery: false);
@@ -204,7 +206,7 @@ public sealed partial class GoogleAccessTests
         }
 
         public static async Task<EndpointHost> CreateAsync(string? clientId = "synthetic-client",
-            string? clientSecret = "synthetic-secret", string? legacyEnabled = null)
+            string? clientSecret = "synthetic-secret", string? legacyEnabled = null, bool privateQa = false)
         {
             var data = await Fixture.CreateAsync();
             var builder = WebApplication.CreateSlimBuilder();
@@ -218,7 +220,7 @@ public sealed partial class GoogleAccessTests
             if (legacyEnabled is not null) settings["Authentication:Google:Enabled"] = legacyEnabled;
             builder.Configuration.AddInMemoryCollection(settings);
             var google = builder.Configuration.GetSection("Authentication:Google");
-            var availability = new GoogleAccessAvailability(google["ClientId"], google["ClientSecret"]);
+            var availability = new GoogleAccessAvailability(google["ClientId"], google["ClientSecret"], privateQa);
             builder.Services.AddSingleton(availability);
             builder.Services.AddAntiforgery();
             builder.Services.AddAuthorization();
