@@ -26,6 +26,8 @@
     display: flex; align-items: center; gap: .75rem; padding: .6rem .8rem;
     background: var(--panel); border: 1px solid var(--panel-border); border-radius: 8px; white-space: nowrap;
 }
+.settings-panel:has(.user-settings-link) { flex-wrap: wrap; width: max-content; max-width: min(16rem, 88vw); }
+.user-settings-link { flex-basis: 100%; }
 .settings-panel[hidden] { display: none; }
 
 @media (max-width: 760px) {

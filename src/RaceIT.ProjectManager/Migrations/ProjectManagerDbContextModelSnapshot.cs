@@ -530,6 +530,9 @@ namespace RaceIT.ProjectManager.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("DefaultWeekPersonId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Email")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -553,6 +556,8 @@ namespace RaceIT.ProjectManager.Migrations
                         .HasColumnType("decimal(10,2)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DefaultWeekPersonId");
 
                     b.ToTable("People", t =>
                         {
@@ -1008,6 +1013,14 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsRequired();
 
                     b.Navigation("Author");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.Person", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("DefaultWeekPersonId")
+                        .OnDelete(DeleteBehavior.NoAction);
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.PersonWorkday", b =>

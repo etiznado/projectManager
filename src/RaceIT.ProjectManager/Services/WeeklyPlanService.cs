@@ -4,7 +4,7 @@ using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
-public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
+public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access, MobileReviewProfile? mobileProfile = null)
 {
     public sealed record DistributionPreparation(int ActivityId, DateOnly WeekStart, int DaysMask, decimal HoursPerDay, long Revision)
     {
@@ -13,13 +13,17 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
     public sealed record WeekView(int PlanId, WeekLayout Layout, IReadOnlyList<DistributionPreparation> Preparations);
     public sealed record ActivityBlockSnapshot(int BlockId, DateOnly? ScheduledDate, decimal PlannedHours);
 
-    public async Task<WeekView> GetWeekAsync(DateOnly weekStart)
+    public sealed record PlannedBlockDetail(int BlockId, int ActivityId, string Title, string? Description,
+        string? ProjectName, DateOnly? ScheduledDate, decimal PlannedHours, ActivityStatus Status);
+
+    public Task<WeekView> GetWeekAsync(DateOnly weekStart) => GetWeekAsync(weekStart, null);
+
+    public async Task<WeekView> GetWeekAsync(DateOnly weekStart, int? targetId)
     {
-        await access.RequireAuthenticatedAsync();
-        var personId = await access.PersonIdAsync() ?? throw new ArgumentException("Selecciona un usuario válido.");
+        var (ownId, personId) = await AuthorizeWeekReadAsync(targetId);
         await using var db = await factory.CreateDbContextAsync();
+        var person = await UserPreferencesService.RequireEligibleWeekTargetAsync(db, ownId, personId, mobileProfile);
         var workdays = await LoadWorkdaysAsync(db, personId);
-        var person = await db.People.AsNoTracking().SingleAsync(x => x.Id == personId);
         var plan = await db.WeeklyPlans.AsNoTracking()
             .Include(x => x.Blocks).ThenInclude(x => x.Activity).ThenInclude(x => x.Project)
             .SingleOrDefaultAsync(x => x.PersonId == personId && x.WeekStart == weekStart);
@@ -31,10 +35,33 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
                 .ToList();
         }
         var layout = WeekLayoutCalculator.CalculateScheduled(weekStart, person.WeeklyCapacityHours, workdays, blocks);
+        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, []);
         var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
             .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId && d.Activity.Status != ActivityStatus.Completed)
             .Select(d => new DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision)).ToListAsync();
         return new WeekView(plan?.Id ?? 0, layout, preparations);
+    }
+
+    public async Task<PlannedBlockDetail> GetPlannedBlockDetailAsync(DateOnly weekStart, int targetId, int blockId)
+    {
+        var (ownId, personId) = await AuthorizeWeekReadAsync(targetId);
+        await using var db = await factory.CreateDbContextAsync();
+        await UserPreferencesService.RequireEligibleWeekTargetAsync(db, ownId, personId, mobileProfile);
+
+        return await db.PlanBlocks.AsNoTracking()
+            .Where(b => b.Id == blockId && b.WeeklyPlan.PersonId == personId && b.WeeklyPlan.WeekStart == weekStart)
+            .Select(b => new PlannedBlockDetail(b.Id, b.ActivityId, b.Activity.Title, b.Activity.Description,
+                b.Activity.Project == null ? null : b.Activity.Project.Name, b.ScheduledDate, b.PlannedHours, b.Activity.Status))
+            .SingleOrDefaultAsync() ?? throw new ArgumentException("El bloque no pertenece a la semana seleccionada.");
+    }
+
+    private async Task<(int OwnId, int TargetId)> AuthorizeWeekReadAsync(int? targetId)
+    {
+        var user = await access.UserAsync();
+        var ownId = WorkAccess.PersonIdOf(user) ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        if (targetId is int otherId && otherId != ownId && !WorkAccess.IsAdmin(user))
+            throw new UnauthorizedAccessException("Esta operación requiere permisos de administrador.");
+        return (ownId, targetId ?? ownId);
     }
 
     public async Task<DistributionPreparation> PrepareDistributionAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<DateOnly> dates, decimal hoursPerDay, long expectedRevision)
