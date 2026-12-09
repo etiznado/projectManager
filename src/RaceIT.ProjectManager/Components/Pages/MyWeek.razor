@@ -123,6 +123,7 @@
                     var firstBlock = activityRow.Blocks[0];
                     var overflowHours = activityRow.Blocks.Sum(b => b.OverflowHours);
                     var rowWeek = weekStart;
+                    var rowContextVersion = weekContextVersion;
                     var rowSnapshot = IsReadOnly ? [] : CaptureActivityBlocks(activityRow.ActivityId);
                     <div @key="activityRow.ActivityId" class="schedule-row @(dropBeforeId == firstBlock.BlockId ? "drop-before" : "")" style="--block-lanes:@activityRow.LaneCount"
                          @ref="firstBlock.DropElement" @ondragover:preventDefault="@CanEditWeek" @ondragenter="() => EnterDropTarget(firstBlock.BlockId)" @ondragleave="e => LeaveDropTargetAsync(firstBlock.BlockId, firstBlock.DropElement, e)" @ondrop="() => DropAsync(firstBlock.BlockId)" @ondrop:stopPropagation="@CanEditWeek">
@@ -131,7 +132,7 @@
                             {
                                 <span class="drag-grip activity-return-grip" draggable="true" title="Arrastrar actividad a disponibles" @ondragstart="() => BeginActivityDrag(activityRow.ActivityId)" @ondragend="EndDrag">⠿</span>
                             }
-                            <button class="activity-select" disabled="@ContextBusy" @onclick="() => SelectAsync(firstBlock.ActivityId, firstBlock.BlockId)"><strong>@firstBlock.Title</strong><span class="muted">@(firstBlock.ProjectName ?? "Sin proyecto")</span></button>
+                            <button class="activity-select" disabled="@ContextBusy" @onclick="() => SelectCalendarBlockAsync(firstBlock, rowContextVersion)"><strong>@firstBlock.Title</strong><span class="muted">@(firstBlock.ProjectName ?? "Sin proyecto")</span></button>
                             @if (overflowHours > 0) { <span class="badge risk overflow-badge" title="@($"{Format(overflowHours)} fuera de jornada")">⚠ @Format(overflowHours) fuera de jornada</span> }
                             @if (!IsReadOnly)
                             {
@@ -150,7 +151,7 @@
                                 @if (segments.Count == 0)
                                 {
                                     <button class="schedule-bar overflow-only @BarClass(block)" draggable="@(CanEditWeek ? "true" : "false")" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag"
-                                            style="left:100%;width:0;top:@LaneTop(block)" @onclick="() => SelectAsync(block.ActivityId, block.BlockId)" title="@($"{BlockLabel(block)} · fuera de jornada")" aria-label="@($"{BlockLabel(block)} · fuera de jornada")"></button>
+                                            style="left:100%;width:0;top:@LaneTop(block)" @onclick="() => SelectCalendarBlockAsync(block, rowContextVersion)" title="@($"{BlockLabel(block)} · fuera de jornada")" aria-label="@($"{BlockLabel(block)} · fuera de jornada")"></button>
                                 }
                                 @for (var i = 0; i < segments.Count; i++)
                                 {
@@ -159,7 +160,7 @@
                                     var isLast = i == segments.Count - 1;
                                     <button class="schedule-bar @SegmentClass(isFirst, isLast) @BarClass(block)" draggable="@(CanEditWeek ? "true" : "false")" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag"
                                             style="left:@Pct(segment.DayIndex + segment.FromFraction, workingDays.Count)%;width:@Pct(segment.ToFraction - segment.FromFraction, workingDays.Count)%;top:@LaneTop(block)"
-                                            @onclick="() => SelectAsync(block.ActivityId, block.BlockId)" title="@BlockLabel(block)" aria-label="@(isFirst ? BlockLabel(block) : null)"
+                                            @onclick="() => SelectCalendarBlockAsync(block, rowContextVersion)" title="@BlockLabel(block)" aria-label="@(isFirst ? BlockLabel(block) : null)"
                                             aria-hidden="@(isFirst ? null : "true")" tabindex="@(isFirst ? null : "-1")">
                                         <span class="schedule-progress" style="width:@Pct(WeekLayoutCalculator.SegmentFillFraction(block.Progress * block.Hours, segment), 1m)%" aria-hidden="true"></span>
                                     </button>
@@ -380,6 +381,7 @@ else if (!IsReadOnly && detail is not null)
     private WeeklyPlanService.PlannedBlockDetail? readOnlyDetail;
     private int? selectedPersonId;
     private bool changingContext = true;
+    private long weekContextVersion;
     private bool loadingDetail;
     private bool savingBlockHours;
     private bool IsReadOnly => weekPreference is not null && selectedPersonId != weekPreference.OwnPersonId;
@@ -702,6 +704,7 @@ else if (!IsReadOnly && detail is not null)
     {
         if (ContextBusy || statusActions?.IsBusy == true) return;
         changingContext = true;
+        weekContextVersion++;
         EndDrag();
         CloseDetail();
         focusWeekViewer = false;
@@ -713,23 +716,34 @@ else if (!IsReadOnly && detail is not null)
         finally { changingContext = false; }
     }
 
-    private async Task SelectAsync(int id, int? blockId = null)
+    private async Task SelectCalendarBlockAsync(BlockVm block, long renderedContextVersion)
     {
-        if (changingContext || loadingDetail || view is null) return;
+        if (renderedContextVersion != weekContextVersion || changingContext || loadingDetail || view is null) return;
+        if (!IsReadOnly)
+        {
+            await SelectAsync(block.ActivityId, block.BlockId);
+            return;
+        }
+
+        if (selectedPersonId is not int personId) return;
         loadingDetail = true;
         error = null;
         try
         {
-            if (IsReadOnly)
-            {
-                if (selectedPersonId is int personId && blockId is int plannedId)
-                {
-                    readOnlyDetail = await Plan.GetPlannedBlockDetailAsync(weekStart, personId, plannedId);
-                    focusModal = true;
-                }
-                return;
-            }
+            readOnlyDetail = await Plan.GetPlannedBlockDetailAsync(weekStart, personId, block.BlockId);
+            focusModal = true;
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { loadingDetail = false; }
+    }
 
+    private async Task SelectAsync(int id, int? blockId = null)
+    {
+        if (!CanEditWeek || loadingDetail) return;
+        loadingDetail = true;
+        error = null;
+        try
+        {
             selectedId = id;
             selectedBlockId = blockId;
             distributionFeedback = null;
