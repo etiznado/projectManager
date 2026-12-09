@@ -355,6 +355,66 @@ namespace RaceIT.ProjectManager.Migrations
                     b.ToTable("JarvisPlanningStates");
                 });
 
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.LeaveDayMovement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Days")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int>("Direction")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PersonId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RaceReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("RaceReferenceKey")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateOnly?>("RaceWorkDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PersonId", "RaceReferenceKey")
+                        .IsUnique()
+                        .HasDatabaseName("IX_LeaveDayMovements_PersonId_RaceReferenceKey")
+                        .HasFilter("[RaceReferenceKey] IS NOT NULL");
+
+                    b.HasIndex("PersonId", "RecordedAtUtc", "Id")
+                        .IsDescending(false, true, true);
+
+                    b.ToTable("LeaveDayMovements", t =>
+                        {
+                            t.HasCheckConstraint("CK_LeaveDayMovement_Days", "[Days] > 0");
+
+                            t.HasCheckConstraint("CK_LeaveDayMovement_Direction", "[Direction] IN (1, 2)");
+
+                            t.HasCheckConstraint("CK_LeaveDayMovement_Race", "([RaceReference] IS NULL AND [RaceReferenceKey] IS NULL AND [RaceWorkDate] IS NULL) OR ([RaceReference] IS NOT NULL AND [RaceReference] <> '' AND [RaceReferenceKey] IS NOT NULL AND [RaceReferenceKey] <> '' AND [RaceWorkDate] IS NOT NULL AND [Type] = 3 AND [Direction] = 1 AND CAST([Days] AS decimal(10,2)) = 1.50)");
+
+                            t.HasCheckConstraint("CK_LeaveDayMovement_RaceWeekend", "[RaceWorkDate] IS NULL OR DATEDIFF(day, CONVERT(date, '00010101', 112), [RaceWorkDate]) % 7 IN (5, 6)");
+
+                            t.HasCheckConstraint("CK_LeaveDayMovement_Type", "[Type] IN (1, 2, 3)");
+                        });
+                });
+
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFront", b =>
                 {
                     b.Property<int>("Id")
@@ -957,6 +1017,15 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsRequired();
 
                     b.Navigation("Person");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.LeaveDayMovement", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFront", b =>

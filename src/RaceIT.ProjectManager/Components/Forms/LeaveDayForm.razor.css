@@ -1,0 +1,46 @@
+.leave-day-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: .75rem;
+    align-items: end;
+    min-width: 0;
+}
+
+.leave-day-fields label {
+    display: grid;
+    gap: .3rem;
+    min-width: 0;
+}
+
+.leave-day-fields label > ::deep :is(select, input):not([type="checkbox"]) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.leave-day-fields .leave-day-race-toggle {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+}
+
+.leave-day-race-toggle > ::deep input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+}
+
+.leave-day-history {
+    overflow-x: auto;
+    overflow-wrap: anywhere;
+}
+
+.leave-day-history table {
+    min-width: 27rem;
+}
+
+.leave-day-history th,
+.leave-day-history .leave-day-number,
+.leave-day-history .leave-day-date {
+    white-space: nowrap;
+}

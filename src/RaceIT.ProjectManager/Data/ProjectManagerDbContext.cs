@@ -6,7 +6,10 @@ namespace RaceIT.ProjectManager.Data;
 public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbContext> options)
     : DbContext(options)
 {
+    internal const string LeaveDayRaceIndexName = "IX_LeaveDayMovements_PersonId_RaceReferenceKey";
+
     public DbSet<Person> People => Set<Person>();
+    public DbSet<LeaveDayMovement> LeaveDayMovements => Set<LeaveDayMovement>();
     public DbSet<PersonWorkday> PersonWorkdays => Set<PersonWorkday>();
     public DbSet<Initiative> Initiatives => Set<Initiative>();
     public DbSet<Project> Projects => Set<Project>();
@@ -32,6 +35,30 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.Entity<PersonWorkday>().HasKey(x => new { x.PersonId, x.DayOfWeek });
+        model.Entity<LeaveDayMovement>(movement =>
+        {
+            movement.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);
+            movement.HasIndex(x => new { x.PersonId, x.RecordedAtUtc, x.Id }).IsDescending(false, true, true);
+            movement.HasIndex(x => new { x.PersonId, x.RaceReferenceKey })
+                .HasDatabaseName(LeaveDayRaceIndexName)
+                .IsUnique().HasFilter("[RaceReferenceKey] IS NOT NULL");
+            if (Database.IsSqlServer())
+                movement.Property(x => x.RaceReferenceKey).UseCollation("Latin1_General_100_BIN2");
+            movement.ToTable(table =>
+            {
+                table.HasCheckConstraint("CK_LeaveDayMovement_Type", "[Type] IN (1, 2, 3)");
+                table.HasCheckConstraint("CK_LeaveDayMovement_Direction", "[Direction] IN (1, 2)");
+                table.HasCheckConstraint("CK_LeaveDayMovement_Days", "[Days] > 0");
+                table.HasCheckConstraint("CK_LeaveDayMovement_Race",
+                    "([RaceReference] IS NULL AND [RaceReferenceKey] IS NULL AND [RaceWorkDate] IS NULL) OR " +
+                    "([RaceReference] IS NOT NULL AND [RaceReference] <> '' AND [RaceReferenceKey] IS NOT NULL AND " +
+                    "[RaceReferenceKey] <> '' AND [RaceWorkDate] IS NOT NULL AND [Type] = 3 AND [Direction] = 1 AND " +
+                    "CAST([Days] AS decimal(10,2)) = 1.50)");
+                if (Database.IsSqlServer())
+                    table.HasCheckConstraint("CK_LeaveDayMovement_RaceWeekend",
+                        "[RaceWorkDate] IS NULL OR DATEDIFF(day, CONVERT(date, '00010101', 112), [RaceWorkDate]) % 7 IN (5, 6)");
+            });
+        });
         model.Entity<JarvisPlanningState>().HasKey(x => new { x.EntityKind, x.EntityId });
         model.Entity<JarvisPlanningState>().Property(x => x.Revision).IsConcurrencyToken();
         model.Entity<JarvisPlanningChange>().HasIndex(x => new { x.EntityKind, x.EntityId, x.Revision }).IsUnique();

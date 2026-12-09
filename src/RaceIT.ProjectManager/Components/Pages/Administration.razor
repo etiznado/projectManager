@@ -30,7 +30,10 @@
     <ul>
     @foreach (var person in people)
     {
-        <li>@person.Name · @(person.Role == PersonRole.Admin ? "Administrador" : "Usuario") · @person.WeeklyCapacityHours.ToString("0.##") h/sem <button type="button" class="secondary project-edit" @onclick="() => EditPerson(person)">Editar</button></li>
+        <li>@person.Name · @(person.Role == PersonRole.Admin ? "Administrador" : "Usuario") · @person.WeeklyCapacityHours.ToString("0.##") h/sem <button type="button" class="secondary project-edit" @onclick="() => EditPerson(person)">Editar</button>
+            <button id="@LeaveDayTriggerId(person.Id)" type="button" class="secondary project-edit"
+                    aria-label="@($"Días libres de {person.Name}")" @onclick="() => leaveDayPerson = person">Días libres</button>
+        </li>
     }
     </ul>
     @if (canIssueGoogleInvitation)
@@ -168,6 +171,14 @@
 </section>
 }
 
+<WorkDialog Open="@(leaveDayPerson is not null)" Title="@($"Días libres · {leaveDayPerson?.Name}")"
+            TriggerId="@(leaveDayPerson is { } selected ? LeaveDayTriggerId(selected.Id) : null)" OnCancel="CloseLeaveDayDialog">
+    @if (leaveDayPerson is { } ledgerPerson)
+    {
+        <LeaveDayForm @key="ledgerPerson.Id" @ref="leaveDayForm" PersonId="ledgerPerson.Id" />
+    }
+</WorkDialog>
+
 <WorkDialog Open="workDialogOpen" Title="@(workDialogOpen ? WorkDialogTitle : null)" TriggerId="@workDialogTriggerId"
             FallbackId="@(workDialogOpen ? CreateButtonId : workDialogFallbackId)" OnCancel="CancelWorkDialogAsync">
     @if (section == AdminSection.Projects)
@@ -246,6 +257,8 @@
     private AccordionPreferences accordion = new();
     private ProjectForm? projectForm;
     private ActivityForm? activityForm;
+    private Person? leaveDayPerson;
+    private LeaveDayForm? leaveDayForm;
     private bool workDialogOpen;
     private bool closingWorkDialog;
     private string? workDialogTriggerId;
@@ -278,7 +291,7 @@
 
     private void SelectSection(AdminSection selected)
     {
-        if (workDialogOpen) return;
+        if (workDialogOpen || leaveDayPerson is not null) return;
         section = selected;
         error = null;
         editingPerson = null;
@@ -324,6 +337,15 @@
             templates = await Templates.ListAsync();
         }
         catch (Exception ex) { error = ex.Message; }
+    }
+
+    private static string LeaveDayTriggerId(int personId) => $"admin-leave-days-{personId}";
+
+    private void CloseLeaveDayDialog()
+    {
+        if (leaveDayForm?.IsBusy == true) return;
+        leaveDayPerson = null;
+        leaveDayForm = null;
     }
 
     private void EditPerson(Person person) { editingPerson = person; focusFormHeading = true; }

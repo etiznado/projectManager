@@ -196,6 +196,12 @@ Se propuso un responsable por proyecto y por actividad, inicialmente quien los c
 
 La autenticación Google, las invitaciones y el selector exclusivo de prueba se describen en [arquitectura](architecture.md#identidad-y-permisos). La definición de roles no acredita que una instancia tenga credenciales configuradas o autorización de producción.
 
+## Saldo de días libres
+
+En **Administración → Personas → Días libres**, el administrador consulta por persona el saldo y el historial de Enfermedad, Vacaciones y Días pendientes. Cada abono o uso admite hasta dos decimales y afecta el saldo de su propio tipo. Los usos se restan aunque dejen el saldo por debajo de cero. Las cantidades se muestran con punto decimal y sin ceros finales. El historial muestra la fecha de registro en Colorado.
+
+En **Registrar movimiento**, se elige entre días a favor y días usados. Al abonar Días pendientes, se puede indicar que se trabajó una carrera y capturar su edición y una fecha de trabajo en sábado o domingo. El sistema agrega 1.5 días una vez por persona y edición, aunque la persona haya trabajado los dos días. El historial conserva la referencia y la fecha de trabajo.
+
 ## Conceptos de datos para revisar
 
 Orientación conceptual, sin imponer tablas, migraciones ni arquitectura nuevas:

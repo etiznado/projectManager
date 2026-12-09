@@ -1,0 +1,101 @@
+using System.Text;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using RaceIT.ProjectManager.Data;
+using RaceIT.ProjectManager.Domain;
+
+namespace RaceIT.ProjectManager.Services;
+
+public sealed record LeaveDayLedger(
+    IReadOnlyDictionary<LeaveDayType, decimal> Balances,
+    IReadOnlyList<LeaveDayMovement> Movements);
+
+public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
+{
+    public const decimal WeekendRaceDays = 1.50m;
+    public const int MaxRaceReferenceLength = 200;
+
+    public async Task<LeaveDayLedger> ReadAsync(int personId)
+    {
+        await access.RequireAdminAsync();
+        await using var db = await factory.CreateDbContextAsync();
+        await RequirePersonAsync(db, personId);
+        var movements = await db.LeaveDayMovements.AsNoTracking().Where(x => x.PersonId == personId)
+            .OrderByDescending(x => x.RecordedAtUtc).ThenByDescending(x => x.Id).ToListAsync();
+
+        var balances = Enum.GetValues<LeaveDayType>().ToDictionary(type => type, _ => 0m);
+        foreach (var movement in movements)
+            balances[movement.Type] += movement.Direction == LeaveDayDirection.Credit ? movement.Days : -movement.Days;
+        return new(balances, movements);
+    }
+
+    public async Task RecordMovementAsync(int personId, LeaveDayType type, LeaveDayDirection direction, decimal days)
+    {
+        await access.RequireAdminAsync();
+        if (!Enum.IsDefined(type))
+            throw new ArgumentException("Selecciona un tipo de día válido.");
+        if (!Enum.IsDefined(direction))
+            throw new ArgumentException("Selecciona si los días son a favor o usados.");
+        if (days <= 0 || days > 99_999_999.99m || decimal.Round(days, 2) != days)
+            throw new ArgumentException("Captura una cantidad positiva de días con hasta dos decimales.");
+
+        await using var db = await factory.CreateDbContextAsync();
+        await RequirePersonAsync(db, personId);
+        db.LeaveDayMovements.Add(new()
+        {
+            PersonId = personId,
+            Type = type,
+            Direction = direction,
+            Days = days,
+            RecordedAtUtc = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+
+    public async Task RecordWeekendRaceAsync(int personId, string? raceReference, DateOnly? workDate)
+    {
+        await access.RequireAdminAsync();
+        var reference = raceReference?.Trim();
+        if (string.IsNullOrEmpty(reference) || reference.Length > MaxRaceReferenceLength)
+            throw new ArgumentException("Captura una referencia de la edición de la carrera de hasta 200 caracteres.");
+        if (workDate is not { DayOfWeek: DayOfWeek.Saturday or DayOfWeek.Sunday })
+            throw new ArgumentException("Selecciona un sábado o domingo como fecha de trabajo.");
+
+        var key = reference.Normalize(NormalizationForm.FormC).ToUpperInvariant();
+        if (key.Length > MaxRaceReferenceLength)
+            throw new ArgumentException("La referencia de la edición de la carrera es demasiado larga.");
+
+        await using var db = await factory.CreateDbContextAsync();
+        await RequirePersonAsync(db, personId);
+        const string duplicateMessage = "Esta edición de la carrera ya está registrada para la persona.";
+        if (await db.LeaveDayMovements.AnyAsync(x => x.PersonId == personId && x.RaceReferenceKey == key))
+            throw new ArgumentException(duplicateMessage);
+
+        db.LeaveDayMovements.Add(new()
+        {
+            PersonId = personId,
+            Type = LeaveDayType.Compensatory,
+            Direction = LeaveDayDirection.Credit,
+            Days = WeekendRaceDays,
+            RaceReference = reference,
+            RaceReferenceKey = key,
+            RaceWorkDate = workDate,
+            RecordedAtUtc = DateTime.UtcNow
+        });
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 } sql &&
+            sql.Message.Contains(ProjectManagerDbContext.LeaveDayRaceIndexName, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(duplicateMessage, ex);
+        }
+    }
+
+    private static async Task RequirePersonAsync(ProjectManagerDbContext db, int personId)
+    {
+        if (!await db.People.AnyAsync(x => x.Id == personId))
+            throw new ArgumentException("La persona no existe.");
+    }
+}
