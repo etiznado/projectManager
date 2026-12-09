@@ -133,6 +133,7 @@ if (mobileProfile is null)
 {
     builder.Services.AddJarvisConnector(builder.Configuration);
     builder.Services.AddJarvisPlanning(builder.Configuration);
+    builder.Services.AddDotMyWeek(builder.Configuration);
 }
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddCascadingAuthenticationState();
@@ -217,12 +218,7 @@ if (localTestProfile is not null)
     });
 }
 // API errors retain JSON and status codes; bearer credentials are never redirected over HTTP.
-app.UseJarvisApiErrors();
-app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api/jarvis"), branch =>
-{
-    branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-    if (localTestProfile is null && mobileProfile is null) branch.UseHttpsRedirection();
-});
+app.UseConnectorApiAndBrowserPipeline(redirectBrowserToHttps: localTestProfile is null && mobileProfile is null);
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -231,6 +227,7 @@ if (mobileProfile is null)
 {
     app.MapJarvisOpenFronts();
     app.MapJarvisPlanning();
+    app.MapDotMyWeek();
 }
 else
 {
