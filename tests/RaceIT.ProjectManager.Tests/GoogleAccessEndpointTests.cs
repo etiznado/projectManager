@@ -94,7 +94,7 @@ public sealed partial class GoogleAccessTests
 
         using var acceptance = await host.GetAsync("/auth/google/complete");
         Assert.Equal(HttpStatusCode.Redirect, acceptance.StatusCode);
-        Assert.Equal("/administracion", acceptance.Headers.Location?.OriginalString);
+        Assert.Equal("/initiatives", acceptance.Headers.Location?.OriginalString);
         Assert.True(host.HasSession);
         host.ClearSession();
 
@@ -106,7 +106,7 @@ public sealed partial class GoogleAccessTests
         using var challenge = await host.GetAsync("/auth/google/start");
         await host.ReturnGoogleTicketAsync(challenge, verified: true);
         using var signIn = await host.GetAsync("/auth/google/complete");
-        Assert.Equal("/administracion", signIn.Headers.Location?.OriginalString);
+        Assert.Equal("/initiatives", signIn.Headers.Location?.OriginalString);
         Assert.True(host.HasSession);
         using var role = await host.GetAsync("/test/role");
         Assert.Equal("Administrador", await role.Content.ReadAsStringAsync());

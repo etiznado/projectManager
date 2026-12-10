@@ -161,6 +161,7 @@ builder.Services.AddScoped<ActivityService>();
 builder.Services.AddScoped<WorkRecordService>();
 builder.Services.AddScoped<WeeklyPlanService>();
 builder.Services.AddScoped<UserPreferencesService>();
+builder.Services.AddScoped<InitiativeExpansionService>();
 builder.Services.AddScoped<PanoramaService>();
 builder.Services.AddScoped<InitiativeDeliveryService>();
 builder.Services.AddScoped<TemplateService>();
@@ -242,7 +243,7 @@ else
         var person = await mobileProfile.FindAsync(db, id, context.RequestAborted);
         if (person is null) return Results.BadRequest("Selecciona un usuario de prueba válido.");
         await context.SignInAsync("Cookies", CreatePrincipal(person, MobileReviewProfile.Source));
-        return Results.LocalRedirect(person.Role == PersonRole.Admin ? "/administracion" : "/mi-semana");
+        return Results.LocalRedirect(ProjectManagerHome.ForRole(person.Role));
     }).AllowAnonymous();
 }
 
@@ -256,7 +257,7 @@ app.MapPost("/session/login", async (HttpContext context, IDbContextFactory<Proj
     var person = await db.People.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.IsActive);
     if (person is null) return Results.BadRequest("El usuario ya no existe.");
     await context.SignInAsync("Cookies", CreatePrincipal(person, "selector"));
-    return Results.LocalRedirect(person.Role == PersonRole.Admin ? "/administracion" : "/mi-semana");
+    return Results.LocalRedirect(ProjectManagerHome.ForRole(person.Role));
 }).AllowAnonymous();
 
 app.MapGoogleAccess(googleEnabled);

@@ -12,6 +12,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     public DbSet<LeaveDayMovement> LeaveDayMovements => Set<LeaveDayMovement>();
     public DbSet<PersonWorkday> PersonWorkdays => Set<PersonWorkday>();
     public DbSet<Initiative> Initiatives => Set<Initiative>();
+    public DbSet<InitiativeExpansion> InitiativeExpansions => Set<InitiativeExpansion>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<Activity> Activities => Set<Activity>();
     public DbSet<ActivityDependency> ActivityDependencies => Set<ActivityDependency>();
@@ -35,6 +36,11 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.Entity<PersonWorkday>().HasKey(x => new { x.PersonId, x.DayOfWeek });
+        model.Entity<InitiativeExpansion>(expansion =>
+        {
+            expansion.HasKey(x => new { x.PersonId, x.Kind, x.GroupId });
+            expansion.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);
+        });
         model.Entity<LeaveDayMovement>(movement =>
         {
             movement.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);

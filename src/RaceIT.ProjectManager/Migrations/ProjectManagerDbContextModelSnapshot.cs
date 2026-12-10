@@ -249,6 +249,22 @@ namespace RaceIT.ProjectManager.Migrations
                     b.ToTable("Initiatives");
                 });
 
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.InitiativeExpansion", b =>
+                {
+                    b.Property<int>("PersonId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<int>("GroupId")
+                        .HasColumnType("int");
+
+                    b.HasKey("PersonId", "Kind", "GroupId");
+
+                    b.ToTable("InitiativeExpansions");
+                });
+
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.JarvisPlanningChange", b =>
                 {
                     b.Property<long>("Id")
@@ -1017,6 +1033,15 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsRequired();
 
                     b.Navigation("Person");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.InitiativeExpansion", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.LeaveDayMovement", b =>
