@@ -1,0 +1,117 @@
+using Microsoft.EntityFrameworkCore;
+using RaceIT.ProjectManager.Data;
+using RaceIT.ProjectManager.Domain;
+
+namespace RaceIT.ProjectManager.Services;
+
+public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
+{
+    public sealed record Comment(int Id, string Author, DateTime CreatedAtUtc, string Body, bool CanEdit);
+    public sealed record Photo(int Id, string Uploader, bool CanDelete, byte[] Thumbnail);
+    public sealed record Detail(IReadOnlyList<Comment> Comments, IReadOnlyList<Photo> Photos);
+
+    public async Task<Detail> GetAsync(int activityId, CancellationToken cancellationToken = default)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+
+        var comments = await db.ActivityComments.AsNoTracking().Where(x => x.ActivityId == activityId)
+            .OrderByDescending(x => x.Id)
+            .Select(x => new Comment(x.Id, x.Author.Name, x.CreatedAtUtc, x.Body, actor.Admin || x.AuthorId == actor.Id))
+            .ToListAsync(cancellationToken);
+        var photos = await db.ActivityPhotos.AsNoTracking().Where(x => x.ActivityId == activityId)
+            .OrderByDescending(x => x.Id)
+            .Select(x => new Photo(x.Id, x.Uploader.Name, actor.Admin || x.UploaderId == actor.Id, x.Thumbnail))
+            .ToListAsync(cancellationToken);
+        return new(comments, photos);
+    }
+
+    public async Task AddCommentAsync(int activityId, string body, CancellationToken cancellationToken = default)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+        db.ActivityComments.Add(new()
+        {
+            ActivityId = activityId, AuthorId = actor.Id, CreatedAtUtc = DateTime.UtcNow, Body = Normalize(body)
+        });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task EditCommentAsync(int activityId, int commentId, string body, CancellationToken cancellationToken = default)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+        var comment = await db.ActivityComments.SingleOrDefaultAsync(
+            x => x.ActivityId == activityId && x.Id == commentId && (actor.Admin || x.AuthorId == actor.Id), cancellationToken)
+            ?? throw new UnauthorizedAccessException("No puedes editar este comentario.");
+        comment.Body = Normalize(body);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task AddPhotoAsync(int activityId, byte[] upload, CancellationToken cancellationToken = default)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+        var photo = ActivityPhotoProcessor.Process(upload);
+        db.ActivityPhotos.Add(new()
+        {
+            ActivityId = activityId, UploaderId = actor.Id, CreatedAtUtc = DateTime.UtcNow,
+            Width = photo.Width, Height = photo.Height, Image = photo.Image, Thumbnail = photo.Thumbnail
+        });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<byte[]> GetPhotoAsync(int activityId, int photoId, CancellationToken cancellationToken = default)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+        return await db.ActivityPhotos.AsNoTracking().Where(x => x.ActivityId == activityId && x.Id == photoId)
+            .Select(x => x.Image).SingleOrDefaultAsync(cancellationToken)
+            ?? throw new InvalidOperationException("La foto ya no está disponible.");
+    }
+
+    public async Task DeletePhotoAsync(int activityId, int photoId, CancellationToken cancellationToken = default)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+        var photo = await db.ActivityPhotos.SingleOrDefaultAsync(
+            x => x.ActivityId == activityId && x.Id == photoId && (actor.Admin || x.UploaderId == actor.Id), cancellationToken)
+            ?? throw new UnauthorizedAccessException("No puedes borrar esta foto.");
+        db.ActivityPhotos.Remove(photo);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<(int Id, bool Admin)> GetActorAsync()
+    {
+        if (access.DotRequest is not null)
+            throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+
+        var user = await access.UserAsync();
+        if (!WorkAccess.Allows(user, WorkPermission.ManageOwnWork) || WorkAccess.PersonIdOf(user) is not int id)
+            throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+
+        return (id, WorkAccess.IsAdmin(user));
+    }
+
+    private static async Task RequireActivityAsync(ProjectManagerDbContext db, (int Id, bool Admin) actor, int activityId,
+        CancellationToken cancellationToken)
+    {
+        if (!await db.Activities.AnyAsync(x => x.Id == activityId && (actor.Admin || x.PersonId == actor.Id), cancellationToken))
+            throw new UnauthorizedAccessException("No puedes consultar la colaboración de esta actividad.");
+    }
+
+    private static string Normalize(string body)
+    {
+        body = body.Trim();
+        if (body.Length is 0 or > ActivityComment.MaxBodyLength)
+            throw new ArgumentException($"Escribe un comentario de hasta {ActivityComment.MaxBodyLength} caracteres.");
+
+        return body;
+    }
+}
