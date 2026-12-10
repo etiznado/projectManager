@@ -57,6 +57,9 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
         var photo = ActivityPhotoProcessor.Process(upload);
+        cancellationToken.ThrowIfCancellationRequested();
+        actor = await GetActorAsync();
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
         db.ActivityPhotos.Add(new()
         {
             ActivityId = activityId, UploaderId = actor.Id, CreatedAtUtc = DateTime.UtcNow,

@@ -37,7 +37,8 @@ export function detachDrop(panel) {
 }
 
 export function showPhoto(dialog) {
-    if (!dialog?.isConnected || dialog.open) return;
+    if (!dialog?.isConnected || dialog.closest("[hidden]")) return false;
+    if (dialog.open) return true;
     const dismiss = () => dialog.querySelector(".modal-close")?.click();
     dialog.oncancel = (event) => {
         event.preventDefault();
@@ -50,6 +51,7 @@ export function showPhoto(dialog) {
             event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     };
     dialog.showModal();
+    return true;
 }
 
 export function closePhoto(dialog) {

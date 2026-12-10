@@ -133,7 +133,12 @@
         if (showViewer && module is not null && !disposed)
         {
             showViewer = false;
-            await module.InvokeVoidAsync("showPhoto", viewer);
+            if (!await module.InvokeAsync<bool>("showPhoto", viewer) && !disposed)
+            {
+                openedPhoto = null;
+                selectedPhotoId = null;
+                StateHasChanged();
+            }
         }
     }
 
