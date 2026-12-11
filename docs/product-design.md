@@ -86,7 +86,7 @@ En **Configuración de usuario**, cada administrador puede guardar qué semana s
 
 El detalle de actividad muestra el título, estado y descripción encima de las pestañas. «Comentarios y fotos» abre primero. Los comentarios muestran autor y fecha, y el autor puede editar sus propios comentarios y borrar las fotos que subió. Un administrador puede además editar comentarios y borrar fotos de otras personas. «Plan y horas» conserva los controles de planificación y trabajo que correspondan al contexto elegido.
 
-Para adjuntar fotos, usa el selector o arrástralas al detalle. Se aceptan JPEG, PNG, GIF y WebP de hasta 12 MB y 36 megapíxeles por archivo. Las imágenes se guardan en WebP y su lado mayor se reduce a 1,200 píxeles cuando supera ese tamaño, conservando la proporción. Selecciona una miniatura para abrir la foto ampliada.
+Los controles de carga están encima de los comentarios y permanecen visibles al desplazar cuando hay espacio. «Tomar foto» solicita la cámara del dispositivo compatible. «Elegir fotos» abre la galería o los archivos. También puedes arrastrar fotos al detalle. Las miniaturas permanecen debajo de los comentarios. Se aceptan JPEG, PNG, GIF y WebP de hasta 12 MB y 36 megapíxeles por archivo. Las imágenes se guardan en WebP y su lado mayor se reduce a 1,200 píxeles cuando supera ese tamaño, conservando la proporción. Selecciona una miniatura para abrir la foto ampliada.
 
 ### Repartir una actividad entre días
 

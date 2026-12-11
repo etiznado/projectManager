@@ -16,7 +16,7 @@ export function attachDrop(panel) {
         event.preventDefault();
         event.stopPropagation();
 
-        const input = panel.querySelector('input[type="file"]');
+        const input = panel.querySelector("#activity-photo-input");
         if (!input || input.disabled || !event.dataTransfer.files.length) return;
         popup.querySelector("#activity-collaboration-tab").click();
         input.files = event.dataTransfer.files;

@@ -15,6 +15,20 @@
     }
     else
     {
+        <div class="photo-upload-actions">
+            <label class="photo-upload-action" for="activity-camera-input">
+                Tomar foto
+                <InputFile id="activity-camera-input" OnChange="UploadAsync" accept="image/*"
+                           capture="environment" disabled="@busy" />
+            </label>
+            <label class="photo-upload-action" for="activity-photo-input">
+                Elegir fotos
+                <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
+                           multiple disabled="@busy" />
+            </label>
+            <p class="muted">También puedes arrastrar fotos a esta ventana.</p>
+        </div>
+
         <form class="comment-form" @onsubmit="AddCommentAsync" @onsubmit:preventDefault>
             <label for="activity-new-comment">Comentario</label>
             <textarea id="activity-new-comment" @bind="newComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="3"></textarea>
@@ -60,10 +74,6 @@
 
         <div class="activity-photos">
             <h3>Fotos</h3>
-            <label for="activity-photo-input">Agregar fotos</label>
-            <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
-                       multiple disabled="@busy" />
-            <p class="muted">También puedes arrastrar fotos a esta ventana.</p>
             @if (data.Photos.Count > 0)
             {
                 <ul class="photo-grid" aria-label="Fotos de la actividad">
@@ -171,7 +181,10 @@
         await RefreshAsync();
     });
 
-    private Task UploadAsync(InputFileChangeEventArgs args) => ExecuteAsync(async () =>
+    private Task UploadAsync(InputFileChangeEventArgs args) =>
+        args.FileCount == 0 ? Task.CompletedTask : ExecuteAsync(() => UploadSelectionAsync(args));
+
+    private async Task UploadSelectionAsync(InputFileChangeEventArgs args)
     {
         if (args.FileCount > MaxPhotosPerSelection)
             throw new ArgumentException($"Selecciona hasta {MaxPhotosPerSelection} fotos a la vez.");
@@ -198,7 +211,7 @@
         await RefreshAsync();
         if (failures.Count > 0)
             error = $"No se pudieron añadir estas fotos: {string.Join(", ", failures)}. Usa JPEG, PNG, GIF o WebP de hasta 12 MB y 36 megapíxeles.";
-    });
+    }
 
     private Task OpenPhotoAsync(int id) => ExecuteAsync(async () =>
     {
