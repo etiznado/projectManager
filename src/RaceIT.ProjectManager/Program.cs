@@ -219,6 +219,8 @@ if (localTestProfile is not null)
         await next(context);
     });
 }
+// Branch before cookie authentication, which may query the database to validate a session.
+if (mobileProfile is null) app.MapSatelliteProbe();
 // API errors retain JSON and status codes; bearer credentials are never redirected over HTTP.
 app.UseConnectorApiAndBrowserPipeline(redirectBrowserToHttps: localTestProfile is null && mobileProfile is null);
 

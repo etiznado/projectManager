@@ -40,6 +40,12 @@ Revisar el diff, compilar el proyecto o sus assets cuando haga falta (por ejempl
 
 Se conserva la revisión UI requerida de Edgar. Las autorizaciones de datos, SQL, arranque/reinicio y publicación siguen vigentes; reutilizar las ya otorgadas para el mismo destino y operación.
 
+## Sonda temporal de HTTPS por satélite
+
+La aplicación existente acepta `POST /api/diagnostics/satellite-probe` por HTTPS durante una ventana de prueba. Enviar `Content-Type: application/json` y un objeto con solo `probeId`, una cadena aleatoria de 16 caracteres hexadecimales. Por ejemplo, `{"probeId":"a1b2c3d4e5f6a7b8"}` recibe HTTP 200 con el mismo JSON. El cuerpo admite hasta 256 bytes. La ruta funciona sin credenciales y no accede a SQL.
+
+Para habilitar únicamente esta ruta, configurar `Diagnostics__SatelliteProbe__ExpiresAtUtc` en el proceso de la aplicación con la fecha y hora UTC de cierre en formato `yyyy-MM-ddTHH:mm:ssZ` y reiniciar el sitio. La sonda responde 404 si el ajuste falta, es inválido o ya venció. Para cerrarla antes, quitar el ajuste y reiniciar. Usar la configuración operativa del sitio, sin reemplazar sus archivos de configuración.
+
 ## Base local y migraciones
 
 La conexión EF se recibe como `ConnectionStrings:ProjectManager`. Puede proceder de configuración de entorno o del perfil privado validado; comprobar siempre servidor y catálogo efectivos antes de conectar. No publicar cadenas con credenciales, tokens, certificados privados ni archivos de `.local-test/`.
