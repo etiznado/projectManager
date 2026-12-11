@@ -56,6 +56,7 @@ Prefijo común `/api/jarvis/v1`. Se rechazan propiedades JSON adicionales. Los c
 | Método y ruta | Cuerpo además de las precondiciones | Resultado |
 | --- | --- | --- |
 | `GET /initiatives`, `/projects`, `/activities` | Ninguno | 200, colección global ordenada por ID |
+| `GET /search?q=...` | Ninguno | 200, coincidencias de iniciativas, proyectos y actividades |
 | `GET /{collection}/{id}` | Ninguno | 200, detalle de cualquier entidad existente |
 | `GET /{collection}/{id}/history` | Ninguno | 200, eventos propios accesibles por revisión |
 | `POST /initiatives` | Sin precondiciones; `name`, `description?`, `targetDate?` | 201, iniciativa nueva |
@@ -78,9 +79,19 @@ Cada resultado de entidad contiene `kind`, `id`, `name`, `description`, `parentI
 
 Por compatibilidad, los antiguos campos `planId` y, solo en las rutas que lo aceptaban, `approvalId` todavía se aceptan como cadenas opcionales o null, pero se ignoran: no autorizan, condicionan ni se registran como referencias de una escritura actual. No se aceptan flags de aprobación ni otros campos desconocidos.
 
+## Búsqueda por nombre
+
+`GET /api/jarvis/v1/search?q=SMS%20sat%C3%A9lite` busca en el nombre de las iniciativas y los proyectos y en el título de las actividades. Se recortan los espacios exteriores y se separa la consulta por espacios en blanco. Cada término debe aparecer como subcadena del mismo nombre o título, en cualquier orden. La comparación distingue acentos e ignora diferencias de mayúsculas y minúsculas. Una consulta ausente, vacía o de más de 200 caracteres tras recortar obtiene `400 invalid_input`. Una consulta válida sin coincidencias obtiene `200` con `[]`.
+
+Cada resultado contiene `kind`, `id`, `name`, `status` y `path`. El orden es iniciativas (`initiative`), proyectos (`project`) y actividades (`activity`), por ID dentro de cada tipo. Para iniciativas y proyectos, el estado es `Closed` si consta un cierre explícito y `Open` en los demás casos. Para actividades, es `Pending`, `InProgress` o `Completed`.
+
+`path` es un arreglo de segmentos con `kind`, `id` y `name`, desde el ancestro disponible hasta el propio resultado. Para un registro sin padre contiene solo su propio segmento. En una actividad de proyecto independiente contiene el proyecto y la actividad. Para mostrar una ruta pueden unirse los nombres como «Tracking → S25 satelital → Probar SMS manual por satélite». Los IDs de los segmentos distinguen jerarquías cuyos nombres coinciden.
+
+La búsqueda usa la autorización de las lecturas globales de planificación. Incluye registros independientes, cerrados y de otros responsables. Proyecta nombres, relaciones y estados en una transacción de lectura y devuelve únicamente las coincidencias. Para editar el resultado, consultar el detalle por tipo e ID para obtener la revisión y el fingerprint vigentes y usar la operación de escritura correspondiente.
+
 ## Consistencia, historial y errores
 
-Las lecturas/escrituras de esta extensión usan una transacción serializable que lee propiedad, jerarquía, grafo de dependencias, sesiones y metadatos para comprobar consistencia y precondiciones. La implementación actual carga ese grafo completo; prioriza consistencia para el uso privado, sin reclamar escalabilidad verificada. Se conserva el bloqueo de esas lecturas hasta confirmar, y la revisión auxiliar tiene control de concurrencia optimista adicional. En SQL Server un deadlock puede hacer fallar una solicitud: no se informa éxito parcial. La concurrencia de ese proveedor debe verificarse en un destino expresamente autorizado antes del uso operativo.
+Las lecturas de entidad y de historial y las escrituras de esta extensión usan una transacción serializable que lee propiedad, jerarquía, grafo de dependencias, sesiones y metadatos para comprobar consistencia y precondiciones. La implementación actual carga ese grafo completo; prioriza consistencia para el uso privado, sin reclamar escalabilidad verificada. Se conserva el bloqueo de esas lecturas hasta confirmar, y la revisión auxiliar tiene control de concurrencia optimista adicional. En SQL Server un deadlock puede hacer fallar una solicitud: no se informa éxito parcial. La concurrencia de ese proveedor debe verificarse en un destino expresamente autorizado antes del uso operativo.
 
 El fingerprint SHA-256 canónico incluye los campos vigentes, responsable persistido, relaciones, dependencias ordenadas, metadatos y sesiones abiertas del elemento, además de un hash del contexto de ancestros y descendientes, incluidos sus responsables. La escala decimal equivalente no altera el hash. Una edición interactiva o reasignación relevante invalida la precondición aunque no haya incrementado la revisión auxiliar. Un cambio solo en la descripción del elemento también invalida su fingerprint. El fingerprint calculado con la versión anterior puede quedar obsoleto; consultar la lectura vigente antes de escribir. La API nunca serializa navegaciones EF en sus DTOs.
 

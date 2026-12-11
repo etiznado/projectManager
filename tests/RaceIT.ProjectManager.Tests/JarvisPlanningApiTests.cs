@@ -27,6 +27,166 @@ namespace RaceIT.ProjectManager.Tests;
 public sealed class JarvisPlanningApiTests
 {
     [Fact]
+    public async Task Search_returns_only_matching_names_across_the_three_collections()
+    {
+        await using var f = await Fixture.CreateAsync();
+        const string name = "Control satelital";
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            db.Initiatives.Add(new Initiative { Id = 10, Name = name });
+            db.Projects.AddRange(
+                new Project { Id = 10, Name = name, InitiativeId = 10 },
+                new Project { Id = 11, Name = "Control terrestre", Description = name });
+            db.Activities.Add(new Activity { Id = 10, Title = name, ProjectId = 10, Status = ActivityStatus.InProgress });
+            db.JarvisPlanningStates.AddRange(
+                new JarvisPlanningState { EntityKind = "initiative", EntityId = 10, PersonId = 1, IsClosed = true },
+                new JarvisPlanningState { EntityKind = "project", EntityId = 10, PersonId = 1, IsClosed = true });
+            await db.SaveChangesAsync();
+        }
+
+        var initiative = new PlanningPathSegmentDto("initiative", 10, name);
+        var project = new PlanningPathSegmentDto("project", 10, name);
+        var activity = new PlanningPathSegmentDto("activity", 10, name);
+        var results = await f.Search(name);
+
+        Assert.Collection(results,
+            result => AssertSearchResult(result, "Closed", initiative),
+            result => AssertSearchResult(result, "Closed", initiative, project),
+            result => AssertSearchResult(result, "InProgress", initiative, project, activity));
+    }
+
+    [Fact]
+    public async Task Search_finds_noncontiguous_words_and_keeps_homonyms_distinct()
+    {
+        await using var f = await Fixture.CreateAsync();
+        const string title = "Probar SMS manual por satélite";
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            db.Initiatives.AddRange(
+                new Initiative { Id = 10, Name = "Tracking" },
+                new Initiative { Id = 11, Name = "Comunicaciones" });
+            db.Projects.AddRange(
+                new Project { Id = 10, Name = "S25 satelital", InitiativeId = 10 },
+                new Project { Id = 11, Name = "S26 satelital", InitiativeId = 11 });
+            db.Activities.AddRange(
+                new Activity { Id = 10, Title = title, ProjectId = 10, Status = ActivityStatus.Pending },
+                new Activity { Id = 11, Title = title, ProjectId = 11, Status = ActivityStatus.Completed },
+                new Activity { Id = 12, Title = "Solo SMS", ProjectId = 10 });
+            await db.SaveChangesAsync();
+        }
+
+        var results = await f.Search("SMS satélite");
+        Assert.Collection(results,
+            result => AssertSearchResult(result, "Pending",
+                new("initiative", 10, "Tracking"), new("project", 10, "S25 satelital"), new("activity", 10, title)),
+            result => AssertSearchResult(result, "Completed",
+                new("initiative", 11, "Comunicaciones"), new("project", 11, "S26 satelital"), new("activity", 11, title)));
+
+        var normalizedResults = await f.Search("  SATÉLITE\t sms  ");
+        Assert.Equal(new[] { 10, 11 }, normalizedResults.Select(result => result.Id));
+        Assert.Empty(await f.Search("SMS satelite"));
+    }
+
+    [Fact]
+    public async Task Search_includes_independent_and_other_owners_records()
+    {
+        await using var f = await Fixture.CreateAsync();
+        const string name = "Prueba de radio";
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            db.Projects.Add(new Project { Id = 10, Name = name, PersonId = 2 });
+            db.Activities.AddRange(
+                new Activity { Id = 10, Title = name },
+                new Activity { Id = 11, Title = "Montar radio", ProjectId = 10, PersonId = 2 });
+            await db.SaveChangesAsync();
+        }
+
+        var project = new PlanningPathSegmentDto("project", 10, name);
+        Assert.Collection(await f.Search("radio"),
+            result => AssertSearchResult(result, "Open", project),
+            result => AssertSearchResult(result, "Pending", new PlanningPathSegmentDto("activity", 10, name)),
+            result => AssertSearchResult(result, "Pending", project, new("activity", 11, "Montar radio")));
+
+        Assert.Empty(await f.Search("Relé lunar"));
+    }
+
+    [Fact]
+    public async Task Search_requires_the_existing_https_bearer_and_an_active_person()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var path = Fixture.Path("search") + "?q=radio";
+        var insecureUri = new UriBuilder(new Uri(f.Client.BaseAddress!, path)) { Scheme = "http", Port = -1 }.Uri;
+        using (var insecure = await f.Client.GetAsync(insecureUri))
+            Assert.Equal(HttpStatusCode.Unauthorized, insecure.StatusCode);
+
+        f.Client.DefaultRequestHeaders.Authorization = null;
+        using (var unauthenticated = await f.Client.GetAsync(path))
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        f.Authenticate();
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            (await db.People.SingleAsync(person => person.Id == 1)).IsActive = false;
+            await db.SaveChangesAsync();
+        }
+
+        using var inactive = await f.Client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Forbidden, inactive.StatusCode);
+        using var body = JsonDocument.Parse(await inactive.Content.ReadAsStringAsync());
+        Assert.Equal("forbidden", body.RootElement.GetProperty("error").GetString());
+        using var inactiveWithInvalidQuery = await f.Client.GetAsync(Fixture.Path("search"));
+        Assert.Equal(HttpStatusCode.Forbidden, inactiveWithInvalidQuery.StatusCode);
+    }
+
+    [Fact]
+    public async Task Search_rejects_missing_blank_and_overlong_queries()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var path = Fixture.Path("search");
+        foreach (var query in new[] { null, "", " \t ", new string('x', 201) })
+        {
+            using var response = await f.Client.GetAsync(query is null ? path : path + "?q=" + Uri.EscapeDataString(query));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_input", body.RootElement.GetProperty("error").GetString());
+        }
+        Assert.Empty(await f.Search(" " + new string('x', 200) + " "));
+    }
+
+    [Fact]
+    public async Task Search_preserves_persisted_records_and_existing_status_updates()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var activity = await f.Get("activities", 1);
+        var before = await f.PlanningSnapshot();
+
+        var match = Assert.Single(await f.Search(activity.Name), item => item.Kind == "activity" && item.Id == activity.Id);
+        Assert.Equal("Pending", match.Status);
+        var after = await f.Get("activities", match.Id);
+        Assert.Equal(activity.Name, after.Name);
+        Assert.Equal(activity.Revision, after.Revision);
+        Assert.Equal(activity.Fingerprint, after.Fingerprint);
+        Assert.Equal(activity.Status, after.Status);
+        Assert.Equal(before, await f.PlanningSnapshot());
+
+        var changed = await f.AssertMutation("activities", match.Id,
+            f.Put("activities", after, "/status", new { status = ActivityStatus.Completed }));
+        Assert.Equal(ActivityStatus.Completed, changed.Status);
+        Assert.Equal("Completed", Assert.Single(await f.Search(activity.Name),
+            item => item.Kind == "activity" && item.Id == activity.Id).Status);
+    }
+
+    private static void AssertSearchResult(PlanningSearchResultDto result, string status, params PlanningPathSegmentDto[] path)
+    {
+        Assert.Equal(path[^1].Kind, result.Kind);
+        Assert.Equal(path[^1].Id, result.Id);
+        Assert.Equal(path[^1].Name, result.Name);
+        Assert.Equal(status, result.Status);
+        Assert.Equal(path, result.Path);
+    }
+
+    [Fact]
     public async Task Interactive_creation_persists_independent_project_and_activity_descriptions()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -888,6 +1048,13 @@ public sealed class JarvisPlanningApiTests
         public IDbContextFactory<ProjectManagerDbContext> Factory => app.Services.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
         public static string Path(string collection, int? id = null) => JarvisPlanningEndpoints.Prefix + "/" + collection + (id is null ? "" : "/" + id);
         public void Authenticate() => Client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        public async Task<PlanningSearchResultDto[]> Search(string query)
+        {
+            using var response = await Client.GetAsync(Path("search") + "?q=" + Uri.EscapeDataString(query));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+            return (await response.Content.ReadFromJsonAsync<PlanningSearchResultDto[]>())!;
+        }
         public Task<PlanningItemDto[]> List(string collection) => Client.GetFromJsonAsync<PlanningItemDto[]>(Path(collection))!;
         public async Task<PlanningItemDto> Get(string collection, int id) => (await Client.GetFromJsonAsync<PlanningItemDto>(Path(collection, id)))!;
         public async Task<PlanningItemDto> Create(string collection, object body)
