@@ -26,7 +26,17 @@
                 <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
                            multiple disabled="@busy" />
             </label>
-            <p class="muted">También puedes arrastrar fotos a esta ventana.</p>
+            <p class="muted" role="status">
+                @if (uploadingPhotos)
+                {
+                    <progress aria-hidden="true"></progress>
+                    <span>Subiendo fotos…</span>
+                }
+                else
+                {
+                    <span>También puedes arrastrar fotos a esta ventana.</span>
+                }
+            </p>
         </div>
 
         <form class="comment-form" @onsubmit="AddCommentAsync" @onsubmit:preventDefault>
@@ -140,6 +150,7 @@
     private bool closingViewer;
     private string? viewerError;
     private bool busy;
+    private bool uploadingPhotos;
     private bool disposed;
     private string? error;
     private string newComment = "";
@@ -201,7 +212,7 @@
     });
 
     private Task UploadAsync(InputFileChangeEventArgs args) =>
-        args.FileCount == 0 ? Task.CompletedTask : ExecuteAsync(() => UploadSelectionAsync(args));
+        args.FileCount == 0 ? Task.CompletedTask : ExecuteAsync(() => UploadSelectionAsync(args), showUploadStatus: true);
 
     private async Task UploadSelectionAsync(InputFileChangeEventArgs args)
     {
@@ -314,10 +325,11 @@
         viewerError = null;
     }
 
-    private async Task ExecuteAsync(Func<Task> action)
+    private async Task ExecuteAsync(Func<Task> action, bool showUploadStatus = false)
     {
         if (busy || disposed) return;
         busy = true;
+        uploadingPhotos = showUploadStatus;
         error = null;
         try { await action(); }
         catch (OperationCanceledException) when (disposed) { }
@@ -330,7 +342,11 @@
             Logger.LogError(exception, "Error al gestionar la colaboración de la actividad {ActivityId}", ActivityId);
             if (!disposed) error = "No se pudo completar la operación. Inténtalo de nuevo.";
         }
-        finally { busy = false; }
+        finally
+        {
+            uploadingPhotos = false;
+            busy = false;
+        }
     }
 
     private static string PhotoButtonId(int id) => $"activity-photo-{id}";

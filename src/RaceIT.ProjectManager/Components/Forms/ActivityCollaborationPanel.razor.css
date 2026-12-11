@@ -14,6 +14,12 @@
     margin: 0;
 }
 
+.photo-upload-actions progress {
+    inline-size: 2.5rem;
+    margin-inline-end: .35rem;
+    vertical-align: middle;
+}
+
 .photo-upload-action {
     position: relative;
     display: inline-flex;
