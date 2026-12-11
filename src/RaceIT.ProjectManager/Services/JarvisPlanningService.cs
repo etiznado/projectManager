@@ -11,6 +11,8 @@ namespace RaceIT.ProjectManager.Services;
 public sealed record PlanningItemDto(string Kind, int Id, string Name, string? Description, int? ParentId,
     DateOnly? TargetDate, decimal? CurrentEstimateHours, ActivityStatus? Status, bool IsClosed, string LastAdvance,
     long Revision, string Fingerprint, IReadOnlyList<int> PredecessorIds);
+public sealed record PlanningSearchResultDto(string Kind, int Id, string Name, string Status, IReadOnlyList<PlanningPathSegmentDto> Path);
+public sealed record PlanningPathSegmentDto(string Kind, int Id, string Name);
 public sealed record PlanningHistoryDto(long Id, string Kind, int EntityId, string Operation, string ConnectorId,
     DateTimeOffset AtUtc, long Revision, string OldValue, string NewValue, string PlanId, string PlanApprovalReference,
     string? ApprovalId, string? ApprovalReference);
@@ -28,6 +30,65 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         var result = graph.Ids(kind).Select(id => graph.GlobalReadDto(kind, id)).ToArray();
         await tx.CommitAsync();
         return result;
+    }
+
+    public async Task<IReadOnlyList<PlanningSearchResultDto>> SearchAsync(ClaimsPrincipal actor, string? query, CancellationToken cancellationToken)
+    {
+        connector.RequireIdentity(actor);
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await ActiveAsync(db, cancellationToken);
+
+        query = query?.Trim();
+        ValidateName(query);
+        var terms = query!.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        bool Matches(string name) => terms.All(term => name.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+        var initiatives = await db.Initiatives.AsNoTracking()
+            .Select(item => new PlanningPathSegmentDto("initiative", item.Id, item.Name))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        var projects = await db.Projects.AsNoTracking()
+            .Select(item => new { item.Id, item.Name, item.InitiativeId })
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        var activities = await db.Activities.AsNoTracking()
+            .Select(item => new { item.Id, item.Title, item.Status, item.ProjectId })
+            .ToListAsync(cancellationToken);
+        var closedItems = await db.JarvisPlanningStates.AsNoTracking()
+            .Where(item => item.IsClosed && (item.EntityKind == "initiative" || item.EntityKind == "project"))
+            .Select(item => new { item.EntityKind, item.EntityId })
+            .ToListAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+
+        var closed = closedItems.Select(item => (item.EntityKind, item.EntityId)).ToHashSet();
+        string ClosureStatus(PlanningPathSegmentDto segment) => closed.Contains((segment.Kind, segment.Id)) ? "Closed" : "Open";
+
+        PlanningPathSegmentDto[] ProjectPath(int id, string name, int? initiativeId)
+        {
+            var project = new PlanningPathSegmentDto("project", id, name);
+            return initiativeId is int parentId && initiatives.TryGetValue(parentId, out var initiative)
+                ? [initiative, project]
+                : [project];
+        }
+
+        var results = new List<PlanningSearchResultDto>();
+        foreach (var initiative in initiatives.Values.Where(item => Matches(item.Name)).OrderBy(item => item.Id))
+        {
+            results.Add(new(initiative.Kind, initiative.Id, initiative.Name, ClosureStatus(initiative), [initiative]));
+        }
+        foreach (var project in projects.Values.Where(item => Matches(item.Name)).OrderBy(item => item.Id))
+        {
+            var path = ProjectPath(project.Id, project.Name, project.InitiativeId);
+            results.Add(new("project", project.Id, project.Name, ClosureStatus(path[^1]), path));
+        }
+        foreach (var activity in activities.Where(item => Matches(item.Title)).OrderBy(item => item.Id))
+        {
+            var segment = new PlanningPathSegmentDto("activity", activity.Id, activity.Title);
+            PlanningPathSegmentDto[] path = activity.ProjectId is int parentId && projects.TryGetValue(parentId, out var project)
+                ? [.. ProjectPath(project.Id, project.Name, project.InitiativeId), segment]
+                : [segment];
+            results.Add(new(segment.Kind, segment.Id, segment.Name, activity.Status.ToString(), path));
+        }
+        return results;
     }
 
     public async Task<PlanningItemDto> GetAsync(ClaimsPrincipal actor, string kind, int id)
@@ -215,7 +276,7 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
     }
 
     // All standalone routes share errors with grouped routes. Kept local to this API extension.
-    public async Task<IResult> ResultAsync(Func<Task<PlanningItemDto>> action, int status = 200)
+    public async Task<IResult> ResultAsync<T>(Func<Task<T>> action, int status = 200)
     {
         try { return Results.Json(await action(), statusCode: status); }
         catch (PlanningUnavailableException) { return Results.Json(new { error = "item_unavailable" }, statusCode: 404); }
@@ -235,7 +296,11 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         if (!access.Enabled) throw new UnauthorizedAccessException();
         return access;
     }
-    private async Task ActiveAsync(ProjectManagerDbContext db) { if (!await db.People.AnyAsync(x => x.Id == connector.PersonId && x.IsActive)) throw new UnauthorizedAccessException(); }
+    private async Task ActiveAsync(ProjectManagerDbContext db, CancellationToken cancellationToken = default)
+    {
+        if (!await db.People.AnyAsync(x => x.Id == connector.PersonId && x.IsActive, cancellationToken))
+            throw new UnauthorizedAccessException();
+    }
     private static void ValidateName(string? value) { if (string.IsNullOrWhiteSpace(value) || value.Length > 200) throw new ArgumentException("Nombre inválido."); }
     private static void RequireParent(Graph graph, string kind, int? parent)
     {

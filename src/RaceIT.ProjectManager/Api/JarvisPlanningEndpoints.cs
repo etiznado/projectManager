@@ -23,6 +23,9 @@ public static class JarvisPlanningEndpoints
 
     public static IEndpointRouteBuilder MapJarvisPlanning(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapGet(Prefix + "/search", async (string? q, ClaimsPrincipal user, JarvisPlanningService service, CancellationToken cancellationToken) =>
+            await service.ResultAsync(() => service.SearchAsync(user, q, cancellationToken))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+
         foreach (var (collection, kind) in new[] { ("initiatives", "initiative"), ("projects", "project"), ("activities", "activity") })
         {
             var group = endpoints.MapGroup($"{Prefix}/{collection}").RequireAuthorization(JarvisConnectorAccess.Scheme);
