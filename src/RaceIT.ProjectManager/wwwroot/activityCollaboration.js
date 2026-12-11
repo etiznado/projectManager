@@ -1,4 +1,5 @@
 const dropHandlers = new WeakMap();
+const viewerHandlers = new WeakMap();
 
 export function attachDrop(panel) {
     const popup = panel.closest('[role="dialog"]');
@@ -39,25 +40,60 @@ export function detachDrop(panel) {
 export function showPhoto(dialog) {
     if (!dialog?.isConnected || dialog.closest("[hidden]")) return false;
     if (dialog.open) return true;
+
     const dismiss = () => dialog.querySelector(".modal-close")?.click();
-    dialog.oncancel = (event) => {
+    const onCancel = (event) => {
         event.preventDefault();
         dismiss();
     };
-    dialog.onclick = (event) => {
+    const onClick = (event) => {
         if (event.target !== dialog) return;
         const rect = dialog.getBoundingClientRect();
         if (event.clientX < rect.left || event.clientX > rect.right ||
             event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
     };
+    let swipe = null;
+    const onPointerDown = (event) => {
+        if (event.pointerType !== "touch") return;
+        swipe = event.isPrimary && event.target.matches(".activity-viewer-image")
+            ? { id: event.pointerId, x: event.clientX, y: event.clientY }
+            : null;
+    };
+    const onPointerUp = (event) => {
+        if (swipe?.id !== event.pointerId) return;
+        const deltaX = event.clientX - swipe.x;
+        const deltaY = event.clientY - swipe.y;
+        swipe = null;
+        if (Math.abs(deltaX) < 48 || Math.abs(deltaX) < 1.3 * Math.abs(deltaY)) return;
+
+        const direction = deltaX < 0 ? "next" : "previous";
+        const button = dialog.querySelector(`[data-photo-nav="${direction}"]`);
+        if (button?.getAttribute("aria-disabled") === "false") button.click();
+    };
+    const cancelSwipe = (event) => {
+        if (swipe?.id === event.pointerId) swipe = null;
+    };
+
     dialog.showModal();
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    dialog.addEventListener("cancel", onCancel, options);
+    dialog.addEventListener("click", onClick, options);
+    dialog.addEventListener("pointerdown", onPointerDown, options);
+    dialog.addEventListener("pointerup", onPointerUp, options);
+    dialog.addEventListener("pointercancel", cancelSwipe, options);
+    dialog.addEventListener("lostpointercapture", cancelSwipe, options);
+    viewerHandlers.set(dialog, controller);
     return true;
 }
 
-export function closePhoto(dialog) {
-    dialog.close();
+export function detachViewer(dialog) {
+    viewerHandlers.get(dialog)?.abort();
+    viewerHandlers.delete(dialog);
 }
 
-export function focusSource(id) {
-    document.getElementById(id)?.focus();
+export function closePhoto(dialog, sourceId) {
+    detachViewer(dialog);
+    dialog?.close();
+    document.getElementById(sourceId)?.focus();
 }

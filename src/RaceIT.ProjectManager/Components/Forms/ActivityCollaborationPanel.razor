@@ -102,7 +102,21 @@
         @if (openedPhoto is not null)
         {
             <button type="button" class="modal-close" aria-label="Cerrar foto" autofocus @onclick="CloseViewerAsync">✕</button>
-            <img src="@ImageSource(openedPhoto)" alt="Foto de la actividad" />
+            <img class="activity-viewer-image" src="@ImageSource(openedPhoto)" alt="Foto de la actividad" draggable="false" />
+            @if (data?.Photos.Count > 1)
+            {
+                <div class="photo-viewer-controls">
+                    <button type="button" class="secondary" data-photo-nav="previous" aria-label="Anterior"
+                            aria-disabled="@NavigationDisabled(-1)" @onclick="() => NavigatePhotoAsync(-1)">←</button>
+                    <span role="status">@(photoIndex + 1) / @data.Photos.Count</span>
+                    <button type="button" class="secondary" data-photo-nav="next" aria-label="Siguiente"
+                            aria-disabled="@NavigationDisabled(1)" @onclick="() => NavigatePhotoAsync(1)">→</button>
+                </div>
+            }
+            @if (viewerError is not null)
+            {
+                <p class="photo-viewer-error" role="alert">@viewerError</p>
+            }
         }
     </dialog>
 </div>
@@ -118,8 +132,13 @@
     private ElementReference viewer;
     private IJSObjectReference? module;
     private byte[]? openedPhoto;
-    private int? selectedPhotoId;
+    private int? sourcePhotoId;
+    private int photoIndex;
+    private int viewerVersion;
     private bool showViewer;
+    private bool navigatingPhoto;
+    private bool closingViewer;
+    private string? viewerError;
     private bool busy;
     private bool disposed;
     private string? error;
@@ -143,10 +162,10 @@
         if (showViewer && module is not null && !disposed)
         {
             showViewer = false;
-            if (!await module.InvokeAsync<bool>("showPhoto", viewer) && !disposed)
+            var version = viewerVersion;
+            if (!await module.InvokeAsync<bool>("showPhoto", viewer) && IsCurrentViewer(version))
             {
-                openedPhoto = null;
-                selectedPhotoId = null;
+                ClearViewer();
                 StateHasChanged();
             }
         }
@@ -215,18 +234,84 @@
 
     private Task OpenPhotoAsync(int id) => ExecuteAsync(async () =>
     {
-        openedPhoto = await Collaboration.GetPhotoAsync(ActivityId, id, Lifetime);
-        selectedPhotoId = id;
+        if (closingViewer || openedPhoto is not null || data is null) return;
+
+        var index = 0;
+        while (index < data.Photos.Count && data.Photos[index].Id != id) index++;
+        if (index == data.Photos.Count) return;
+
+        var image = await Collaboration.GetPhotoAsync(ActivityId, id, Lifetime);
+        if (disposed) return;
+
+        viewerVersion++;
+        openedPhoto = image;
+        sourcePhotoId = id;
+        photoIndex = index;
         showViewer = true;
     });
 
+    private bool CanNavigateTo(int index) => !disposed && !closingViewer && !navigatingPhoto &&
+        openedPhoto is not null && data is not null && index >= 0 && index < data.Photos.Count;
+
+    private string NavigationDisabled(int direction) => CanNavigateTo(photoIndex + direction) ? "false" : "true";
+
+    private bool IsCurrentViewer(int version) => !disposed && sourcePhotoId is not null && viewerVersion == version;
+
+    private async Task NavigatePhotoAsync(int direction)
+    {
+        var target = photoIndex + direction;
+        if (!CanNavigateTo(target)) return;
+
+        navigatingPhoto = true;
+        viewerError = null;
+        var version = viewerVersion;
+        var id = data!.Photos[target].Id;
+        try
+        {
+            var image = await Collaboration.GetPhotoAsync(ActivityId, id, Lifetime);
+            if (IsCurrentViewer(version))
+            {
+                openedPhoto = image;
+                photoIndex = target;
+            }
+        }
+        catch (OperationCanceledException) when (!IsCurrentViewer(version)) { }
+        catch (Exception exception)
+        {
+            if (IsCurrentViewer(version))
+            {
+                Logger.LogWarning(exception, "No se pudo mostrar la foto {PhotoId} de la actividad {ActivityId}", id, ActivityId);
+                viewerError = "No se pudo mostrar la foto. Inténtalo de nuevo.";
+            }
+        }
+        finally
+        {
+            if (IsCurrentViewer(version)) navigatingPhoto = false;
+        }
+    }
+
     private async Task CloseViewerAsync()
     {
-        if (module is not null) await module.InvokeVoidAsync("closePhoto", viewer);
+        if (closingViewer || sourcePhotoId is not int id) return;
+
+        closingViewer = true;
+        ClearViewer();
+        try
+        {
+            if (module is not null) await module.InvokeVoidAsync("closePhoto", viewer, PhotoButtonId(id));
+        }
+        catch (JSDisconnectedException) { }
+        finally { closingViewer = false; }
+    }
+
+    private void ClearViewer()
+    {
+        viewerVersion++;
+        sourcePhotoId = null;
         openedPhoto = null;
-        if (selectedPhotoId is int id && module is not null)
-            await module.InvokeVoidAsync("focusSource", PhotoButtonId(id));
-        selectedPhotoId = null;
+        showViewer = false;
+        navigatingPhoto = false;
+        viewerError = null;
     }
 
     private async Task ExecuteAsync(Func<Task> action)
@@ -262,12 +347,14 @@
     public async ValueTask DisposeAsync()
     {
         disposed = true;
+        ClearViewer();
         await lifetime.CancelAsync();
         if (module is not null)
         {
             try
             {
                 await module.InvokeVoidAsync("detachDrop", panel);
+                await module.InvokeVoidAsync("detachViewer", viewer);
                 await module.DisposeAsync();
             }
             catch (JSDisconnectedException) { }

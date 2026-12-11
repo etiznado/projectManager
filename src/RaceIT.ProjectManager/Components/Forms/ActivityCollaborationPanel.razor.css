@@ -162,11 +162,41 @@
     background: rgb(0 0 0 / .7);
 }
 
-.activity-photo-viewer img {
+.activity-viewer-image {
     display: block;
     max-width: 100%;
     max-height: calc(92vh - 1.3rem);
+    margin-inline: auto;
     object-fit: contain;
+    touch-action: pan-y pinch-zoom;
+}
+
+.activity-photo-viewer:has(.photo-viewer-controls) .activity-viewer-image {
+    max-height: calc(92vh - 4.75rem);
+}
+
+.photo-viewer-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .6rem;
+    padding-top: .45rem;
+}
+
+.photo-viewer-controls button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: .2rem .45rem;
+}
+
+.photo-viewer-controls button[aria-disabled="true"] {
+    opacity: .45;
+    cursor: default;
+}
+
+.photo-viewer-error {
+    margin: .4rem 0 0;
+    text-align: center;
 }
 
 .activity-photo-viewer .modal-close {
