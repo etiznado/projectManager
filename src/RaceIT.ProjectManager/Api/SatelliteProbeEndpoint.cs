@@ -52,8 +52,8 @@ internal static class SatelliteProbeEndpoint
         }
 
         var buffer = new byte[MaximumBodyBytes + 1];
-        var count = await request.Body.ReadAtLeastAsync(buffer, buffer.Length, throwIfEndOfStream: false,
-            cancellationToken: context.RequestAborted);
+        var count = await request.Body.ReadAtLeastAsync(buffer, buffer.Length, false,
+            context.RequestAborted);
         if (count > MaximumBodyBytes)
         {
             context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
