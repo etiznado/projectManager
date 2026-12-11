@@ -57,7 +57,7 @@ La forma de planear es independiente del rol y usa los mismos proyectos, activid
 
 ## Mi semana
 
-Un administrador puede elegir su propia cuenta o consultar la planificación semanal de un usuario activo sin rol Administrador. La consulta de otra cuenta es de solo lectura y conserva el usuario al cambiar de semana. Volver a la semana propia recupera las acciones habituales de edición.
+Un administrador puede elegir su propia cuenta o consultar la planificación semanal de un usuario activo sin rol Administrador. La planificación de otra cuenta es de solo lectura y la vista conserva el usuario al cambiar de semana. El administrador puede colaborar en las actividades visibles de esa cuenta desde el detalle. Volver a la semana propia recupera las acciones habituales de edición.
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
 
@@ -81,6 +81,12 @@ En **Configuración de usuario**, cada administrador puede guardar qué semana s
 - Un bloque puede continuar al siguiente día laboral sin sumar la noche como trabajo.
 - Reordenar cambia el plan, no inicia trabajo ni modifica el tiempo registrado.
 - Una actividad puede tener varios bloques: por ejemplo, 5 h de una actividad de 15 h, otra actividad en medio y las 10 h restantes después. Mi semana muestra una sola fila por actividad, con todos sus bloques en sus posiciones temporales y el título una sola vez. Si coinciden en el mismo espacio, las barras se separan dentro de esa fila. Cada barra abre su bloque; cuando hay varios, el modal permite identificar y quitar uno sin afectar los demás.
+
+### Comentarios y fotos
+
+El detalle de actividad muestra el título, estado y descripción encima de las pestañas. «Comentarios y fotos» abre primero. Los comentarios muestran autor y fecha, y el autor puede editar sus propios comentarios y borrar las fotos que subió. Un administrador puede además editar comentarios y borrar fotos de otras personas. «Plan y horas» conserva los controles de planificación y trabajo que correspondan al contexto elegido.
+
+Los controles de carga están encima de los comentarios y permanecen visibles al desplazar cuando hay espacio. «Tomar foto» solicita la cámara del dispositivo compatible. «Elegir fotos» abre la galería o los archivos. También puedes arrastrar fotos al detalle. Las miniaturas permanecen debajo de los comentarios. Se aceptan JPEG, PNG, GIF y WebP de hasta 12 MB y 36 megapíxeles por archivo. Las imágenes se guardan en WebP y su lado mayor se reduce a 1,200 píxeles cuando supera ese tamaño, conservando la proporción. Selecciona una miniatura para abrir la foto ampliada. En el visor, usa Anterior o Siguiente, o desliza horizontalmente la foto para recorrer las miniaturas en su orden.
 
 ### Repartir una actividad entre días
 

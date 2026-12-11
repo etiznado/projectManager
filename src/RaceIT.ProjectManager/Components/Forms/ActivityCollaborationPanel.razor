@@ -1,0 +1,380 @@
+@using System.Globalization
+@implements IAsyncDisposable
+@inject ActivityCollaborationService Collaboration
+@inject IJSRuntime JS
+@inject ILogger<ActivityCollaborationPanel> Logger
+
+<div class="activity-collaboration" @ref="panel">
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    @if (data is null)
+    {
+        @if (error is null) { <p role="status">Cargando comentarios y fotos…</p> }
+    }
+    else
+    {
+        <div class="photo-upload-actions">
+            <label class="photo-upload-action" for="activity-camera-input">
+                Tomar foto
+                <InputFile id="activity-camera-input" OnChange="UploadAsync" accept="image/*"
+                           capture="environment" disabled="@busy" />
+            </label>
+            <label class="photo-upload-action" for="activity-photo-input">
+                Elegir fotos
+                <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
+                           multiple disabled="@busy" />
+            </label>
+            <p class="muted" role="status">
+                @if (uploadingPhotos)
+                {
+                    <progress aria-hidden="true"></progress>
+                    <span>Subiendo fotos…</span>
+                }
+                else
+                {
+                    <span>También puedes arrastrar fotos a esta ventana.</span>
+                }
+            </p>
+        </div>
+
+        <form class="comment-form" @onsubmit="AddCommentAsync" @onsubmit:preventDefault>
+            <label for="activity-new-comment">Comentario</label>
+            <textarea id="activity-new-comment" @bind="newComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="3"></textarea>
+            <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(newComment))">Agregar comentario</button>
+        </form>
+
+        @if (data.Comments.Count > 0)
+        {
+            <ul class="activity-comments" aria-label="Comentarios">
+                @foreach (var comment in data.Comments)
+                {
+                    <li @key="comment.Id">
+                        <span class="comment-avatar" aria-hidden="true">@Initials(comment.Author)</span>
+                        <div class="comment-content">
+                            <div class="comment-meta">
+                                <strong>@comment.Author</strong>
+                                <time datetime="@Utc(comment.CreatedAtUtc).ToString("O")">@LocalDate(comment.CreatedAtUtc)</time>
+                            </div>
+                            @if (editingId == comment.Id)
+                            {
+                                <form class="comment-form" @onsubmit="SaveCommentAsync" @onsubmit:preventDefault>
+                                    <label for="activity-edit-comment">Editar comentario</label>
+                                    <textarea id="activity-edit-comment" @bind="editComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="3"></textarea>
+                                    <div class="form-actions">
+                                        <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(editComment))">Guardar</button>
+                                        <button type="button" class="secondary" disabled="@busy" @onclick="() => editingId = null">Cancelar</button>
+                                    </div>
+                                </form>
+                            }
+                            else
+                            {
+                                <p class="comment-text">@comment.Body</p>
+                                @if (comment.CanEdit)
+                                {
+                                    <button type="button" class="secondary" disabled="@busy" @onclick="() => StartEdit(comment)">Editar</button>
+                                }
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+
+        <div class="activity-photos">
+            <h3>Fotos</h3>
+            @if (data.Photos.Count > 0)
+            {
+                <ul class="photo-grid" aria-label="Fotos de la actividad">
+                    @foreach (var photo in data.Photos)
+                    {
+                        <li @key="photo.Id">
+                            <button type="button" class="secondary photo-thumbnail" id="@PhotoButtonId(photo.Id)"
+                                    aria-label="@($"Ampliar foto de {photo.Uploader}")" disabled="@busy"
+                                    @onclick="() => OpenPhotoAsync(photo.Id)">
+                                <img src="@ImageSource(photo.Thumbnail)" alt="" loading="lazy" />
+                            </button>
+                            <span class="photo-author">@photo.Uploader</span>
+                            @if (photo.CanDelete)
+                            {
+                                <button type="button" class="secondary" disabled="@busy" @onclick="() => DeletePhotoAsync(photo.Id)">Borrar foto</button>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+
+    <dialog class="activity-photo-viewer" aria-label="Foto ampliada" @ref="viewer"
+            @onclick:stopPropagation @onkeydown:stopPropagation>
+        @if (openedPhoto is not null)
+        {
+            <button type="button" class="modal-close" aria-label="Cerrar foto" autofocus @onclick="CloseViewerAsync">✕</button>
+            <img class="activity-viewer-image" src="@ImageSource(openedPhoto)" alt="Foto de la actividad" draggable="false" />
+            @if (data?.Photos.Count > 1)
+            {
+                <div class="photo-viewer-controls">
+                    <button type="button" class="secondary" data-photo-nav="previous" aria-label="Anterior"
+                            aria-disabled="@NavigationDisabled(-1)" @onclick="() => NavigatePhotoAsync(-1)">←</button>
+                    <span role="status">@(photoIndex + 1) / @data.Photos.Count</span>
+                    <button type="button" class="secondary" data-photo-nav="next" aria-label="Siguiente"
+                            aria-disabled="@NavigationDisabled(1)" @onclick="() => NavigatePhotoAsync(1)">→</button>
+                </div>
+            }
+            @if (viewerError is not null)
+            {
+                <p class="photo-viewer-error" role="alert">@viewerError</p>
+            }
+        }
+    </dialog>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int ActivityId { get; set; }
+
+    private const int MaxPhotosPerSelection = 6;
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationToken Lifetime => lifetime.Token;
+    private ActivityCollaborationService.Detail? data;
+    private ElementReference panel;
+    private ElementReference viewer;
+    private IJSObjectReference? module;
+    private byte[]? openedPhoto;
+    private int? sourcePhotoId;
+    private int photoIndex;
+    private int viewerVersion;
+    private bool showViewer;
+    private bool navigatingPhoto;
+    private bool closingViewer;
+    private string? viewerError;
+    private bool busy;
+    private bool uploadingPhotos;
+    private bool disposed;
+    private string? error;
+    private string newComment = "";
+    private string editComment = "";
+    private int? editingId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ExecuteAsync(RefreshAsync);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./activityCollaboration.js");
+            if (disposed) { await module.DisposeAsync(); return; }
+            await module.InvokeVoidAsync("attachDrop", panel);
+        }
+        if (showViewer && module is not null && !disposed)
+        {
+            showViewer = false;
+            var version = viewerVersion;
+            if (!await module.InvokeAsync<bool>("showPhoto", viewer) && IsCurrentViewer(version))
+            {
+                ClearViewer();
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task RefreshAsync() => data = await Collaboration.GetAsync(ActivityId, Lifetime);
+
+    private Task AddCommentAsync() => ExecuteAsync(async () =>
+    {
+        await Collaboration.AddCommentAsync(ActivityId, newComment, Lifetime);
+        newComment = "";
+        await RefreshAsync();
+    });
+
+    private void StartEdit(ActivityCollaborationService.Comment comment)
+    {
+        editingId = comment.Id;
+        editComment = comment.Body;
+    }
+
+    private Task SaveCommentAsync() => ExecuteAsync(async () =>
+    {
+        if (editingId is not int id) return;
+        await Collaboration.EditCommentAsync(ActivityId, id, editComment, Lifetime);
+        editingId = null;
+        await RefreshAsync();
+    });
+
+    private Task DeletePhotoAsync(int id) => ExecuteAsync(async () =>
+    {
+        await Collaboration.DeletePhotoAsync(ActivityId, id, Lifetime);
+        await RefreshAsync();
+    });
+
+    private Task UploadAsync(InputFileChangeEventArgs args) =>
+        args.FileCount == 0 ? Task.CompletedTask : ExecuteAsync(() => UploadSelectionAsync(args), showUploadStatus: true);
+
+    private async Task UploadSelectionAsync(InputFileChangeEventArgs args)
+    {
+        if (args.FileCount > MaxPhotosPerSelection)
+            throw new ArgumentException($"Selecciona hasta {MaxPhotosPerSelection} fotos a la vez.");
+
+        var failures = new List<string>();
+        foreach (var file in args.GetMultipleFiles(MaxPhotosPerSelection))
+        {
+            try
+            {
+                if (file.Size > ActivityPhotoProcessor.MaxUploadBytes)
+                    throw new ArgumentException("Selecciona una imagen de hasta 12 MB.");
+
+                await using var input = file.OpenReadStream(ActivityPhotoProcessor.MaxUploadBytes, Lifetime);
+                using var buffer = new MemoryStream();
+                await input.CopyToAsync(buffer, Lifetime);
+                await Collaboration.AddPhotoAsync(ActivityId, buffer.ToArray(), Lifetime);
+            }
+            catch (Exception exception) when (exception is ArgumentException or IOException)
+            {
+                failures.Add(file.Name);
+            }
+        }
+
+        await RefreshAsync();
+        if (failures.Count > 0)
+            error = $"No se pudieron añadir estas fotos: {string.Join(", ", failures)}. Usa JPEG, PNG, GIF o WebP de hasta 12 MB y 36 megapíxeles.";
+    }
+
+    private Task OpenPhotoAsync(int id) => ExecuteAsync(async () =>
+    {
+        if (closingViewer || openedPhoto is not null || data is null) return;
+
+        var index = 0;
+        while (index < data.Photos.Count && data.Photos[index].Id != id) index++;
+        if (index == data.Photos.Count) return;
+
+        var image = await Collaboration.GetPhotoAsync(ActivityId, id, Lifetime);
+        if (disposed) return;
+
+        viewerVersion++;
+        openedPhoto = image;
+        sourcePhotoId = id;
+        photoIndex = index;
+        showViewer = true;
+    });
+
+    private bool CanNavigateTo(int index) => !disposed && !closingViewer && !navigatingPhoto &&
+        openedPhoto is not null && data is not null && index >= 0 && index < data.Photos.Count;
+
+    private string NavigationDisabled(int direction) => CanNavigateTo(photoIndex + direction) ? "false" : "true";
+
+    private bool IsCurrentViewer(int version) => !disposed && sourcePhotoId is not null && viewerVersion == version;
+
+    private async Task NavigatePhotoAsync(int direction)
+    {
+        var target = photoIndex + direction;
+        if (!CanNavigateTo(target)) return;
+
+        navigatingPhoto = true;
+        viewerError = null;
+        var version = viewerVersion;
+        var id = data!.Photos[target].Id;
+        try
+        {
+            var image = await Collaboration.GetPhotoAsync(ActivityId, id, Lifetime);
+            if (IsCurrentViewer(version))
+            {
+                openedPhoto = image;
+                photoIndex = target;
+            }
+        }
+        catch (OperationCanceledException) when (!IsCurrentViewer(version)) { }
+        catch (Exception exception)
+        {
+            if (IsCurrentViewer(version))
+            {
+                Logger.LogWarning(exception, "No se pudo mostrar la foto {PhotoId} de la actividad {ActivityId}", id, ActivityId);
+                viewerError = "No se pudo mostrar la foto. Inténtalo de nuevo.";
+            }
+        }
+        finally
+        {
+            if (IsCurrentViewer(version)) navigatingPhoto = false;
+        }
+    }
+
+    private async Task CloseViewerAsync()
+    {
+        if (closingViewer || sourcePhotoId is not int id) return;
+
+        closingViewer = true;
+        ClearViewer();
+        try
+        {
+            if (module is not null) await module.InvokeVoidAsync("closePhoto", viewer, PhotoButtonId(id));
+        }
+        catch (JSDisconnectedException) { }
+        finally { closingViewer = false; }
+    }
+
+    private void ClearViewer()
+    {
+        viewerVersion++;
+        sourcePhotoId = null;
+        openedPhoto = null;
+        showViewer = false;
+        navigatingPhoto = false;
+        viewerError = null;
+    }
+
+    private async Task ExecuteAsync(Func<Task> action, bool showUploadStatus = false)
+    {
+        if (busy || disposed) return;
+        busy = true;
+        uploadingPhotos = showUploadStatus;
+        error = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (disposed) { }
+        catch (Exception exception) when (exception is ArgumentException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (!disposed) error = exception.Message;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Error al gestionar la colaboración de la actividad {ActivityId}", ActivityId);
+            if (!disposed) error = "No se pudo completar la operación. Inténtalo de nuevo.";
+        }
+        finally
+        {
+            uploadingPhotos = false;
+            busy = false;
+        }
+    }
+
+    private static string PhotoButtonId(int id) => $"activity-photo-{id}";
+    private static string ImageSource(byte[] bytes) => $"data:image/webp;base64,{Convert.ToBase64String(bytes)}";
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    private static readonly TimeZoneInfo DisplayZone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+    private static readonly CultureInfo Spanish = CultureInfo.GetCultureInfo("es-MX");
+
+    private static string LocalDate(DateTime value) => TimeZoneInfo.ConvertTimeFromUtc(Utc(value), DisplayZone).ToString("g", Spanish);
+
+    private static string Initials(string name) => string.Concat(name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Take(2).Select(part => StringInfo.GetNextTextElement(part).ToUpper(Spanish)));
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        ClearViewer();
+        await lifetime.CancelAsync();
+        if (module is not null)
+        {
+            try
+            {
+                await module.InvokeVoidAsync("detachDrop", panel);
+                await module.InvokeVoidAsync("detachViewer", viewer);
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+        }
+        lifetime.Dispose();
+    }
+}

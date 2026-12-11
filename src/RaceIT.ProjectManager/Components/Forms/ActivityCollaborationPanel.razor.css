@@ -1,0 +1,213 @@
+.photo-upload-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem;
+    padding: .55rem .15rem;
+    margin-bottom: .7rem;
+    border-bottom: 1px solid var(--panel-border);
+    background: var(--panel);
+}
+
+.photo-upload-actions p {
+    flex: 0 0 100%;
+    margin: 0;
+}
+
+.photo-upload-actions progress {
+    inline-size: 2.5rem;
+    margin-inline-end: .35rem;
+    vertical-align: middle;
+}
+
+.photo-upload-action {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    margin: 0;
+    padding: .4rem .65rem;
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.photo-upload-action:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.photo-upload-action:has(input:disabled) {
+    opacity: .6;
+    cursor: default;
+}
+
+.photo-upload-action ::deep input[type="file"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+}
+
+@media (min-height: 34rem) {
+    .photo-upload-actions {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+    }
+
+    .activity-collaboration :is(textarea, button) {
+        scroll-margin-block-start: 9rem;
+    }
+}
+
+.comment-form {
+    display: grid;
+    justify-items: start;
+    gap: .55rem;
+}
+
+.comment-form textarea {
+    width: 100%;
+    resize: vertical;
+}
+
+.activity-comments,
+.photo-grid {
+    list-style: none;
+    padding: 0;
+    margin: 1rem 0;
+}
+
+.activity-comments li {
+    display: flex;
+    gap: .7rem;
+    align-items: flex-start;
+    padding: .7rem 0;
+}
+
+.comment-avatar {
+    border-radius: 50%;
+    flex: 0 0 2rem;
+    height: 2rem;
+    display: grid;
+    place-items: center;
+    background: var(--panel, Canvas);
+    border: 1px solid currentColor;
+    font-weight: 700;
+}
+
+.comment-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.comment-meta {
+    display: flex;
+    gap: .7rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+}
+
+.comment-meta time,
+.photo-author {
+    font-size: .85rem;
+}
+
+.comment-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: .4rem 0;
+}
+
+.activity-photos {
+    margin-top: 1rem;
+}
+
+.photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+    gap: .8rem;
+}
+
+.photo-grid li {
+    display: grid;
+    gap: .35rem;
+    justify-items: start;
+}
+
+.photo-thumbnail {
+    width: 100%;
+    padding: 0;
+}
+
+.photo-thumbnail img {
+    display: block;
+    width: 100%;
+    height: 6rem;
+    object-fit: contain;
+}
+
+.activity-photo-viewer {
+    position: fixed;
+    max-width: min(92vw, 78rem);
+    max-height: 92vh;
+    padding: .65rem;
+    border: 0;
+    border-radius: .65rem;
+    color: inherit;
+    background: var(--panel, Canvas);
+}
+
+.activity-photo-viewer::backdrop {
+    background: rgb(0 0 0 / .7);
+}
+
+.activity-viewer-image {
+    display: block;
+    max-width: 100%;
+    max-height: calc(92vh - 1.3rem);
+    margin-inline: auto;
+    object-fit: contain;
+    touch-action: pan-y pinch-zoom;
+}
+
+.activity-photo-viewer:has(.photo-viewer-controls) .activity-viewer-image {
+    max-height: calc(92vh - 4.75rem);
+}
+
+.photo-viewer-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .6rem;
+    padding-top: .45rem;
+}
+
+.photo-viewer-controls button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: .2rem .45rem;
+}
+
+.photo-viewer-controls button[aria-disabled="true"] {
+    opacity: .45;
+    cursor: default;
+}
+
+.photo-viewer-error {
+    margin: .4rem 0 0;
+    text-align: center;
+}
+
+.activity-photo-viewer .modal-close {
+    position: absolute;
+    inset: .9rem .9rem auto auto;
+    color: CanvasText;
+    background: Canvas;
+}

@@ -15,6 +15,8 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     public DbSet<InitiativeExpansion> InitiativeExpansions => Set<InitiativeExpansion>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<Activity> Activities => Set<Activity>();
+    public DbSet<ActivityComment> ActivityComments => Set<ActivityComment>();
+    public DbSet<ActivityPhoto> ActivityPhotos => Set<ActivityPhoto>();
     public DbSet<ActivityDependency> ActivityDependencies => Set<ActivityDependency>();
     public DbSet<WeeklyPlan> WeeklyPlans => Set<WeeklyPlan>();
     public DbSet<PlanBlock> PlanBlocks => Set<PlanBlock>();
@@ -69,6 +71,20 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<JarvisPlanningState>().Property(x => x.Revision).IsConcurrencyToken();
         model.Entity<JarvisPlanningChange>().HasIndex(x => new { x.EntityKind, x.EntityId, x.Revision }).IsUnique();
         model.Entity<JarvisPlanningChange>().HasIndex(x => x.ApprovalId).IsUnique().HasFilter("[ApprovalId] IS NOT NULL");
+        model.Entity<ActivityComment>(entity =>
+        {
+            entity.HasIndex(x => new { x.ActivityId, x.Id });
+            entity.HasOne<Activity>().WithMany().HasForeignKey(x => x.ActivityId);
+            entity.HasOne(x => x.Author).WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.NoAction);
+        });
+        model.Entity<ActivityPhoto>(entity =>
+        {
+            entity.HasIndex(x => new { x.ActivityId, x.Id });
+            entity.HasOne<Activity>().WithMany().HasForeignKey(x => x.ActivityId);
+            entity.HasOne(x => x.Uploader).WithMany().HasForeignKey(x => x.UploaderId).OnDelete(DeleteBehavior.NoAction);
+            entity.ToTable(t => t.HasCheckConstraint("CK_ActivityPhotos_Dimensions",
+                "[Width] BETWEEN 1 AND 1200 AND [Height] BETWEEN 1 AND 1200"));
+        });
         model.Entity<ActivityDependency>().HasKey(x => new { x.PredecessorId, x.SuccessorId });
         model.Entity<ActivityDependency>()
             .HasOne(x => x.Predecessor).WithMany(a => a.Outgoing).HasForeignKey(x => x.PredecessorId);
@@ -183,6 +199,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<GoogleIdentityLink>().Property(x => x.Subject).HasMaxLength(255);
         model.Entity<GoogleInvitation>().Property(x => x.ExpectedEmail).HasMaxLength(320);
         model.Entity<GoogleInvitation>().Property(x => x.ExpectedSubject).HasMaxLength(255);
+        model.Entity<ActivityComment>().Property(x => x.Body).HasMaxLength(ActivityComment.MaxBodyLength);
         model.Entity<OpenFrontComment>().Property(x => x.Body).HasMaxLength(OpenFrontComment.MaxBodyLength);
         model.Entity<OpenFront>().Property(x => x.LastAdvance).HasMaxLength(2000);
         model.Entity<OpenFront>().Property(x => x.NextStep).HasMaxLength(2000);

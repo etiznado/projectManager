@@ -1,0 +1,46 @@
+<div class="activity-detail-tabs" role="tablist" aria-label="Detalle de actividad">
+    <button @ref="commentsTab" id="activity-collaboration-tab" type="button" role="tab" class="secondary"
+            aria-controls="activity-collaboration-panel" aria-selected="@Aria(!showWork)" tabindex="@(showWork ? -1 : 0)"
+            @onclick="() => showWork = false" @onkeydown="HandleTabKeyAsync">Comentarios y fotos</button>
+    <button @ref="workTab" id="activity-work-tab" type="button" role="tab" class="secondary"
+            aria-controls="activity-work-panel" aria-selected="@Aria(showWork)" tabindex="@(showWork ? 0 : -1)"
+            @onclick="() => showWork = true" @onkeydown="HandleTabKeyAsync">Plan y horas</button>
+</div>
+<div id="activity-collaboration-panel" role="tabpanel" aria-labelledby="activity-collaboration-tab" hidden="@showWork">
+    <ActivityCollaborationPanel @key="ActivityId" ActivityId="ActivityId" />
+</div>
+<div id="activity-work-panel" role="tabpanel" aria-labelledby="activity-work-tab" hidden="@(!showWork)" tabindex="0">
+    @ChildContent
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int ActivityId { get; set; }
+    [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = default!;
+
+    private bool showWork;
+    private ElementReference commentsTab;
+    private ElementReference workTab;
+
+    private async Task HandleTabKeyAsync(KeyboardEventArgs args)
+    {
+        switch (args.Key)
+        {
+            case "ArrowLeft":
+            case "ArrowRight":
+                showWork = !showWork;
+                break;
+            case "Home":
+                showWork = false;
+                break;
+            case "End":
+                showWork = true;
+                break;
+            default:
+                return;
+        }
+
+        await (showWork ? workTab : commentsTab).FocusAsync();
+    }
+
+    private static string Aria(bool selected) => selected ? "true" : "false";
+}

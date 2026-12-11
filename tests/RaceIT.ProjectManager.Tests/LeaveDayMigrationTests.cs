@@ -2,7 +2,6 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using RaceIT.ProjectManager.Data;
@@ -31,10 +30,7 @@ public sealed class LeaveDayMigrationTests
         var differ = db.GetService<IMigrationsModelDiffer>();
         AssertDelta(differ.GetDifferences(previousTarget.GetRelationalModel(), target.GetRelationalModel()));
 
-        var currentModel = db.GetService<IDesignTimeModel>().Model;
-        var latestMigration = migrations.CreateMigration(migrations.Migrations.Last().Value, provider);
-        var latestTarget = initializer.Initialize(latestMigration.TargetModel, designTime: true);
-        Assert.Empty(differ.GetDifferences(latestTarget.GetRelationalModel(), currentModel.GetRelationalModel()));
+        // A migration designer describes its own branch; the combined model is compared with the snapshot.
         Assert.False(db.Database.HasPendingModelChanges());
 
         Assert.Collection(migration.DownOperations,

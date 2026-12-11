@@ -228,134 +228,137 @@
 
 @if (readOnlyDetail is { } foreignBlock)
 {
-    <div class="modal-backdrop" tabindex="-1" @ref="detailModal" @onkeydown="OnDetailKeyDown" @onclick="CloseDetail">
+    <div class="modal-backdrop" tabindex="-1" @ref="detailModal" @onkeydown="OnDetailKeyDown" @onclick="CloseDetailAsync">
         <section class="modal" role="dialog" aria-modal="true" aria-labelledby="planned-block-title" @onclick:stopPropagation>
             <div class="modal-head">
                 <h2 id="planned-block-title">@foreignBlock.Title</h2>
-                <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetail">✕</button>
+                <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
             </div>
             <div class="modal-body">
-                <p class="muted">@(foreignBlock.ProjectName ?? "Sin proyecto") · @Status(foreignBlock.Status)</p>
+                <p><span class="badge info">@Status(foreignBlock.Status)</span></p>
                 @if (!string.IsNullOrEmpty(foreignBlock.Description))
                 {
-                    <p>@foreignBlock.Description</p>
+                    <p class="work-description">@foreignBlock.Description</p>
                 }
-                @if (blocks.FirstOrDefault(b => b.BlockId == foreignBlock.BlockId) is { } block)
-                {
-                    <p>@BlockDescription(block) · @Format(foreignBlock.PlannedHours) planeadas</p>
-                }
+                <ActivityDetailTabs @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId">
+                    @if (blocks.FirstOrDefault(b => b.BlockId == foreignBlock.BlockId) is { } block)
+                    {
+                        <p>@BlockDescription(block) · @Format(foreignBlock.PlannedHours) planeadas</p>
+                    }
+                </ActivityDetailTabs>
             </div>
         </section>
     </div>
 }
 else if (!IsReadOnly && detail is not null)
 {
-    <div class="modal-backdrop" tabindex="-1" @ref="detailModal" @onkeydown="OnDetailKeyDown" @onclick="CloseDetail">
+    <div class="modal-backdrop" tabindex="-1" @ref="detailModal" @onkeydown="OnDetailKeyDown" @onclick="CloseDetailAsync">
         <section class="modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" @onclick:stopPropagation>
             <div class="modal-head">
                 <h2 id="detail-title">@detail.Activity.Title</h2>
-                <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetail">✕</button>
+                <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
             </div>
             <div class="modal-body">
                 @if (error is not null) { <p role="alert">@error</p> }
-                <p><span class="project-name">@(detail.Activity.Project?.Name ?? "Sin proyecto")</span> · <span class="badge info">@Status(detail.Activity.Status)</span></p>
+                <p><span class="badge info">@Status(detail.Activity.Status)</span></p>
                 @if (!string.IsNullOrEmpty(detail.Activity.Description))
                 {
                     <p class="work-description">@detail.Activity.Description</p>
                 }
-                <p class="muted">@Format(detail.Activity.CurrentEstimateHours) estimación · @Format(detail.RecordedHours) registradas · @Format(detail.RemainingHours) pendientes @if (detail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
+                <ActivityDetailTabs @key="detail.Activity.Id" ActivityId="detail.Activity.Id">
+                    <p class="muted">@Format(detail.Activity.CurrentEstimateHours) estimación · @Format(detail.RecordedHours) registradas · @Format(detail.RemainingHours) pendientes @if (detail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
 
-                <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
-                                   OtherWriteInProgress="() => !CanEditWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
+                    <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
+                                       OtherWriteInProgress="() => !CanEditWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
 
-                @if (DetailBlocks.Count > 1)
-                {
-                    <div class="planned-blocks">
-                        <h3>Bloques planeados esta semana</h3>
-                        <ul>
-                            @foreach (var plannedBlock in DetailBlocks)
+                    @if (DetailBlocks.Count > 1)
+                    {
+                        <div class="planned-blocks">
+                            <h3>Bloques planeados esta semana</h3>
+                            <ul>
+                                @foreach (var plannedBlock in DetailBlocks)
+                                {
+                                    <li @key="plannedBlock.BlockId">
+                                        <button type="button" class="secondary planned-block-select" aria-pressed="@(selectedBlockId == plannedBlock.BlockId ? "true" : "false")" disabled="@(removingDetailBlock || savingDrop)" @onclick="() => SelectAsync(plannedBlock.ActivityId, plannedBlock.BlockId)">@BlockDescription(plannedBlock) · @Format(plannedBlock.Hours)</button>
+                                        <button type="button" class="secondary" disabled="@(removingDetailBlock || savingDrop)" aria-label="@($"Quitar {BlockDescription(plannedBlock)} del plan")" @onclick="() => RemoveDetailBlockAsync(plannedBlock)">Quitar este bloque</button>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    }
+
+                    @if (detailBlockId is not null)
+                    {
+                        <div class="block-hours">
+                            <h3>Horas planeadas del bloque</h3>
+                            @if (blockHoursInput.MaxHours <= 0)
                             {
-                                <li @key="plannedBlock.BlockId">
-                                    <button type="button" class="secondary planned-block-select" aria-pressed="@(selectedBlockId == plannedBlock.BlockId ? "true" : "false")" disabled="@(removingDetailBlock || savingDrop)" @onclick="() => SelectAsync(plannedBlock.ActivityId, plannedBlock.BlockId)">@BlockDescription(plannedBlock) · @Format(plannedBlock.Hours)</button>
-                                    <button type="button" class="secondary" disabled="@(removingDetailBlock || savingDrop)" aria-label="@($"Quitar {BlockDescription(plannedBlock)} del plan")" @onclick="() => RemoveDetailBlockAsync(plannedBlock)">Quitar este bloque</button>
-                                </li>
+                                <p class="muted">Esta actividad no tiene horas pendientes para planear.</p>
                             }
-                        </ul>
-                    </div>
-                }
-
-                @if (detailBlockId is not null)
-                {
-                    <div class="block-hours">
-                        <h3>Horas planeadas del bloque</h3>
-                        @if (blockHoursInput.MaxHours <= 0)
-                        {
-                            <p class="muted">Esta actividad no tiene horas pendientes para planear.</p>
-                        }
-                        else if (showBlockHours)
-                        {
-                            <EditForm Model="blockHoursInput" OnValidSubmit="SaveBlockHoursAsync" FormName="block-hours">
-                                <DataAnnotationsValidator /><ValidationSummary />
-                                <label>Horas (máximo @Format(blockHoursInput.MaxHours) pendientes)<InputNumber @bind-Value="blockHoursInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" max="@Num(blockHoursInput.MaxHours)" /></label>
-                                <div class="form-actions">
-                                    <button type="submit">Guardar horas</button>
-                                    <button type="button" class="secondary" @onclick="() => showBlockHours = false">Cancelar</button>
-                                </div>
-                            </EditForm>
-                        }
-                        else
-                        {
-                            <p class="muted">Planeadas esta semana: @Format(blockHoursInput.Hours) · máximo @Format(blockHoursInput.MaxHours) (pendientes).</p>
-                            <button class="secondary" @onclick="() => showBlockHours = true">Editar horas planeadas</button>
-                        }
-                    </div>
-                }
-
-                <div class="block-hours distribution-editor">
-                    <h3>@(distributionIsPreparation ? "Preparar reparto para esta semana" : "Repartir en días de esta semana")</h3>
-                    <p class="muted">@(distributionIsPreparation ? "La misma duración en cada día elegido. Guardar conserva la actividad en el pool; arrástrala para incorporarla al plan." : "La misma duración en cada día elegido. Solo cambia el plan; no registra trabajo.")</p>
-                    <EditForm @key="distributionInput" Model="distributionInput" OnValidSubmit="SaveDistributionAsync" FormName="weekly-distribution">
-                    <ValidationSummary />
-                    <fieldset disabled="@savingDistribution">
-                        <legend>Días</legend>
-                        <div class="distribution-days">
-                            @for (var i = 0; i < 7; i++)
+                            else if (showBlockHours)
                             {
-                                var date = weekStart.AddDays(i);
-                                <label><input type="checkbox" checked="@distributionDates.Contains(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d", SpanishCulture)</label>
+                                <EditForm Model="blockHoursInput" OnValidSubmit="SaveBlockHoursAsync" FormName="block-hours">
+                                    <DataAnnotationsValidator /><ValidationSummary />
+                                    <label>Horas (máximo @Format(blockHoursInput.MaxHours) pendientes)<InputNumber @bind-Value="blockHoursInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" max="@Num(blockHoursInput.MaxHours)" /></label>
+                                    <div class="form-actions">
+                                        <button type="submit">Guardar horas</button>
+                                        <button type="button" class="secondary" @onclick="() => showBlockHours = false">Cancelar</button>
+                                    </div>
+                                </EditForm>
+                            }
+                            else
+                            {
+                                <p class="muted">Planeadas esta semana: @Format(blockHoursInput.Hours) · máximo @Format(blockHoursInput.MaxHours) (pendientes).</p>
+                                <button class="secondary" @onclick="() => showBlockHours = true">Editar horas planeadas</button>
                             }
                         </div>
-                        <label>Horas por día (0.25 h = 15 min)<InputNumber @bind-Value="distributionInput.Hours" step="0.01" min="0.01" ParsingErrorMessage="La duración debe ser un número válido." /></label>
-                        <p><strong>Total del reparto: @(ValidDistributionDuration ? Format(distributionInput.Hours * distributionDates.Count) : "Duración inválida")</strong></p>
-                        @foreach (var warning in DistributionWarnings) { <p class="planning-warning" role="status">⚠ @warning Puedes guardar.</p> }
-                        <button type="submit" disabled="@savingDistribution">@(distributionIsPreparation ? "Guardar preparación" : "Guardar reparto")</button>
-                    </fieldset>
-                    </EditForm>
-                    @if (distributionFeedback is not null) { <p role="status">@distributionFeedback</p> }
-                </div>
+                    }
 
-                @if (detail.Records.Count > 0)
-                {
-                    <h3>Registros recientes</h3>
-                    <ul>
-                        @foreach (var record in detail.Records)
-                        {
-                            <li>@RecordText(record)</li>
-                        }
-                    </ul>
-                }
+                    <div class="block-hours distribution-editor">
+                        <h3>@(distributionIsPreparation ? "Preparar reparto para esta semana" : "Repartir en días de esta semana")</h3>
+                        <p class="muted">@(distributionIsPreparation ? "La misma duración en cada día elegido. Guardar conserva la actividad en el pool; arrástrala para incorporarla al plan." : "La misma duración en cada día elegido. Solo cambia el plan; no registra trabajo.")</p>
+                        <EditForm @key="distributionInput" Model="distributionInput" OnValidSubmit="SaveDistributionAsync" FormName="weekly-distribution">
+                        <ValidationSummary />
+                        <fieldset disabled="@savingDistribution">
+                            <legend>Días</legend>
+                            <div class="distribution-days">
+                                @for (var i = 0; i < 7; i++)
+                                {
+                                    var date = weekStart.AddDays(i);
+                                    <label><input type="checkbox" checked="@distributionDates.Contains(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d", SpanishCulture)</label>
+                                }
+                            </div>
+                            <label>Horas por día (0.25 h = 15 min)<InputNumber @bind-Value="distributionInput.Hours" step="0.01" min="0.01" ParsingErrorMessage="La duración debe ser un número válido." /></label>
+                            <p><strong>Total del reparto: @(ValidDistributionDuration ? Format(distributionInput.Hours * distributionDates.Count) : "Duración inválida")</strong></p>
+                            @foreach (var warning in DistributionWarnings) { <p class="planning-warning" role="status">⚠ @warning Puedes guardar.</p> }
+                            <button type="submit" disabled="@savingDistribution">@(distributionIsPreparation ? "Guardar preparación" : "Guardar reparto")</button>
+                        </fieldset>
+                        </EditForm>
+                        @if (distributionFeedback is not null) { <p role="status">@distributionFeedback</p> }
+                    </div>
 
-                @if (continuations.Count > 0)
-                {
-                    <h3>Continuaciones</h3>
-                    <ul>
-                        @foreach (var c in continuations)
-                        {
-                            <li>@c.FromActivity.Title → @c.ToActivity.Title</li>
-                        }
-                    </ul>
-                }
+                    @if (detail.Records.Count > 0)
+                    {
+                        <h3>Registros recientes</h3>
+                        <ul>
+                            @foreach (var record in detail.Records)
+                            {
+                                <li>@RecordText(record)</li>
+                            }
+                        </ul>
+                    }
 
+                    @if (continuations.Count > 0)
+                    {
+                        <h3>Continuaciones</h3>
+                        <ul>
+                            @foreach (var c in continuations)
+                            {
+                                <li>@c.FromActivity.Title → @c.ToActivity.Title</li>
+                            }
+                        </ul>
+                    }
+                </ActivityDetailTabs>
             </div>
         </section>
     </div>
@@ -826,9 +829,20 @@ else if (!IsReadOnly && detail is not null)
         continuations = [];
     }
 
-    private void OnDetailKeyDown(KeyboardEventArgs e)
+    private async Task CloseDetailAsync()
     {
-        if (e.Key == "Escape") { EndDrag(); CloseDetail(); }
+        if (loadingDetail || statusActions?.IsBusy == true) return;
+        CloseDetail();
+        loadingDetail = true;
+        try { await RefreshWeekAsync(); }
+        finally { loadingDetail = false; }
+    }
+
+    private async Task OnDetailKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape") return;
+        EndDrag();
+        await CloseDetailAsync();
     }
 
     private async Task LoadDetailAsync(int id)
