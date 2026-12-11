@@ -1,7 +1,15 @@
 @page "/"
 @attribute [Authorize]
 @inject NavigationManager Navigation
+@inject WorkAccess Access
 
 @code {
-    protected override void OnInitialized() => Navigation.NavigateTo("/mi-semana", replace: true);
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await Access.UserAsync();
+        var destination = user.Identity?.IsAuthenticated == true
+            ? ProjectManagerHome.ForRole(WorkAccess.IsAdmin(user) ? PersonRole.Admin : PersonRole.User)
+            : "/login";
+        Navigation.NavigateTo(destination, replace: true);
+    }
 }
