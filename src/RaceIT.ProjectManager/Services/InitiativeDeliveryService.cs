@@ -18,23 +18,58 @@ public sealed record DeliveryInitiative(int Id, string Name, DeliveryState State
     public const int UnassignedGroupId = 0;
 }
 
-public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
+public sealed record InitiativeViewPerson(int Id, string Name);
+
+public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
+    MobileReviewProfile? mobileProfile = null)
 {
-    public async Task<IReadOnlyList<DeliveryInitiative>> GetAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<InitiativeViewPerson>> ListPeopleAsync(CancellationToken cancellationToken = default)
+    {
+        var user = await access.UserAsync();
+        if (!WorkAccess.IsAdmin(user) || WorkAccess.PersonIdOf(user) is not int actorId)
+            throw new UnauthorizedAccessException("Esta operación requiere permisos de administrador.");
+
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        if (mobileProfile is not null)
+            return (await mobileProfile.ListAsync(db, cancellationToken))
+                .Where(person => person.Id != actorId)
+                .Select(person => new InitiativeViewPerson(person.Id, person.Name)).ToArray();
+
+        return await db.People.AsNoTracking().Where(person => person.IsActive && person.Id != actorId)
+            .OrderBy(person => person.Name).ThenBy(person => person.Id)
+            .Select(person => new InitiativeViewPerson(person.Id, person.Name)).ToListAsync(cancellationToken);
+    }
+
+    // null is the actor's view; zero selects all people for an administrator.
+    public async Task<IReadOnlyList<DeliveryInitiative>> GetAsync(CancellationToken cancellationToken = default,
+        int? selectedPersonId = null)
     {
         var user = await access.UserAsync();
         var personId = WorkAccess.PersonIdOf(user);
         if (user.Identity?.IsAuthenticated != true || personId is null)
             throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        var isAdmin = WorkAccess.IsAdmin(user);
+        if (!isAdmin && selectedPersonId is not null && selectedPersonId != personId)
+            throw new UnauthorizedAccessException("Solo puedes consultar tus propias iniciativas.");
+
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        if (selectedPersonId is int targetId && targetId != 0 && targetId != personId)
+        {
+            var isEligible = mobileProfile is null
+                ? await db.People.AnyAsync(person => person.Id == targetId && person.IsActive, cancellationToken)
+                : await mobileProfile.FindAsync(db, targetId, cancellationToken) is not null;
+            if (!isEligible) throw new ArgumentException("Selecciona un usuario activo.");
+        }
+
+        var allPeople = selectedPersonId == 0;
+        var projectOwner = selectedPersonId ?? personId;
         var initiatives = await db.Initiatives.AsNoTracking()
             .Where(initiative => !db.JarvisPlanningStates.Any(state =>
                 state.EntityKind == "initiative" && state.EntityId == initiative.Id && state.IsClosed))
             .Select(initiative => new { initiative.Id, initiative.Name, initiative.TargetDate })
             .ToListAsync(cancellationToken);
-        // Preserve the personal panorama, including for an administrator.
         var projects = await db.Projects.AsNoTracking()
-            .Where(project => project.PersonId == personId)
+            .Where(project => allPeople || project.PersonId == projectOwner)
             .OrderBy(project => project.Name).ThenBy(project => project.Id).ToListAsync(cancellationToken);
         var projectIds = projects.Select(project => project.Id).ToArray();
         var activities = (await db.Activities.AsNoTracking()
@@ -59,7 +94,8 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
                     projectActivities.Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status)).ToArray(), status);
             });
         var today = DateOnly.FromDateTime(DateTime.Today);
-        var groups = initiatives.OrderBy(initiative => initiative.Name).ThenBy(initiative => initiative.Id)
+        var groups = initiatives.Where(initiative => allPeople || visibleByInitiative.Contains(initiative.Id))
+            .OrderBy(initiative => initiative.Name).ThenBy(initiative => initiative.Id)
             .Select(initiative =>
             {
                 var visible = visibleByInitiative[initiative.Id].ToArray();

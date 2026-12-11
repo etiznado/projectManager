@@ -49,6 +49,9 @@ public sealed class InitiativeDeliveryServiceTests
         var memberHtml = await RenderInitiatives(fixture, personId: 2);
 
         Assert.Contains("id=\"plan-new-project-1\"", adminHtml);
+        Assert.Contains("id=\"initiative-person\"", adminHtml);
+        Assert.DoesNotContain("id=\"initiative-person\"", memberHtml);
+        Assert.DoesNotContain("id=\"plan-projects-2\"", memberHtml);
         Assert.DoesNotContain("plan-new-project-", memberHtml);
         Assert.DoesNotContain("plan-new-activity-", adminHtml);
         Assert.DoesNotContain("plan-new-activity-", memberHtml);
@@ -87,13 +90,12 @@ public sealed class InitiativeDeliveryServiceTests
         Assert.Equal(new DateOnly(2027, 1, 23), project.SummaryDate);
         Assert.Equal(3, project.DelayDays);
         var otherPerson = await fixture.Deliveries(2).GetAsync();
-        Assert.Equal(new[] { 1, 2 }, otherPerson.Select(initiative => initiative.Id));
+        Assert.Equal(1, Assert.Single(otherPerson).Id);
         Assert.Equal(2, Assert.Single(otherPerson[0].Projects).Id);
-        Assert.Empty(otherPerson[1].Projects);
     }
 
     [Fact]
-    public async Task Initial_view_shows_open_initiatives_without_visible_active_projects()
+    public async Task All_people_view_shows_open_initiatives_without_visible_active_projects()
     {
         await using var fixture = await Fixture.CreateAsync();
         await using (var db = await fixture.Factory.CreateDbContextAsync())
@@ -110,17 +112,17 @@ public sealed class InitiativeDeliveryServiceTests
             await db.SaveChangesAsync();
         }
 
-        var initiatives = await fixture.Deliveries(1).GetAsync();
+        var initiatives = await fixture.Deliveries(1).GetAsync(selectedPersonId: 0);
         Assert.Equal(new[] { 3, 1, 2, 4 }, initiatives.Select(initiative => initiative.Id));
         Assert.Empty(initiatives[0].Projects);
         Assert.Empty(initiatives[3].Projects);
 
         var html = await RenderInitiatives(fixture);
-        Assert.Contains("initiative-3", html);
+        Assert.DoesNotContain("initiative-3", html);
         Assert.Contains("initiative-4", html);
         Assert.DoesNotContain("Cerrada sin proyectos", html);
         Assert.DoesNotContain("Iniciada ajena", html);
-        Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-3\"", html);
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-4\"", html);
         Assert.DoesNotContain("Proyecto planificado", html);
         Assert.DoesNotContain("Pendiente propia", html);
     }
@@ -286,6 +288,66 @@ public sealed class InitiativeDeliveryServiceTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => SetDate(1, null));
     }
 
+    [Fact]
+    public async Task Project_context_switches_without_switching_activity_actor()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            db.People.Add(new Person { Id = 4, Name = "Otra administradora", Role = PersonRole.Admin });
+            db.Projects.Add(new Project { Id = 4, Name = "Sin responsable" });
+            db.Activities.Add(new Activity { Id = 6, PersonId = 1, ProjectId = 2, Title = "Propia en proyecto ajeno" });
+            await db.SaveChangesAsync();
+        }
+
+        var admin = fixture.Deliveries(1);
+        var member = fixture.Deliveries(2);
+        Assert.Equal(new[] { 4, 2 }, (await admin.ListPeopleAsync()).Select(person => person.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => member.ListPeopleAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => member.GetAsync(selectedPersonId: 0));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => member.GetAsync(selectedPersonId: 1));
+        await Assert.ThrowsAsync<ArgumentException>(() => admin.GetAsync(selectedPersonId: 3));
+
+        var selected = Assert.Single(await admin.GetAsync(selectedPersonId: 2));
+        var project = Assert.Single(selected.VisibleProjects);
+        Assert.Equal(2, project.Id);
+        Assert.Equal(6, Assert.Single(project.Activities).Id);
+
+        var all = await admin.GetAsync(selectedPersonId: 0);
+        Assert.Equal(new[] { 1, 2, 3, 4 }, all.SelectMany(group => group.VisibleProjects).Select(item => item.Id).Order());
+        Assert.Equal(new[] { 1, 3 }, (await admin.GetAsync()).SelectMany(group => group.VisibleProjects).Select(item => item.Id).Order());
+        var ownMemberProject = Assert.Single(Assert.Single(await member.GetAsync()).VisibleProjects);
+        Assert.Equal(2, Assert.Single(ownMemberProject.Activities).Id);
+    }
+
+    [Fact]
+    public async Task Expansion_deltas_survive_new_sessions_and_are_isolated_by_account()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var initiative = new InitiativeExpansionGroup(InitiativeExpansionKind.Initiative, 1);
+        var project = new InitiativeExpansionGroup(InitiativeExpansionKind.Project, 2);
+        var unassigned = new InitiativeExpansionGroup(InitiativeExpansionKind.Initiative, 0);
+
+        await fixture.Expansions(1).SetAsync([initiative, project, unassigned], true);
+        await fixture.Expansions(2).SetAsync([project], true);
+        await fixture.Expansions(1).SetAsync([project, unassigned], false);
+        await fixture.Expansions(1).SetAsync([initiative], true);
+        await fixture.Expansions(2).SetAsync([unassigned], false);
+
+        Assert.Equal(initiative, Assert.Single(await fixture.Expansions(1).GetAsync()));
+        Assert.Equal(project, Assert.Single(await fixture.Expansions(2).GetAsync()));
+
+        var html = await RenderInitiatives(fixture);
+        Assert.Contains("aria-expanded=\"true\" aria-controls=\"plan-projects-1\"", html);
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-2\"", html);
+    }
+
+    [Theory]
+    [InlineData(PersonRole.Admin, "/initiatives")]
+    [InlineData(PersonRole.User, "/mi-semana")]
+    public void Default_entry_is_selected_by_current_role(PersonRole role, string destination) =>
+        Assert.Equal(destination, ProjectManagerHome.ForRole(role));
+
     private static async Task<string> RenderInitiatives(Fixture fixture, int personId = 1)
     {
         var services = new ServiceCollection();
@@ -294,7 +356,7 @@ public sealed class InitiativeDeliveryServiceTests
         services.AddScoped<AuthenticationStateProvider>(_ => new Authentication(Actor(personId)));
         services.AddScoped<WorkAccess>();
         services.AddMemoryCache();
-        services.AddSingleton<AccordionSessions>();
+        services.AddScoped<InitiativeExpansionService>();
         services.AddScoped<WorkRecordService>();
         services.AddScoped<InitiativeDeliveryService>();
         services.AddScoped<ProjectService>();
@@ -321,6 +383,7 @@ public sealed class InitiativeDeliveryServiceTests
     {
         public IDbContextFactory<ProjectManagerDbContext> Factory { get; } = provider.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
         private WorkAccess Access(ClaimsPrincipal actor) => new(new Authentication(actor), Factory);
+        public InitiativeExpansionService Expansions(int id) => new(Factory, Access(Actor(id)));
         public ProjectService Projects(int id) => Projects(Actor(id));
         public ProjectService Projects(ClaimsPrincipal actor) => new(Factory, Access(actor));
         public InitiativeDeliveryService Deliveries(int id) => Deliveries(Actor(id));

@@ -6,8 +6,7 @@
 @inject IJSRuntime JS
 @inject WorkRecordService Time
 @inject WorkAccess Access
-@inject AuthenticationStateProvider AuthenticationStateProvider
-@inject AccordionSessions Accordions
+@inject InitiativeExpansionService Expansions
 
 <PageTitle>Iniciativas | RaceIT</PageTitle>
 <div class="initiative-workspace" @ref="workspace">
@@ -16,13 +15,27 @@
             <h1 id="initiative-workspace-title" tabindex="-1">Iniciativas <span class="initiative-count"><span aria-hidden="true">·</span> @(visibleInitiatives.Count(initiative => initiative.Id != DeliveryInitiative.UnassignedGroupId))</span></h1>
             @if (filter == InitiativeFilter.All && visibleInitiatives.Count > 0)
             {
-                <button type="button" class="secondary delivery-control" @onclick="TogglePlan">
+                <button type="button" class="secondary delivery-control" disabled="@ViewBusy" @onclick="TogglePlan">
                     <span class="plan-global-icon @(PlanExpanded ? "expanded" : "")" aria-hidden="true"></span>
                     @(PlanExpanded ? "Colapsar todo" : "Expandir todo")
                 </button>
             }
         </div>
         <div class="delivery-actions">
+            @if (isAdmin)
+            {
+                <label class="initiative-person" for="initiative-person">
+                    Ver iniciativas de
+                    <select id="initiative-person" disabled="@ViewBusy" @bind:get="PersonViewValue" @bind:set="ChangePersonAsync">
+                        <option value="">Mi vista</option>
+                        <option value="0">Todas las personas</option>
+                        @foreach (var person in people)
+                        {
+                            <option value="@person.Id">@person.Name</option>
+                        }
+                    </select>
+                </label>
+            }
             <button type="button" class="secondary delivery-control initiative-filter" aria-pressed="@(filter == InitiativeFilter.InProgress ? "true" : "false")"
                     aria-label="@(filter == InitiativeFilter.All ? "Vista actual: Todas. Cambiar a En marcha" : "Vista actual: En marcha. Cambiar a Todas")"
                     @onclick="ToggleFilter">
@@ -37,6 +50,7 @@
         </div>
     </header>
     @if (error is not null) { <p role="alert">@error</p><button class="secondary" @onclick="Refresh">Reintentar</button> }
+    @if (preferenceError is not null) { <p role="alert">@preferenceError</p> }
     @if (!loaded && error is null) { <p class="muted" role="status">Cargando iniciativas…</p> }
     else if (loaded && visibleInitiatives.Count == 0)
     {
@@ -47,12 +61,12 @@
         <div class="initiative-plan">
             @foreach (var initiative in visibleInitiatives)
             {
-                var initiativeExpanded = accordion.IsExpanded(AccordionGroup.PlanInitiative, initiative.Id);
+                var initiativeExpanded = IsExpanded(InitiativeExpansionKind.Initiative, initiative.Id);
                 <article @key="initiative.Id" class="initiative-plan-card" aria-labelledby="plan-initiative-@initiative.Id">
                     <div class="plan-initiative-heading">
                         <h2 id="plan-initiative-@initiative.Id">
                             <button type="button" class="plan-initiative-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")"
-                                    aria-controls="plan-projects-@initiative.Id" @onclick="() => accordion.Toggle(AccordionGroup.PlanInitiative, initiative.Id)">
+                                    aria-controls="plan-projects-@initiative.Id" disabled="@ViewBusy" @onclick="() => ToggleExpansionAsync(InitiativeExpansionKind.Initiative, initiative.Id)">
                                 <span class="plan-chevron" aria-hidden="true"></span>
                                 <span>@initiative.Name</span>
                             </button>
@@ -71,10 +85,10 @@
                             }
                             @foreach (var project in initiative.VisibleProjects)
                             {
-                                var expanded = accordion.IsExpanded(AccordionGroup.PlanProject, project.Id);
+                                var expanded = IsExpanded(InitiativeExpansionKind.Project, project.Id);
                                 <div class="plan-project" @key="project.Id">
                                     <button type="button" class="plan-project-toggle" aria-expanded="@(expanded ? "true" : "false")"
-                                            aria-controls="plan-activities-@project.Id" @onclick="() => accordion.Toggle(AccordionGroup.PlanProject, project.Id)">
+                                            aria-controls="plan-activities-@project.Id" disabled="@ViewBusy" @onclick="() => ToggleExpansionAsync(InitiativeExpansionKind.Project, project.Id)">
                                         <span class="plan-chevron" aria-hidden="true"></span>
                                         <span class="plan-project-heading">
                                             <span class="plan-project-name">@project.Name</span>
@@ -213,7 +227,14 @@
 @code {
     private IReadOnlyList<DeliveryInitiative> initiatives = [];
     private IReadOnlyList<DeliveryInitiative> visibleInitiatives = [];
-    private AccordionPreferences accordion = new();
+    private HashSet<InitiativeExpansionGroup>? expansions;
+    private IReadOnlyList<InitiativeViewPerson> people = [];
+    private bool loadedPeople;
+    private int? selectedPersonId;
+    private bool updatingView;
+    private bool ViewBusy => !loaded || updatingView || openingWorkForm || workForm is not null || editingProject is not null;
+    private string PersonViewValue => selectedPersonId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+    private string? preferenceError;
     private int? personId;
     private bool isAdmin;
     private WorkForm? workForm;
@@ -249,14 +270,7 @@
     private Task? timerTask;
     private IJSObjectReference? module;
 
-    protected override async Task OnInitializedAsync()
-    {
-        accordion = Accordions.For((await AuthenticationStateProvider.GetAuthenticationStateAsync()).User);
-        var user = await Access.UserAsync();
-        isAdmin = WorkAccess.IsAdmin(user);
-        personId = WorkAccess.PersonIdOf(user);
-        await Refresh();
-    }
+    protected override Task OnInitializedAsync() => Refresh();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -279,13 +293,59 @@
 
     private async Task ReadData()
     {
-        var result = await Service.GetAsync(stop.Token);
+        var user = await Access.UserAsync();
+        isAdmin = WorkAccess.IsAdmin(user);
+        personId = WorkAccess.PersonIdOf(user);
+        if (personId is null || (!isAdmin && selectedPersonId is not null))
+        {
+            selectedPersonId = null;
+            initiatives = [];
+            UpdateVisibleInitiatives();
+        }
+
+        if (!loadedPeople && isAdmin)
+        {
+            people = await Service.ListPeopleAsync(stop.Token);
+            loadedPeople = true;
+        }
+        expansions ??= await Expansions.GetAsync(stop.Token);
+        await ReadViewAsync(selectedPersonId);
+    }
+
+    private async Task ReadViewAsync(int? selection)
+    {
+        var result = await Service.GetAsync(stop.Token, selection);
         if (disposed) return;
+        selectedPersonId = selection;
         initiatives = result;
         UpdateVisibleInitiatives();
         loaded = true;
         lastUpdate = DateTime.Now;
         error = null;
+    }
+
+    private async Task ChangePersonAsync(string? value)
+    {
+        if (!isAdmin || ViewBusy) return;
+        var selection = int.TryParse(value, out var id) ? (int?)id : null;
+        var acquired = false;
+        updatingView = true;
+        try
+        {
+            await operations.WaitAsync(stop.Token);
+            acquired = true;
+            await ReadViewAsync(selection);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!disposed) error = "No se pudo cambiar de usuario. Se conserva la vista anterior.";
+        }
+        finally
+        {
+            if (acquired) operations.Release();
+            updatingView = false;
+        }
     }
 
     private void ToggleFilter()
@@ -305,24 +365,54 @@
     }
 
     private bool PlanExpanded => visibleInitiatives.All(initiative =>
-        accordion.IsExpanded(AccordionGroup.PlanInitiative, initiative.Id) &&
-        initiative.VisibleProjects.All(project => accordion.IsExpanded(AccordionGroup.PlanProject, project.Id)));
+        IsExpanded(InitiativeExpansionKind.Initiative, initiative.Id) &&
+        initiative.VisibleProjects.All(project => IsExpanded(InitiativeExpansionKind.Project, project.Id)));
 
-    private void TogglePlan()
+    private bool IsExpanded(InitiativeExpansionKind kind, int id) =>
+        expansions?.Contains(new(kind, id)) == true;
+
+    private Task TogglePlan()
     {
-        var expanded = !PlanExpanded;
-        foreach (var initiative in visibleInitiatives)
+        var keys = visibleInitiatives.SelectMany(initiative => initiative.VisibleProjects
+            .Select(project => new InitiativeExpansionGroup(InitiativeExpansionKind.Project, project.Id))
+            .Prepend(new(InitiativeExpansionKind.Initiative, initiative.Id))).ToArray();
+        return ViewBusy ? Task.CompletedTask : SaveExpansionsAsync(keys, !PlanExpanded);
+    }
+
+    private Task ToggleExpansionAsync(InitiativeExpansionKind kind, int id) => ViewBusy
+        ? Task.CompletedTask
+        : SaveExpansionsAsync([new(kind, id)], !IsExpanded(kind, id));
+
+    private async Task SaveExpansionsAsync(InitiativeExpansionGroup[] groups, bool expanded)
+    {
+        var acquired = false;
+        updatingView = true;
+        try
         {
-            accordion.SetExpanded(AccordionGroup.PlanInitiative, initiative.Id, expanded);
-            foreach (var project in initiative.VisibleProjects)
-                accordion.SetExpanded(AccordionGroup.PlanProject, project.Id, expanded);
+            await operations.WaitAsync(stop.Token);
+            acquired = true;
+            await Expansions.SetAsync(groups, expanded, stop.Token);
+            if (disposed || expansions is null) return;
+            if (expanded) expansions.UnionWith(groups);
+            else expansions.ExceptWith(groups);
+            preferenceError = null;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!disposed) preferenceError = "No se pudo guardar el estado de expansión. Vuelve a intentarlo.";
+        }
+        finally
+        {
+            if (acquired) operations.Release();
+            updatingView = false;
         }
     }
 
     private enum InitiativeFilter { All, InProgress }
     private enum WorkForm { Project, Activity }
 
-    private bool CanOpenWorkForm => !disposed && !openingWorkForm && workForm is null && editingProject is null;
+    private bool CanOpenWorkForm => !disposed && !updatingView && !openingWorkForm && workForm is null && editingProject is null;
 
     private async Task OpenNewProjectAsync(int initiativeId, string triggerId)
     {
@@ -385,11 +475,11 @@
 
     private Task OnActivitySavedAsync(Activity _) => CloseWorkAsync(refresh: true);
 
-    private Task OnProjectCreatedAsync(Project project)
+    private async Task OnProjectCreatedAsync(Project project)
     {
         if (project.InitiativeId is int id)
-            accordion.SetExpanded(AccordionGroup.PlanInitiative, id, true);
-        return CloseWorkAsync(refresh: true);
+            await SaveExpansionsAsync([new(InitiativeExpansionKind.Initiative, id)], true);
+        await CloseWorkAsync(refresh: true);
     }
 
     private async Task CloseWorkAsync(bool refresh)
@@ -425,7 +515,7 @@
     private async Task Scroll(int direction) { if (module is not null) await module.InvokeVoidAsync("scroll", workspace, direction); }
     private void OpenDate(DeliveryProject project, DateField field)
     {
-        if (workForm is not null || openingWorkForm) return;
+        if (workForm is not null || openingWorkForm || updatingView) return;
         editingProject = project;
         editingField = field;
         dateInput = new() { Date = field == DateField.Agreed ? project.AgreedDate : project.EstimatedDate };

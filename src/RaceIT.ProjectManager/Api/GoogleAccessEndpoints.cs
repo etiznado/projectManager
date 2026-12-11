@@ -52,7 +52,7 @@ public static class GoogleAccessEndpoints
             catch (Exception) { return Results.LocalRedirect("/login?google=failed"); }
             if (person is null) return Results.LocalRedirect("/login?google=failed");
             await context.SignInAsync("Cookies", CreatePrincipal(person, "google"));
-            return Results.LocalRedirect(person.Role == PersonRole.Admin ? "/administracion" : "/mi-semana");
+            return Results.LocalRedirect(ProjectManagerHome.ForRole(person.Role));
         }).AllowAnonymous();
 
         endpoints.MapPost("/auth/invitations", async (HttpContext context, GoogleAccessService service) =>
