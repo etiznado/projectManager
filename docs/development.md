@@ -42,9 +42,9 @@ Se conserva la revisión UI requerida de Edgar. Las autorizaciones de datos, SQL
 
 ## Sonda temporal de HTTPS por satélite
 
-La aplicación existente acepta `POST /api/diagnostics/satellite-probe` por HTTPS durante una ventana de prueba. Enviar `Content-Type: application/json` y un objeto con solo `probeId`, una cadena aleatoria de 16 caracteres hexadecimales. Por ejemplo, `{"probeId":"a1b2c3d4e5f6a7b8"}` recibe HTTP 200 con el mismo JSON. El cuerpo admite hasta 256 bytes. La ruta funciona sin credenciales y no accede a SQL.
+La aplicación existente acepta `POST /api/diagnostics/satellite-probe` por HTTPS. Enviar `Content-Type: application/json` y un objeto con solo `probeId`, una cadena aleatoria de 16 caracteres hexadecimales. Por ejemplo, `{"probeId":"a1b2c3d4e5f6a7b8"}` recibe HTTP 200 con el mismo JSON. El cuerpo admite hasta 256 bytes. La ruta funciona sin credenciales y no accede a SQL.
 
-Para habilitar únicamente esta ruta, configurar `Diagnostics__SatelliteProbe__ExpiresAtUtc` en el proceso de la aplicación con la fecha y hora UTC de cierre en formato `yyyy-MM-ddTHH:mm:ssZ` y reiniciar el sitio. La sonda responde 404 si el ajuste falta, es inválido o ya venció. Para cerrarla antes, quitar el ajuste y reiniciar. Usar la configuración operativa del sitio, sin reemplazar sus archivos de configuración.
+La sonda queda disponible desde el despliegue de esta versión y se cierra al retirar su código y publicar la versión resultante después de la prueba de campo.
 
 ## Base local y migraciones
 

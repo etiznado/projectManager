@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Net.Http.Headers;
@@ -8,7 +7,6 @@ namespace RaceIT.ProjectManager.Api;
 internal static class SatelliteProbeEndpoint
 {
     private const string Path = "/api/diagnostics/satellite-probe";
-    private const string ExpirationSetting = "Diagnostics:SatelliteProbe:ExpiresAtUtc";
     private const int MaximumBodyBytes = 256;
 
     private static readonly JsonSerializerOptions RequestJson = new()
@@ -22,17 +20,14 @@ internal static class SatelliteProbeEndpoint
         app.MapWhen(
             context => HttpMethods.IsPost(context.Request.Method) &&
                 string.Equals(context.Request.Path.Value, Path, StringComparison.Ordinal),
-            branch => branch.Run(context => RespondAsync(context, app.Configuration)));
+            branch => branch.Run(RespondAsync));
     }
 
-    private static async Task RespondAsync(HttpContext context, IConfiguration configuration)
+    private static async Task RespondAsync(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
         var request = context.Request;
-        if (!request.IsHttps ||
-            !DateTimeOffset.TryParseExact(configuration[ExpirationSetting], "yyyy-MM-dd'T'HH:mm:ss'Z'",
-                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expiresAt) ||
-            expiresAt <= DateTimeOffset.UtcNow)
+        if (!request.IsHttps)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
