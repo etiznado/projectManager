@@ -343,6 +343,32 @@ public sealed class InitiativeDeliveryServiceTests
     }
 
     [Fact]
+    public async Task Visible_description_is_escaped_and_linked_to_the_title_without_exposing_other_work()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            (await db.Activities.FindAsync(1))!.Description = "Texto <b>de QA</b>";
+            (await db.Activities.FindAsync(3))!.Description = "Descripción privada ajena";
+            (await db.Activities.FindAsync(4))!.Description = "  ";
+            await db.SaveChangesAsync();
+        }
+        await fixture.Expansions(1).SetAsync([
+            new(InitiativeExpansionKind.Initiative, 1), new(InitiativeExpansionKind.Initiative, 2),
+            new(InitiativeExpansionKind.Project, 1), new(InitiativeExpansionKind.Project, 3)
+        ], true);
+
+        var html = await RenderInitiatives(fixture, decode: false);
+        Assert.Contains("popovertarget=\"initiative-activity-description-1\"", html);
+        Assert.Contains("id=\"initiative-activity-description-1\" class=\"activity-description\" popover=\"auto\"", html);
+        Assert.Contains("Texto &lt;b&gt;de QA&lt;/b&gt;", html);
+        Assert.DoesNotContain("Texto <b>de QA</b>", html);
+        Assert.DoesNotContain("initiative-activity-description-3", html);
+        Assert.DoesNotContain("initiative-activity-description-4", html);
+        Assert.Contains("id=\"initiative-edit-activity-1\"", html);
+    }
+
+    [Fact]
     public async Task Reordering_a_project_persists_and_leaves_planning_and_other_projects_untouched()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -395,7 +421,7 @@ public sealed class InitiativeDeliveryServiceTests
     public void Default_entry_is_selected_by_current_role(PersonRole role, string destination) =>
         Assert.Equal(destination, ProjectManagerHome.ForRole(role));
 
-    private static async Task<string> RenderInitiatives(Fixture fixture, int personId = 1)
+    private static async Task<string> RenderInitiatives(Fixture fixture, int personId = 1, bool decode = true)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -410,8 +436,9 @@ public sealed class InitiativeDeliveryServiceTests
         services.AddSingleton<IJSRuntime>(new NonInteractiveJS());
         await using var provider = services.BuildServiceProvider();
         await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
-        return await renderer.Dispatcher.InvokeAsync(async () =>
-            System.Net.WebUtility.HtmlDecode((await renderer.RenderComponentAsync<Initiatives>()).ToHtmlString()));
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Initiatives>()).ToHtmlString());
+        return decode ? System.Net.WebUtility.HtmlDecode(html) : html;
     }
 
     private static ClaimsPrincipal Actor(int id, string source = "google") => new(new ClaimsIdentity(

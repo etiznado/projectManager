@@ -4,7 +4,7 @@ using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
-public sealed record DeliveryActivity(int Id, string Title, ActivityStatus Status);
+public sealed record DeliveryActivity(int Id, string Title, ActivityStatus Status, string? Description);
 public sealed record DeliveryProject(int Id, string Name, DateOnly? AgreedDate, DateOnly? EstimatedDate,
     IReadOnlyList<DeliveryActivity> Activities, DeliveryProjectStatus Status)
 {
@@ -77,7 +77,7 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
                     projectActivities.Any(activity => workedIds.Contains(activity.Id)));
                 return new DeliveryProject(project.Id, project.Name, project.TargetDate, project.EstimatedDate,
                     OrderActivities(projectActivities, positions[project.Id])
-                        .Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status)).ToArray(), status);
+                        .Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status, activity.Description)).ToArray(), status);
             });
         var today = DateOnly.FromDateTime(DateTime.Today);
         var groups = initiatives.Where(initiative => allPeople || visibleByInitiative.Contains(initiative.Id))

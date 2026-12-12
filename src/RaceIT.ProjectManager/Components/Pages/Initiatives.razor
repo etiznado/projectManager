@@ -659,7 +659,20 @@
             var draggable = !measurement && !ViewBusy && project.Activities.Count > 1;
             <div @key="activity.Id" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")"
                  title="@ActivityLabel(activity.Status)" data-activity-id="@(measurement ? null : activity.Id)" draggable="@(draggable ? "true" : "false")">
-                @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
+                @if (!measurement && !string.IsNullOrWhiteSpace(activity.Description))
+                {
+                    var descriptionId = $"initiative-activity-description-{activity.Id}";
+                    <button type="button" class="activity-title" popovertarget="@descriptionId">
+                        @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
+                    </button>
+                    <div id="@descriptionId" class="activity-description" popover="auto">@activity.Description</div>
+                }
+                else
+                {
+                    <span class="activity-title">
+                        @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
+                    </span>
+                }
                 @if (isAdmin && !measurement)
                 {
                     <button type="button" class="secondary delivery-edit" id="initiative-edit-activity-@activity.Id"
