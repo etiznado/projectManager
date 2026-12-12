@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Data.Sqlite;
@@ -5,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Microsoft.Extensions.Configuration;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
@@ -119,6 +121,34 @@ public sealed class ActivityChecklistTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => owner.AddItemAsync(101, OwnWeek, "Anterior"));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => admin.AddItemAsync(101, Initiatives, "Anterior"));
         Assert.Empty((await outsider.GetAsync(101, OwnWeek)).Items);
+    }
+
+    [Fact]
+    public async Task Bound_jarvis_request_cannot_read_or_create_a_checklist()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var connector = JarvisConnectorAccess.Read(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["Authentication:Jarvis:Enabled"] = "true",
+                ["Authentication:Jarvis:ConnectorId"] = "fixture",
+                ["Authentication:Jarvis:PersonId"] = "1",
+                ["Authentication:Jarvis:TokenSha256"] = new string('0', 64)
+            }).Build());
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("auth_source", "jarvis"), new Claim(ClaimTypes.NameIdentifier, "connector:fixture")],
+            JarvisConnectorAccess.Scheme));
+        var request = new JarvisOperationRequest(connector);
+        // Bind the synthetic authenticated request without exposing the internal API to callers.
+        typeof(JarvisOperationRequest).GetMethod("Bind", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(request, [principal]);
+        var access = new WorkAccess(new Session(null, "selector"), fixture, jarvisRequest: request);
+        Assert.True(WorkAccess.IsAdmin(await access.UserAsync()));
+        var service = new ActivityChecklistService(fixture, access, new WeeklyPlanService(fixture, access));
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.GetAsync(101, Initiatives));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.CreateAsync(101, Initiatives));
+        Assert.False((await fixture.As(1).GetAsync(101, Initiatives)).Exists);
     }
 
     [Fact]

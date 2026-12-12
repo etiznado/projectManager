@@ -79,7 +79,7 @@ public sealed class ActivityChecklistService(
 
     private async Task<bool> AuthorizeAsync(ProjectManagerDbContext db, int activityId, ActivityChecklistContext context, bool write)
     {
-        if (access.DotRequest is not null)
+        if (access.DotRequest is not null || access.JarvisRequest is not null)
             throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         var user = await access.UserAsync();
         if (!WorkAccess.Allows(user, WorkPermission.ManageOwnWork) || WorkAccess.PersonIdOf(user) is not int personId)
