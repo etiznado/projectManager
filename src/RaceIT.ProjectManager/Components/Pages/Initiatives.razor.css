@@ -97,7 +97,7 @@ button.activity-title:focus-visible { outline: 2px solid var(--accent); outline-
     padding: .7rem .85rem;
     border: 2px solid light-dark(#087e72, #5eead4);
     border-radius: .6rem;
-    background: light-dark(rgb(207 251 239 / 62%), rgb(8 60 57 / 56%));
+    background: light-dark(rgb(207 251 239 / 96%), rgb(8 60 57 / 96%));
     color: light-dark(#103833, #edfffa);
     box-shadow: 0 0 1.1rem light-dark(rgb(8 126 114 / 32%), rgb(94 234 212 / 40%));
     white-space: pre-wrap;
