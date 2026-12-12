@@ -1,0 +1,42 @@
+.activity-checklist {
+    display: grid;
+    gap: .6rem;
+}
+
+.activity-checklist h3,
+.activity-checklist p {
+    margin: 0;
+}
+
+.activity-checklist > button {
+    justify-self: start;
+}
+
+.checklist-items {
+    display: grid;
+    gap: .35rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.checklist-items label,
+.checklist-add {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.checklist-items span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.checklist-add {
+    flex-wrap: wrap;
+}
+
+.checklist-add input {
+    flex: 1 1 12rem;
+    min-width: 0;
+}

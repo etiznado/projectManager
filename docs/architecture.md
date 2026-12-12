@@ -15,6 +15,7 @@ Claves e invariantes de persistencia:
 - `ActivityDependency`: `(PredecessorId, SuccessorId)`, sin autorreferencia; el servicio comprueba ciclos del grafo.
 - `Continuation`: vínculo manual entre actividades; la contabilidad definitiva de continuaciones sigue siendo una limitación descrita en el diseño funcional.
 - Proyectos y actividades tienen responsables independientes. Reasignar un proyecto no reasigna automáticamente sus actividades.
+- `ActivityChecklist` usa `ActivityId` como clave primaria y foránea. Sus elementos se guardan por separado, en orden de alta, con texto y estado de completado. `ActivityChecklistService` aplica los permisos de cada detalle de actividad y vuelve a validarlos al guardar.
 
 ## Servicios
 

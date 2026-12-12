@@ -1,0 +1,143 @@
+@using RaceIT.ProjectManager.Domain
+@inject ActivityChecklistService Checklists
+@inject ILogger<ActivityChecklistPanel> Logger
+
+<section class="activity-checklist" aria-label="Checklist">
+    <h3>Checklist</h3>
+    @if (error is not null)
+    {
+        <p role="alert" class="error">@error</p>
+    }
+    @if (detail is null && busy)
+    {
+        <p role="status">Cargando checklist…</p>
+    }
+    @if (detail is { Exists: false } missing)
+    {
+        @if (missing.CanEdit)
+        {
+            <button type="button" class="secondary" disabled="@busy" @onclick="CreateAsync">Agregar checklist</button>
+        }
+        else
+        {
+            <p>Esta actividad aún no tiene checklist.</p>
+        }
+    }
+    @if (detail is { Exists: true } checklist)
+    {
+        @if (checklist.Items.Count == 0)
+        {
+            <p>El checklist aún no tiene elementos.</p>
+        }
+        else
+        {
+            <ul class="checklist-items">
+                @foreach (var item in checklist.Items)
+                {
+                    <li @key="item.Id">
+                        @if (checklist.CanEdit)
+                        {
+                            <label>
+                                <input type="checkbox" disabled="@busy"
+                                       @bind:get="item.IsCompleted" @bind:set="value => SetCompletedAsync(item.Id, value)" />
+                                <span>@item.Text</span>
+                            </label>
+                        }
+                        else
+                        {
+                            <span>@item.Text (@(item.IsCompleted ? "Completado" : "Pendiente"))</span>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (checklist.CanEdit)
+        {
+            <label for="@inputId">Nuevo elemento</label>
+            <div class="checklist-add">
+                <input id="@inputId" type="text" maxlength="@ActivityChecklistItem.MaxTextLength" disabled="@busy"
+                       form="@detachedFormId" @bind="itemText" @bind:event="oninput" />
+                <button type="button" class="secondary" disabled="@(busy || string.IsNullOrWhiteSpace(itemText))"
+                        @onclick="AddAsync">Agregar elemento</button>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public int ActivityId { get; set; }
+    [Parameter, EditorRequired] public ActivityChecklistContext Context { get; set; } = default!;
+
+    private readonly string inputId = $"checklist-item-{Guid.NewGuid():N}";
+    private readonly string detachedFormId = $"checklist-no-form-{Guid.NewGuid():N}";
+    private (int ActivityId, ActivityChecklistContext Context)? selection;
+    private ActivityChecklistService.Detail? detail;
+    private string itemText = "";
+    private string? error;
+    private bool busy;
+
+    protected override Task OnParametersSetAsync()
+    {
+        var next = (ActivityId, Context);
+        if (selection == next)
+            return Task.CompletedTask;
+
+        selection = next;
+        detail = null;
+        itemText = "";
+        return RunAsync(next);
+    }
+
+    private Task CreateAsync() => RunActionAsync(Checklists.CreateAsync);
+
+    private Task AddAsync() => RunActionAsync(async (id, context) =>
+    {
+        await Checklists.AddItemAsync(id, context, itemText);
+        if (selection == (id, context))
+            itemText = "";
+    });
+
+    private Task SetCompletedAsync(int itemId, bool completed) =>
+        RunActionAsync((id, context) => Checklists.SetCompletedAsync(id, context, itemId, completed));
+
+    private Task RunActionAsync(Func<int, ActivityChecklistContext, Task> action) =>
+        !busy && selection is { } current ? RunAsync(current, () => action(current.ActivityId, current.Context)) : Task.CompletedTask;
+
+    private async Task RunAsync((int ActivityId, ActivityChecklistContext Context) current, Func<Task>? action = null)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            if (action is not null)
+                await action();
+            var next = await Checklists.GetAsync(current.ActivityId, current.Context);
+            if (selection == current)
+                detail = next;
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            if (selection == current)
+            {
+                detail = null;
+                error = exception.Message;
+            }
+        }
+        catch (ArgumentException exception)
+        {
+            if (selection == current)
+                error = exception.Message;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "No se pudo cargar o guardar el checklist de la actividad {ActivityId}.", current.ActivityId);
+            if (selection == current)
+                error = "No se pudo cargar o guardar el checklist. Vuelve a intentarlo.";
+        }
+        finally
+        {
+            if (selection == current)
+                busy = false;
+        }
+    }
+}
