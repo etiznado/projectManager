@@ -88,7 +88,7 @@
         var groupId = $"admin-projects-initiative-{initiativeKey}";
         var expanded = !collapsedProjectInitiatives.Contains(initiativeKey);
         <section class="admin-group" @key="initiativeKey">
-            <h3><button type="button" class="admin-toggle" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@groupId" @onclick="() => Toggle(collapsedProjectInitiatives, initiativeKey)">@InitiativeName(group.Key)</button></h3>
+            <h3><button type="button" class="admin-toggle admin-project-initiative-toggle" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@groupId" @onclick="() => Toggle(collapsedProjectInitiatives, initiativeKey)">@InitiativeName(group.Key)</button></h3>
             <ul id="@groupId" class="admin-project-list" hidden="@(!expanded)">
                 @foreach (var project in group)
                 {

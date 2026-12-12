@@ -43,6 +43,8 @@
     overflow-wrap: anywhere;
 }
 
+.admin-project-initiative-toggle { background: var(--tint-accent); }
+
 .admin-toggle::before {
     content: "";
     flex: 0 0 .42rem;

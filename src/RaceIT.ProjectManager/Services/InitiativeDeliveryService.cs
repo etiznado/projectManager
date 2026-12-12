@@ -44,46 +44,31 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
     public async Task<IReadOnlyList<DeliveryInitiative>> GetAsync(CancellationToken cancellationToken = default,
         int? selectedPersonId = null)
     {
-        var user = await access.UserAsync();
-        var personId = WorkAccess.PersonIdOf(user);
-        if (user.Identity?.IsAuthenticated != true || personId is null)
-            throw new UnauthorizedAccessException("Inicia sesión para continuar.");
-        var isAdmin = WorkAccess.IsAdmin(user);
-        if (!isAdmin && selectedPersonId is not null && selectedPersonId != personId)
-            throw new UnauthorizedAccessException("Solo puedes consultar tus propias iniciativas.");
-
+        var personId = await AuthorizeViewAsync(selectedPersonId);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        if (selectedPersonId is int targetId && targetId != 0 && targetId != personId)
-        {
-            var isEligible = mobileProfile is null
-                ? await db.People.AnyAsync(person => person.Id == targetId && person.IsActive, cancellationToken)
-                : await mobileProfile.FindAsync(db, targetId, cancellationToken) is not null;
-            if (!isEligible) throw new ArgumentException("Selecciona un usuario activo.");
-        }
+        await ValidateViewTargetAsync(db, personId, selectedPersonId, cancellationToken);
 
         var allPeople = selectedPersonId == 0;
-        var projectOwner = selectedPersonId ?? personId;
         var initiatives = await db.Initiatives.AsNoTracking()
             .Where(initiative => !db.JarvisPlanningStates.Any(state =>
                 state.EntityKind == "initiative" && state.EntityId == initiative.Id && state.IsClosed))
             .Select(initiative => new { initiative.Id, initiative.Name, initiative.TargetDate })
             .ToListAsync(cancellationToken);
-        var projects = await db.Projects.AsNoTracking()
-            .Where(project => allPeople || project.PersonId == projectOwner)
+        var projects = await VisibleProjects(db, personId, selectedPersonId)
             .OrderBy(project => project.Name).ThenBy(project => project.Id).ToListAsync(cancellationToken);
         var projectIds = projects.Select(project => project.Id).ToArray();
-        var activities = (await db.Activities.AsNoTracking()
+        var activities = await db.Activities.AsNoTracking()
             .Where(activity => activity.PersonId == personId && activity.ProjectId != null && projectIds.Contains(activity.ProjectId.Value))
-            .ToListAsync(cancellationToken)).OrderBy(activity => activity.CreatedAt).ThenBy(activity => activity.Id).ToList();
+            .ToListAsync(cancellationToken);
+        var positions = (await db.InitiativeActivityPositions.AsNoTracking()
+            .Where(position => position.PersonId == personId && projectIds.Contains(position.ProjectId))
+            .ToListAsync(cancellationToken)).ToLookup(position => position.ProjectId);
         var activityIds = activities.Select(activity => activity.Id).ToArray();
         var workedIds = (await db.WorkRecords.AsNoTracking()
             .Where(record => activityIds.Contains(record.ActivityId) && record.Hours > 0)
             .Select(record => record.ActivityId).Distinct().ToListAsync(cancellationToken)).ToHashSet();
-        var closedProjects = (await db.JarvisPlanningStates.AsNoTracking()
-            .Where(state => state.IsClosed && state.EntityKind == "project" && projectIds.Contains(state.EntityId))
-            .Select(state => state.EntityId).ToListAsync(cancellationToken)).ToHashSet();
         var byProject = activities.ToLookup(activity => activity.ProjectId!.Value);
-        var visibleByInitiative = projects.Where(project => !closedProjects.Contains(project.Id))
+        var visibleByInitiative = projects
             .ToLookup(project => project.InitiativeId ?? DeliveryInitiative.UnassignedGroupId, project =>
             {
                 var projectActivities = byProject[project.Id];
@@ -91,7 +76,8 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
                     projectActivities.Select(activity => activity.Status).ToArray(),
                     projectActivities.Any(activity => workedIds.Contains(activity.Id)));
                 return new DeliveryProject(project.Id, project.Name, project.TargetDate, project.EstimatedDate,
-                    projectActivities.Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status)).ToArray(), status);
+                    OrderActivities(projectActivities, positions[project.Id])
+                        .Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status)).ToArray(), status);
             });
         var today = DateOnly.FromDateTime(DateTime.Today);
         var groups = initiatives.Where(initiative => allPeople || visibleByInitiative.Contains(initiative.Id))
@@ -109,6 +95,83 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         if (unassigned.Length > 0)
             groups.Add(new(DeliveryInitiative.UnassignedGroupId, "Sin Iniciativa", DeliveryState.Undated, [], unassigned));
         return groups;
+    }
+
+    public async Task MoveActivityAsync(int? selectedPersonId, int projectId, int activityId, int targetId,
+        bool insertAfter, IReadOnlyList<int> observedOrder, CancellationToken cancellationToken = default)
+    {
+        var personId = await AuthorizeViewAsync(selectedPersonId);
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        await ValidateViewTargetAsync(db, personId, selectedPersonId, cancellationToken);
+
+        if (!await VisibleProjects(db, personId, selectedPersonId).AnyAsync(project => project.Id == projectId, cancellationToken))
+            throw new ArgumentException("El proyecto ya no está visible.");
+
+        var activities = await db.Activities.AsNoTracking()
+            .Where(activity => activity.PersonId == personId && activity.ProjectId == projectId).ToListAsync(cancellationToken);
+        var positions = await db.InitiativeActivityPositions
+            .Where(position => position.PersonId == personId && position.ProjectId == projectId)
+            .ToDictionaryAsync(position => position.ActivityId, cancellationToken);
+        var order = OrderActivities(activities, positions.Values).Select(activity => activity.Id).ToList();
+        if (activityId == targetId || !order.Contains(activityId) || !order.Contains(targetId))
+            throw new ArgumentException("Solo puedes mover actividades visibles dentro del mismo proyecto.");
+        if (!order.SequenceEqual(observedOrder))
+            throw new ArgumentException("La lista de actividades cambió. Vuelve a intentar el arrastre.");
+
+        order.Remove(activityId);
+        order.Insert(order.IndexOf(targetId) + (insertAfter ? 1 : 0), activityId);
+        if (order.SequenceEqual(observedOrder)) return;
+
+        db.InitiativeActivityPositions.RemoveRange(positions.Values.Where(position => !order.Contains(position.ActivityId)));
+        for (var index = 0; index < order.Count; index++)
+        {
+            var id = order[index];
+            if (positions.TryGetValue(id, out var position))
+                position.Position = index;
+            else
+                db.InitiativeActivityPositions.Add(new() { PersonId = personId, ProjectId = projectId, ActivityId = id, Position = index });
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task<int> AuthorizeViewAsync(int? selectedPersonId)
+    {
+        var user = await access.UserAsync();
+        if (user.Identity?.IsAuthenticated != true || WorkAccess.PersonIdOf(user) is not int personId)
+            throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        if (!WorkAccess.IsAdmin(user) && selectedPersonId is not null && selectedPersonId != personId)
+            throw new UnauthorizedAccessException("Solo puedes consultar tus propias iniciativas.");
+        return personId;
+    }
+
+    private async Task ValidateViewTargetAsync(ProjectManagerDbContext db, int personId, int? selectedPersonId,
+        CancellationToken cancellationToken)
+    {
+        if (selectedPersonId is not int targetId || targetId == 0 || targetId == personId) return;
+        var isEligible = mobileProfile is null
+            ? await db.People.AnyAsync(person => person.Id == targetId && person.IsActive, cancellationToken)
+            : await mobileProfile.FindAsync(db, targetId, cancellationToken) is not null;
+        if (!isEligible) throw new ArgumentException("Selecciona un usuario activo.");
+    }
+
+    private static IQueryable<Project> VisibleProjects(ProjectManagerDbContext db, int personId, int? selectedPersonId)
+    {
+        var projectOwner = selectedPersonId ?? personId;
+        return db.Projects.AsNoTracking().Where(project =>
+            (selectedPersonId == 0 || project.PersonId == projectOwner) &&
+            !db.JarvisPlanningStates.Any(state => state.IsClosed &&
+                (state.EntityKind == "project" && state.EntityId == project.Id ||
+                 state.EntityKind == "initiative" && state.EntityId == project.InitiativeId)));
+    }
+
+    private static IOrderedEnumerable<Activity> OrderActivities(IEnumerable<Activity> activities,
+        IEnumerable<InitiativeActivityPosition> positions)
+    {
+        var byActivity = positions.ToDictionary(position => position.ActivityId, position => position.Position);
+        return activities.OrderBy(activity => byActivity.GetValueOrDefault(activity.Id, int.MaxValue))
+            .ThenBy(activity => activity.CreatedAt).ThenBy(activity => activity.Id);
     }
 
     private static DeliveryProject[] SortPlanProjects(IEnumerable<DeliveryProject> projects) =>

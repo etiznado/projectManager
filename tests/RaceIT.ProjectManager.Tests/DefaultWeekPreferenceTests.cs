@@ -49,13 +49,17 @@ public sealed class DefaultWeekPreferenceTests
 
         Assert.Equal("Ajeno", Assert.Single(week.Layout.Blocks).Title);
         Assert.Empty(week.Preparations);
+        Assert.Equal(ActivityStatus.InProgress, Assert.Single(week.ActivityStatuses).Value);
         Assert.Equal("Siguiente", Assert.Single((await plan.GetWeekAsync(Monday.AddDays(7), 2)).Layout.Blocks).Title);
-        Assert.Equal("Propio", Assert.Single((await plan.GetWeekAsync(Monday, 1)).Layout.Blocks).Title);
+        var ownWeek = await plan.GetWeekAsync(Monday, 1);
+        Assert.Equal("Propio", Assert.Single(ownWeek.Layout.Blocks).Title);
+        Assert.Equal(ActivityStatus.Completed, Assert.Single(ownWeek.ActivityStatuses).Value);
 
         var detail = await plan.GetPlannedBlockDetailAsync(Monday, 2, 2);
         Assert.Equal("Descripción para consulta", detail.Description);
         Assert.Equal(2m, detail.PlannedHours);
         Assert.Equal(Monday, detail.ScheduledDate);
+        Assert.Equal(week.ActivityStatuses[detail.ActivityId], detail.Status);
         await Assert.ThrowsAsync<ArgumentException>(() => plan.GetPlannedBlockDetailAsync(Monday, 2, 1));
         await Assert.ThrowsAsync<ArgumentException>(() => plan.GetPlannedBlockDetailAsync(Monday, 2, 3));
 
@@ -184,8 +188,8 @@ public sealed class DefaultWeekPreferenceTests
                 new Person { Id = 4, Name = "Usuario inactivo", IsActive = false });
 
             db.Activities.AddRange(
-                new Activity { Id = 1, PersonId = 1, Title = "Propio", CurrentEstimateHours = 8 },
-                new Activity { Id = 2, PersonId = 2, Title = "Ajeno", Description = "Descripción para consulta", CurrentEstimateHours = 8 },
+                new Activity { Id = 1, PersonId = 1, Title = "Propio", CurrentEstimateHours = 8, Status = ActivityStatus.Completed },
+                new Activity { Id = 2, PersonId = 2, Title = "Ajeno", Description = "Descripción para consulta", CurrentEstimateHours = 8, Status = ActivityStatus.InProgress },
                 new Activity { Id = 3, PersonId = 2, Title = "Siguiente", CurrentEstimateHours = 8 },
                 new Activity { Id = 4, PersonId = 2, Title = "Preparación", CurrentEstimateHours = 8 });
             db.WeeklyPlans.AddRange(

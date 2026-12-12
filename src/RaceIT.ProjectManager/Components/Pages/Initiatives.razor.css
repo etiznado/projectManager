@@ -46,6 +46,10 @@
 .delivery-state.atrisk, .delivery-delay { background: var(--tint-risk); color: var(--risk); }
 .delivery-state.overdue { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .card-projects { display: flex; flex-direction: column; flex: 1; width: 100%; min-height: 0; overflow-y: auto; }
+.card-projects {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted) 48%, transparent) transparent;
+}
 .card-projects.single { justify-content: center; }
 .card-project { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .55rem 0; font-size: .9rem; }
 .card-project + .card-project { border-top: 1px solid var(--panel-border); }
@@ -73,6 +77,18 @@
 .delivery-activity { border: 1px solid var(--panel-border); border-radius: 8px; padding: .55rem 1rem; overflow-wrap: anywhere; max-width: 100%; font-size: .9rem; }
 .delivery-activity.completed { color: var(--ok); background: var(--tint-ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
 .delivery-activity.inprogress { border-color: var(--risk); }
+.delivery-activity[draggable="true"] { cursor: grab; position: relative; }
+.delivery-activity[data-drop-side]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+    pointer-events: none;
+}
+.delivery-activity[data-drop-side="before"]::before { inset-inline-start: -.35rem; }
+.delivery-activity[data-drop-side="after"]::before { inset-inline-end: -.35rem; }
 .activity-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .initiative-plan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .initiative-plan-card { min-width: 0; padding: .9rem clamp(.85rem, 2vw, 1.25rem); color: var(--text); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 14px; }
@@ -119,7 +135,7 @@
 .plan-project-date { color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .plan-project-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .35rem .8rem; color: var(--muted); font-size: .85rem; }
 .plan-project-status { padding: .15rem .55rem; border-radius: 999px; background: var(--tint-accent); }
-.plan-project-status.inprogress { color: var(--accent); }
+.plan-project-status.inprogress { color: var(--risk); background: var(--tint-risk); }
 .plan-project-status.completed { color: var(--ok); background: var(--tint-ok); }
 .plan-project-count { min-width: 7rem; text-align: right; }
 .plan-project-details { padding: 0 .35rem .8rem 1.9rem; }
@@ -147,4 +163,17 @@
     .project-heading h2 { font-size: 1.2rem; padding: 0; }
     .delivery-activity { padding: .5rem .7rem; }
 }
+@media (min-width: 900px) and (pointer: fine) and (hover: hover) {
+    .initiative-plan { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .delivery-carousel { grid-template-columns: minmax(0, 1fr); }
+    .initiative-track {
+        grid-auto-flow: row;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        overflow: visible;
+        scroll-snap-type: none;
+    }
+    .carousel-arrow { display: none; }
+    .initiative-detail { margin-inline: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) { .initiative-track { scroll-behavior: auto; } .date-value { transition: none; } }

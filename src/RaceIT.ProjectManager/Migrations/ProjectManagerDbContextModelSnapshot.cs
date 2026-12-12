@@ -323,6 +323,29 @@ namespace RaceIT.ProjectManager.Migrations
                     b.ToTable("Initiatives");
                 });
 
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.InitiativeActivityPosition", b =>
+                {
+                    b.Property<int>("PersonId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ActivityId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int");
+
+                    b.HasKey("PersonId", "ProjectId", "ActivityId");
+
+                    b.HasIndex("ActivityId");
+
+                    b.HasIndex("ProjectId");
+
+                    b.ToTable("InitiativeActivityPositions");
+                });
+
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.InitiativeExpansion", b =>
                 {
                     b.Property<int>("PersonId")
@@ -1141,6 +1164,27 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsRequired();
 
                     b.Navigation("Person");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.InitiativeActivityPosition", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Activity", null)
+                        .WithMany()
+                        .HasForeignKey("ActivityId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("RaceIT.ProjectManager.Domain.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.InitiativeExpansion", b =>

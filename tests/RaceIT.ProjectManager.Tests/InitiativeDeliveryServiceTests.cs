@@ -28,7 +28,7 @@ public sealed class InitiativeDeliveryServiceTests
         Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-2\"", html);
         Assert.Contains("id=\"plan-projects-1\" hidden", html);
         Assert.Contains("id=\"plan-projects-2\" hidden", html);
-        Assert.Contains("Vista actual: Todas. Cambiar a En marcha", html);
+        Assert.Contains("Vista actual: Todas. Cambiar a En progreso", html);
         Assert.Matches("""<button\b[^>]*class="secondary delivery-control initiative-filter"[^>]*aria-pressed="false"[^>]*>\s*Todas\s*<svg""", html);
         Assert.DoesNotContain("Sin Iniciativa", html);
         Assert.DoesNotContain("plan-project-toggle", html);
@@ -340,6 +340,53 @@ public sealed class InitiativeDeliveryServiceTests
         var html = await RenderInitiatives(fixture);
         Assert.Contains("aria-expanded=\"true\" aria-controls=\"plan-projects-1\"", html);
         Assert.Contains("aria-expanded=\"false\" aria-controls=\"plan-projects-2\"", html);
+    }
+
+    [Fact]
+    public async Task Reordering_a_project_persists_and_leaves_planning_and_other_projects_untouched()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = fixture.Deliveries(1);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        db.PlanBlocks.Add(new PlanBlock { WeeklyPlanId = 1, ActivityId = 4, Position = 1, PlannedHours = 2 });
+        await db.SaveChangesAsync();
+        var before = await fixture.PlanningSnapshot();
+
+        async Task<int[]> Order(int projectId) => (await fixture.Deliveries(1).GetAsync()).SelectMany(group => group.VisibleProjects)
+            .Single(project => project.Id == projectId).Activities.Select(activity => activity.Id).ToArray();
+
+        Assert.Equal(new[] { 4, 5 }, await Order(3));
+        await service.MoveActivityAsync(null, 3, 4, 5, true, [4, 5]);
+        Assert.Equal(new[] { 5, 4 }, await Order(3));
+        Assert.Equal(new[] { 1 }, await Order(1));
+        Assert.Equal(before, await fixture.PlanningSnapshot());
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MoveActivityAsync(null, 3, 4, 5, false, [4, 5]));
+        Assert.Equal(new[] { 5, 4 }, await Order(3));
+        await service.MoveActivityAsync(null, 3, 4, 5, false, [5, 4]);
+        Assert.Equal(new[] { 4, 5 }, await Order(3));
+
+        db.Activities.Add(new Activity { Id = 6, PersonId = 1, ProjectId = 3, Title = "Sin posición", CreatedAt = DateTimeOffset.UnixEpoch });
+        await db.SaveChangesAsync();
+        Assert.Equal(new[] { 4, 5, 6 }, await Order(3));
+    }
+
+    [Fact]
+    public async Task Reordering_rejects_hidden_activities_cross_project_drops_and_unavailable_projects()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = fixture.Deliveries(1);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MoveActivityAsync(null, 3, 4, 1, false, [4, 5]));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MoveActivityAsync(null, 1, 1, 3, true, [1, 3]));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MoveActivityAsync(2, 3, 4, 5, true, [4, 5]));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Deliveries(2).MoveActivityAsync(0, 3, 4, 5, true, [4, 5]));
+
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        db.JarvisPlanningStates.Add(new() { EntityKind = "initiative", EntityId = 2, IsClosed = true });
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MoveActivityAsync(null, 3, 4, 5, true, [4, 5]));
+        Assert.Empty(await db.InitiativeActivityPositions.ToArrayAsync());
     }
 
     [Theory]

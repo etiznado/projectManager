@@ -37,7 +37,8 @@ function controller(root) {
         const rail = track.getBoundingClientRect();
         const selected = card.getBoundingClientRect();
         const center = selected.left + selected.width / 2;
-        root.dataset.pointerVisible = String(center > rail.left + 12 && center < rail.right - 12);
+        const finalRow = getComputedStyle(track).gridAutoFlow !== 'row' || rail.bottom - selected.bottom < 12;
+        root.dataset.pointerVisible = String(finalRow && center > rail.left + 12 && center < rail.right - 12);
         root.style.setProperty('--pointer-x', `${center - bounds.left}px`);
         root.style.setProperty('--pointer-top', `${selected.bottom - bounds.top - 1}px`);
         root.style.setProperty('--pointer-gap', `${Math.max(0, detail.getBoundingClientRect().top - selected.bottom + 2)}px`);
@@ -66,17 +67,77 @@ function controller(root) {
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
-    state = { frame: 0, schedule, trap, toggleFullscreen, fullscreenChanged, reference: null, observer: new ResizeObserver(schedule) };
+    let drag = null;
+    let target = null;
+    const clearTarget = () => {
+        target?.removeAttribute('data-drop-side');
+        target = null;
+    };
+    const endDrag = () => { clearTarget(); drag = null; };
+    const itemFrom = event => event.target instanceof Element
+        ? event.target.closest('.delivery-activity[data-activity-id]') : null;
+    const startDrag = event => {
+        const source = itemFrom(event);
+        if (!source?.draggable || !event.dataTransfer) return;
+        const list = source.parentElement;
+        endDrag();
+        drag = {
+            source, list, personView: list.dataset.personView,
+            order: Array.from(list.children, item => Number(item.dataset.activityId))
+        };
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', source.dataset.activityId);
+    };
+    const findTarget = event => {
+        const item = itemFrom(event);
+        return drag && drag.source.draggable && drag.list.dataset.personView === drag.personView &&
+            item?.parentElement === drag.list && item !== drag.source ? item : null;
+    };
+    const afterItem = (event, item) => {
+        const rect = item.getBoundingClientRect();
+        return event.clientX >= rect.left + rect.width / 2;
+    };
+    const dragOver = event => {
+        const item = findTarget(event);
+        clearTarget();
+        if (!item) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        target = item;
+        target.dataset.dropSide = afterItem(event, item) ? 'after' : 'before';
+    };
+    const dragLeave = event => {
+        if (target && itemFrom(event) === target && !(event.relatedTarget instanceof Node && target.contains(event.relatedTarget)))
+            clearTarget();
+    };
+    const drop = event => {
+        const item = findTarget(event);
+        if (item) {
+            event.preventDefault();
+            const { source, list, order } = drag;
+            const insertAfter = afterItem(event, item);
+            state.callback.invokeMethodAsync('MoveActivityAsync', Number(list.dataset.projectId),
+                Number(source.dataset.activityId), Number(item.dataset.activityId), insertAfter, order).catch(() => {});
+        }
+        endDrag();
+    };
+    const dragEvents = { dragstart: startDrag, dragover: dragOver, dragleave: dragLeave, drop, dragend: endDrag };
+    state = { frame: 0, schedule, trap, toggleFullscreen, fullscreenChanged, dragEvents, reference: null, observer: new ResizeObserver(schedule) };
     state.observer.observe(root);
     root.addEventListener('scroll', schedule, true);
     root.addEventListener('keydown', trap);
     root.addEventListener('click', toggleFullscreen);
+    for (const [event, listener] of Object.entries(dragEvents)) root.addEventListener(event, listener);
     document.addEventListener('fullscreenchange', fullscreenChanged);
     controllers.set(root, state);
     return state;
 }
 
-export function update(root) { controller(root).schedule(); }
+export function update(root, callback) {
+    const state = controller(root);
+    state.callback = callback;
+    state.schedule();
+}
 export function scroll(root, direction) {
     const track = root.querySelector('.initiative-track');
     if (track) track.scrollBy({ left: direction * track.clientWidth * .85, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
@@ -97,6 +158,7 @@ export function dispose(root) {
     root.removeEventListener('scroll', state.schedule, true);
     root.removeEventListener('keydown', state.trap);
     root.removeEventListener('click', state.toggleFullscreen);
+    for (const [event, listener] of Object.entries(state.dragEvents)) root.removeEventListener(event, listener);
     document.removeEventListener('fullscreenchange', state.fullscreenChanged);
     controllers.delete(root);
 }
