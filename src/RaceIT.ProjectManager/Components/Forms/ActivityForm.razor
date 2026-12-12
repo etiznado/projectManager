@@ -5,41 +5,21 @@
 @inject WorkRecordService Time
 
 @if (error is not null) { <p role="alert">@error</p> }
-<EditForm Model="input" OnValidSubmit="SaveAsync" FormName="@(ExistingActivity is null ? "activity" : "edit-activity")">
-    <DataAnnotationsValidator /><ValidationSummary />
-    <label>Título<InputText @bind-Value="input.Title" /></label>
-    <label>Descripción (opcional)<InputTextArea @bind-Value="input.Description" maxlength="2000" /></label>
-    <label>Proyecto (opcional)
-        <InputSelect @bind-Value="input.ProjectId">
-            <option value="">Sin proyecto (tarea suelta)</option>
-            @foreach (var project in projects) { <option value="@project.Id">@project.Name</option> }
-        </InputSelect>
-    </label>
-    @if (isAdmin && !AssignToCurrentPerson)
-    {
-        <label>Responsable (opcional)
-            <InputSelect @bind-Value="input.PersonId">
-                <option value="">Sin responsable</option>
-                @foreach (var person in people) { <option value="@person.Id">@person.Name</option> }
-            </InputSelect>
-        </label>
-    }
-    <label>Estimación total (horas)<InputNumber @bind-Value="input.CurrentEstimateHours" ParsingErrorMessage="Captura un número válido." step="@(ExistingActivity is null ? "0.25" : "0.01")" /></label>
-    <div class="form-actions">
-        <button type="submit" disabled="@saving">@(ExistingActivity is null ? "Crear actividad" : "Guardar cambios")</button>
-        @if (ExistingActivity is not null || OnCancel.HasDelegate)
-        {
-            <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">@(ExistingActivity is null ? "Cancelar" : "Cancelar edición")</button>
-        }
-    </div>
-</EditForm>
-@if (detail is not null)
+@if (WorkActionsLayout is not null)
 {
-    <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="RefreshStatusAsync" OtherWriteInProgress="() => saving" />
+    @WorkActionsLayout(WorkActions)
+}
+@(FieldsLayout is null ? Fields : FieldsLayout(Fields))
+@if (WorkActionsLayout is null)
+{
+    @WorkActions
 }
 
 @code {
     [Parameter] public bool AssignToCurrentPerson { get; set; }
+    [Parameter] public RenderFragment<RenderFragment>? FieldsLayout { get; set; }
+    [Parameter] public RenderFragment<RenderFragment>? WorkActionsLayout { get; set; }
+    [Parameter] public bool ShowAdditionalWorkActions { get; set; } = true;
     [Parameter] public Activity? ExistingActivity { get; set; }
     [Parameter] public int? InitialProjectId { get; set; }
     [Parameter] public int? InitialPersonId { get; set; }
@@ -47,6 +27,42 @@
     [Parameter] public EventCallback<Activity> OnCreated { get; set; }
     [Parameter] public EventCallback<Activity> OnSaved { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
+
+    private RenderFragment Fields => @<EditForm Model="input" OnValidSubmit="SaveAsync" FormName="@(ExistingActivity is null ? "activity" : "edit-activity")">
+        <DataAnnotationsValidator /><ValidationSummary />
+        <label>Título<InputText @bind-Value="input.Title" /></label>
+        <label>Descripción (opcional)<InputTextArea @bind-Value="input.Description" maxlength="2000" /></label>
+        <label>Proyecto (opcional)
+            <InputSelect @bind-Value="input.ProjectId">
+                <option value="">Sin proyecto (tarea suelta)</option>
+                @foreach (var project in projects) { <option value="@project.Id">@project.Name</option> }
+            </InputSelect>
+        </label>
+        @if (isAdmin && !AssignToCurrentPerson)
+        {
+            <label>Responsable (opcional)
+                <InputSelect @bind-Value="input.PersonId">
+                    <option value="">Sin responsable</option>
+                    @foreach (var person in people) { <option value="@person.Id">@person.Name</option> }
+                </InputSelect>
+            </label>
+        }
+        <label>Estimación total (horas)<InputNumber @bind-Value="input.CurrentEstimateHours" ParsingErrorMessage="Captura un número válido." step="@(ExistingActivity is null ? "0.25" : "0.01")" /></label>
+        <div class="form-actions">
+            <button type="submit" disabled="@saving">@(ExistingActivity is null ? "Crear actividad" : "Guardar cambios")</button>
+            @if (ExistingActivity is not null || OnCancel.HasDelegate)
+            {
+                <button type="button" class="secondary" disabled="@saving" @onclick="() => OnCancel.InvokeAsync()">@(ExistingActivity is null ? "Cancelar" : "Cancelar edición")</button>
+            }
+        </div>
+    </EditForm>;
+
+    private RenderFragment WorkActions => @<text>
+        @if (detail is not null)
+        {
+            <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="RefreshStatusAsync" OtherWriteInProgress="() => saving" ShowAdditionalActions="ShowAdditionalWorkActions" />
+        }
+    </text>;
 
     private ActivityInput input = new();
     private List<Project> projects = [];

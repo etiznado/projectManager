@@ -1,10 +1,78 @@
+.activity-collaboration {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 1rem;
+}
+
+.activity-main,
+.activity-comments-pane {
+    min-width: 0;
+    max-height: min(68dvh, 44rem);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+}
+
+.activity-main {
+    padding: .125rem .75rem .125rem .125rem;
+}
+
+.activity-comments-pane {
+    border-inline-start: 1px solid var(--panel-border);
+    padding: .125rem .125rem .125rem 1rem;
+}
+
+.activity-comments-pane h3 {
+    margin: 0 0 .65rem;
+}
+
+.activity-main ::deep .work-status-buttons {
+    margin: 0 0 .65rem;
+}
+
+.activity-main ::deep .work-status-buttons button {
+    min-height: 36px;
+    padding: .4rem .65rem;
+    font-size: .85rem;
+}
+
+.comment-form.new-comment textarea {
+    box-sizing: border-box;
+    max-width: none;
+    height: 2.5rem;
+    min-height: 2.5rem;
+    resize: none;
+}
+
+.comment-form.new-comment textarea:focus {
+    height: 6rem;
+    resize: vertical;
+}
+
+@media (max-width: 720px) {
+    .activity-collaboration {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .activity-main {
+        max-height: none;
+        overflow: visible;
+        padding-inline-end: .125rem;
+    }
+
+    .activity-comments-pane {
+        border-inline-start: 0;
+        border-block-start: 1px solid var(--panel-border);
+        padding: .85rem .125rem .125rem;
+    }
+}
+
 .photo-upload-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: .45rem;
-    padding: .55rem .15rem;
-    margin-bottom: .7rem;
+    padding: .125rem .125rem .65rem;
+    margin-bottom: .85rem;
     border-bottom: 1px solid var(--panel-border);
     background: var(--panel);
 }
@@ -14,7 +82,7 @@
     margin: 0;
 }
 
-.photo-upload-actions progress {
+.photo-upload-status progress {
     inline-size: 2.5rem;
     margin-inline-end: .35rem;
     vertical-align: middle;
@@ -25,13 +93,24 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 44px;
+    min-height: 36px;
     margin: 0;
     padding: .4rem .65rem;
-    border: 1px solid var(--panel-border);
+    border: 1px solid color-mix(in srgb, var(--accent) 68%, var(--panel-border));
     border-radius: 6px;
+    background: var(--tint-accent);
+    font-size: .85rem;
     color: var(--text);
     cursor: pointer;
+}
+
+.photo-upload-action[for="activity-camera-input"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 .65rem color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.photo-upload-action:hover {
+    border-color: var(--accent);
 }
 
 .photo-upload-action:has(input:focus-visible) {
@@ -102,6 +181,36 @@
     align-items: baseline;
 }
 
+.comment-timestamp {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    min-width: 0;
+}
+
+.comment-edit {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+}
+
+.comment-edit:not(:disabled):hover {
+    color: var(--accent);
+    border-color: var(--panel-border);
+}
+
+.comment-edit svg {
+    width: .85rem;
+    height: .85rem;
+}
+
 .comment-meta time,
 .photo-author {
     font-size: .85rem;
@@ -111,10 +220,6 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     margin: .4rem 0;
-}
-
-.activity-photos {
-    margin-top: 1rem;
 }
 
 .photo-grid {
@@ -198,4 +303,44 @@
     inset: .9rem .9rem auto auto;
     color: CanvasText;
     background: Canvas;
+}
+.activity-main ::deep .initiative-activity-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: .5rem;
+    padding: .125rem .125rem .65rem;
+    margin-bottom: .85rem;
+    border-bottom: 1px solid var(--panel-border);
+}
+
+.activity-main ::deep .initiative-activity-toolbar .photo-upload-actions {
+    border: 0;
+    padding: 0;
+    margin: 0;
+}
+
+.activity-main ::deep .initiative-activity-toolbar .photo-upload-action svg {
+    width: 1.2rem;
+    height: 1.2rem;
+}
+
+.activity-main ::deep .initiative-work-actions {
+    margin-inline-start: auto;
+}
+
+.activity-main ::deep .initiative-work-actions .work-status-buttons {
+    margin: 0;
+    justify-content: flex-end;
+}
+
+.activity-main ::deep .initiative-work-actions .work-status-buttons button:first-child {
+    background: transparent;
+    border: 1px solid var(--panel-border);
+    color: var(--text);
+}
+
+.activity-main ::deep .initiative-work-actions .work-status-buttons button:first-child:hover:not(:disabled) {
+    border-color: var(--accent);
 }

@@ -4,7 +4,7 @@
 @if (Detail.Activity.Status != ActivityStatus.Completed)
 {
     @if (error is not null) { <p role="alert">@error</p> }
-    <div class="form-actions">
+    <div class="form-actions work-status-buttons">
         @if (Detail.Activity.Status == ActivityStatus.Pending)
         {
             <button type="button" disabled="@Blocked" @onclick="StartAsync">Iniciar</button>
@@ -17,11 +17,17 @@
         {
             <button type="button" disabled="@Blocked" @onclick="StartAsync">Reanudar</button>
         }
-        <button type="button" class="secondary" disabled="@Blocked" @onclick="() => showManual = !showManual">Registrar tiempo</button>
+        @if (ShowAdditionalActions)
+        {
+            <button type="button" class="secondary" disabled="@Blocked" @onclick="() => showManual = !showManual">Registrar tiempo</button>
+        }
         <button type="button" class="secondary" disabled="@Blocked" @onclick="CompleteAsync">Completar</button>
-        <button type="button" class="secondary" disabled="@Blocked" @onclick="ContinueAsync">Continuar</button>
+        @if (ShowAdditionalActions)
+        {
+            <button type="button" class="secondary" disabled="@Blocked" @onclick="ContinueAsync">Continuar</button>
+        }
     </div>
-    @if (showManual)
+    @if (ShowAdditionalActions && showManual)
     {
         <EditForm Model="manualInput" OnValidSubmit="RecordManualAsync" FormName="manual-time">
             <DataAnnotationsValidator /><ValidationSummary />
@@ -34,6 +40,7 @@
 
 @code {
     [Parameter, EditorRequired] public WorkRecordService.ActivityDetail Detail { get; set; } = default!;
+    [Parameter] public bool ShowAdditionalActions { get; set; } = true;
     [Parameter] public EventCallback<int?> OnChanged { get; set; }
     [Parameter] public Func<bool>? OtherWriteInProgress { get; set; }
 

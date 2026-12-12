@@ -18,6 +18,8 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     public DbSet<Activity> Activities => Set<Activity>();
     public DbSet<ActivityComment> ActivityComments => Set<ActivityComment>();
     public DbSet<ActivityPhoto> ActivityPhotos => Set<ActivityPhoto>();
+    public DbSet<ActivityChecklist> ActivityChecklists => Set<ActivityChecklist>();
+    public DbSet<ActivityChecklistItem> ActivityChecklistItems => Set<ActivityChecklistItem>();
     public DbSet<ActivityDependency> ActivityDependencies => Set<ActivityDependency>();
     public DbSet<WeeklyPlan> WeeklyPlans => Set<WeeklyPlan>();
     public DbSet<PlanBlock> PlanBlocks => Set<PlanBlock>();
@@ -92,6 +94,20 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             entity.HasOne(x => x.Uploader).WithMany().HasForeignKey(x => x.UploaderId).OnDelete(DeleteBehavior.NoAction);
             entity.ToTable(t => t.HasCheckConstraint("CK_ActivityPhotos_Dimensions",
                 "[Width] BETWEEN 1 AND 1200 AND [Height] BETWEEN 1 AND 1200"));
+        });
+        model.Entity<ActivityChecklist>(entity =>
+        {
+            entity.HasKey(x => x.ActivityId);
+            entity.Property(x => x.ActivityId).ValueGeneratedNever();
+            entity.HasOne<Activity>().WithOne().HasForeignKey<ActivityChecklist>(x => x.ActivityId)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+        model.Entity<ActivityChecklistItem>(entity =>
+        {
+            entity.Property(x => x.Text).HasMaxLength(ActivityChecklistItem.MaxTextLength);
+            entity.HasIndex(x => new { x.ActivityId, x.Id });
+            entity.HasOne<ActivityChecklist>().WithMany(x => x.Items).HasForeignKey(x => x.ActivityId)
+                .OnDelete(DeleteBehavior.NoAction);
         });
         model.Entity<ActivityDependency>().HasKey(x => new { x.PredecessorId, x.SuccessorId });
         model.Entity<ActivityDependency>()

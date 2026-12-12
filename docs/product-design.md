@@ -86,11 +86,13 @@ En **Configuración de usuario**, cada administrador puede guardar qué semana s
 
 ### Comentarios y fotos
 
-Las actividades existentes muestran el mismo panel de Comentarios y fotos en Mi semana y en el detalle de Iniciativas. En el modal de Iniciativas, la pestaña Detalle conserva el formulario de actividad. En escritorio y móvil, los controles Tomar foto y Elegir fotos y su ayuda aparecen al principio del panel y se desplazan con el contenido.
+El detalle de una actividad en Mi semana e Iniciativas muestra dos columnas en escritorio. A la izquierda están el título, las acciones de trabajo disponibles, las fotos, el checklist y los controles de detalle o planificación. A la derecha, el editor y el historial de comentarios tienen su propio desplazamiento. En pantallas estrechas, las secciones se apilan. En Iniciativas, una fila reúne los iconos de fotos a la izquierda y la acción de sesión vigente junto a Completar a la derecha. Mi semana conserva Registrar tiempo y Continuar. En Iniciativas, el formulario de la actividad está debajo del checklist, dentro de la sección «Editar», cerrada al abrir el modal.
 
-El detalle de actividad muestra el título, estado y descripción encima de las pestañas. «Comentarios y fotos» abre primero. Los comentarios muestran autor y fecha, y el autor puede editar sus propios comentarios y borrar las fotos que subió. Un administrador puede además editar comentarios y borrar fotos de otras personas. «Plan y horas» conserva los controles de planificación y trabajo que correspondan al contexto elegido.
+El campo para escribir un comentario es compacto y se amplía al recibir el foco. Los comentarios muestran autor y fecha, y el autor puede editar sus propios comentarios y borrar las fotos que subió. Un administrador puede además editar comentarios y borrar fotos de otras personas.
 
-«Tomar foto» solicita la cámara del dispositivo compatible. «Elegir fotos» abre la galería o los archivos. También puedes arrastrar fotos al detalle. Las miniaturas permanecen debajo de los comentarios. Se aceptan JPEG, PNG, GIF y WebP de hasta 12 MB y 36 megapíxeles por archivo. Las imágenes se guardan en WebP y su lado mayor se reduce a 1,200 píxeles cuando supera ese tamaño, conservando la proporción. Selecciona una miniatura para abrir la foto ampliada. En el visor, usa Anterior o Siguiente, o desliza horizontalmente la foto para recorrer las miniaturas en su orden.
+«Tomar foto» solicita la cámara del dispositivo compatible. «Elegir fotos» abre la galería o los archivos. También puedes arrastrar fotos al detalle. Se aceptan JPEG, PNG, GIF y WebP de hasta 12 MB y 36 megapíxeles por archivo. Las imágenes se guardan en WebP y su lado mayor se reduce a 1,200 píxeles cuando supera ese tamaño, conservando la proporción. Selecciona una miniatura para abrir la foto ampliada. En el visor, usa Anterior o Siguiente, o desliza horizontalmente la foto para recorrer las miniaturas en su orden.
+
+La sección «Checklist» muestra la misma lista de la actividad en «Mi semana» y en el detalle existente de «Iniciativas». Quien tiene permiso de edición puede agregar un checklist sin nombre, agregar elementos y marcarlos o desmarcarlos como completados. Al consultar el bloque de la semana de otra persona, el checklist se muestra en modo de lectura.
 
 ### Repartir una actividad entre días
 

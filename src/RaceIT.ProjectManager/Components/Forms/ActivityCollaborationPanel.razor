@@ -4,108 +4,74 @@
 @inject IJSRuntime JS
 @inject ILogger<ActivityCollaborationPanel> Logger
 
+
 <div class="activity-collaboration" @ref="panel">
-    @if (error is not null)
-    {
-        <p role="alert">@error</p>
-    }
-    @if (data is null)
-    {
-        @if (error is null) { <p role="status">Cargando comentarios y fotos…</p> }
-    }
-    else
-    {
-        <div class="photo-upload-actions">
-            <label class="photo-upload-action" for="activity-camera-input">
-                Tomar foto
-                <InputFile id="activity-camera-input" OnChange="UploadAsync" accept="image/*"
-                           capture="environment" disabled="@busy" />
-            </label>
-            <label class="photo-upload-action" for="activity-photo-input">
-                Elegir fotos
-                <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
-                           multiple disabled="@busy" />
-            </label>
-            <p class="muted" role="status">
-                @if (uploadingPhotos)
-                {
-                    <progress aria-hidden="true"></progress>
-                    <span>Subiendo fotos…</span>
-                }
-                else
-                {
-                    <span>También puedes arrastrar fotos a esta ventana.</span>
-                }
-            </p>
-        </div>
-
-        <form class="comment-form" @onsubmit="AddCommentAsync" @onsubmit:preventDefault>
-            <label for="activity-new-comment">Comentario</label>
-            <textarea id="activity-new-comment" @bind="newComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="3"></textarea>
-            <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(newComment))">Agregar comentario</button>
-        </form>
-
-        @if (data.Comments.Count > 0)
+    <div class="activity-main">
+        @if (error is not null)
         {
-            <ul class="activity-comments" aria-label="Comentarios">
-                @foreach (var comment in data.Comments)
-                {
-                    <li @key="comment.Id">
-                        <span class="comment-avatar" aria-hidden="true">@Initials(comment.Author)</span>
-                        <div class="comment-content">
-                            <div class="comment-meta">
-                                <strong>@comment.Author</strong>
-                                <time datetime="@Utc(comment.CreatedAtUtc).ToString("O")">@LocalDate(comment.CreatedAtUtc)</time>
-                            </div>
-                            @if (editingId == comment.Id)
-                            {
-                                <form class="comment-form" @onsubmit="SaveCommentAsync" @onsubmit:preventDefault>
-                                    <label for="activity-edit-comment">Editar comentario</label>
-                                    <textarea id="activity-edit-comment" @bind="editComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="3"></textarea>
-                                    <div class="form-actions">
-                                        <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(editComment))">Guardar</button>
-                                        <button type="button" class="secondary" disabled="@busy" @onclick="() => editingId = null">Cancelar</button>
-                                    </div>
-                                </form>
-                            }
-                            else
-                            {
-                                <p class="comment-text">@comment.Body</p>
-                                @if (comment.CanEdit)
-                                {
-                                    <button type="button" class="secondary" disabled="@busy" @onclick="() => StartEdit(comment)">Editar</button>
-                                }
-                            }
-                        </div>
-                    </li>
-                }
-            </ul>
+            <p role="alert">@error</p>
         }
+        @ChildContent((PhotoActions, PhotosAndChecklist))
+    </div>
 
-        <div class="activity-photos">
-            <h3>Fotos</h3>
-            @if (data.Photos.Count > 0)
+    <section class="activity-comments-pane" aria-label="Comentarios" tabindex="0">
+        <h3>Comentarios</h3>
+        @if (data is not null)
+        {
+            <form class="comment-form new-comment" @onsubmit="AddCommentAsync" @onsubmit:preventDefault>
+                <textarea aria-label="Escribe un comentario" placeholder="Escribe un comentario…" @bind="newComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="1"></textarea>
+                <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(newComment))">Guardar</button>
+            </form>
+
+            @if (data.Comments.Count > 0)
             {
-                <ul class="photo-grid" aria-label="Fotos de la actividad">
-                    @foreach (var photo in data.Photos)
+                <ul class="activity-comments" aria-label="Comentarios">
+                    @foreach (var comment in data.Comments)
                     {
-                        <li @key="photo.Id">
-                            <button type="button" class="secondary photo-thumbnail" id="@PhotoButtonId(photo.Id)"
-                                    aria-label="@($"Ampliar foto de {photo.Uploader}")" disabled="@busy"
-                                    @onclick="() => OpenPhotoAsync(photo.Id)">
-                                <img src="@ImageSource(photo.Thumbnail)" alt="" loading="lazy" />
-                            </button>
-                            <span class="photo-author">@photo.Uploader</span>
-                            @if (photo.CanDelete)
-                            {
-                                <button type="button" class="secondary" disabled="@busy" @onclick="() => DeletePhotoAsync(photo.Id)">Borrar foto</button>
-                            }
+                        <li @key="comment.Id">
+                            <span class="comment-avatar" aria-hidden="true">@Initials(comment.Author)</span>
+                            <div class="comment-content">
+                                <div class="comment-meta">
+                                    <strong>@comment.Author</strong>
+                                    <span class="comment-timestamp">
+                                        <time datetime="@Utc(comment.CreatedAtUtc).ToString("O")">@LocalDate(comment.CreatedAtUtc)</time>
+                                        @if (comment.CanEdit && editingId != comment.Id)
+                                        {
+                                            <button type="button" class="secondary comment-edit" aria-label="Editar comentario" title="Editar comentario"
+                                                    disabled="@busy" @onclick="() => StartEdit(comment)">
+                                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                                                    <path d="M15 5l4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4L4.5 15z" />
+                                                </svg>
+                                            </button>
+                                        }
+                                    </span>
+                                </div>
+                                @if (editingId == comment.Id)
+                                {
+                                    <form class="comment-form" @onsubmit="SaveCommentAsync" @onsubmit:preventDefault>
+                                        <label for="activity-edit-comment">Editar comentario</label>
+                                        <textarea id="activity-edit-comment" @bind="editComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="3"></textarea>
+                                        <div class="form-actions">
+                                            <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(editComment))">Guardar</button>
+                                            <button type="button" class="secondary" disabled="@busy" @onclick="() => editingId = null">Cancelar</button>
+                                        </div>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <p class="comment-text">@comment.Body</p>
+                                }
+                            </div>
                         </li>
                     }
                 </ul>
             }
-        </div>
-    }
+        }
+        else if (error is null)
+        {
+            <p role="status">Cargando comentarios y fotos…</p>
+        }
+    </section>
 
     <dialog class="activity-photo-viewer" aria-label="Foto ampliada" @ref="viewer"
             @onclick:stopPropagation @onkeydown:stopPropagation>
@@ -133,6 +99,82 @@
 
 @code {
     [Parameter, EditorRequired] public int ActivityId { get; set; }
+    [Parameter, EditorRequired] public ActivityChecklistContext ChecklistContext { get; set; } = default!;
+    [Parameter, EditorRequired] public RenderFragment<(RenderFragment PhotoActions, RenderFragment PhotosAndChecklist)> ChildContent { get; set; } = default!;
+
+    private bool UsePhotoIcons => ChecklistContext is ActivityChecklistContext.Initiatives;
+
+    private RenderFragment PhotoActions => @<div class="photo-upload-actions">
+        @if (data is not null)
+        {
+            <label class="photo-upload-action" for="activity-camera-input" title="Tomar foto">
+                @if (UsePhotoIcons)
+                {
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+                        <circle cx="12" cy="13.5" r="3.5" />
+                    </svg>
+                }
+                else
+                {
+                    <span>Tomar foto</span>
+                }
+                <InputFile id="activity-camera-input" aria-label="Tomar foto" OnChange="UploadAsync" accept="image/*"
+                           capture="environment" disabled="@busy" />
+            </label>
+            <label class="photo-upload-action" for="activity-photo-input" title="Elegir fotos">
+                @if (UsePhotoIcons)
+                {
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="M3 19V5h7l2 3h9v11z" />
+                    </svg>
+                }
+                else
+                {
+                    <span>Elegir fotos</span>
+                }
+                <InputFile id="activity-photo-input" aria-label="Elegir fotos" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
+                           multiple disabled="@busy" />
+            </label>
+            @if (uploadingPhotos && !UsePhotoIcons)
+            {
+                @UploadStatus
+            }
+        }
+    </div>;
+
+    private static RenderFragment UploadStatus => @<p class="muted photo-upload-status" role="status"><progress aria-hidden="true"></progress> Subiendo fotos…</p>;
+
+    private RenderFragment PhotosAndChecklist => @<div>
+    @if (data is not null)
+    {
+        @if (uploadingPhotos && UsePhotoIcons)
+        {
+            @UploadStatus
+        }
+        @if (data.Photos.Count > 0)
+        {
+            <ul class="photo-grid" aria-label="Fotos de la actividad">
+                @foreach (var photo in data.Photos)
+                {
+                    <li @key="photo.Id">
+                        <button type="button" class="secondary photo-thumbnail" id="@PhotoButtonId(photo.Id)"
+                                aria-label="@($"Ampliar foto de {photo.Uploader}")" disabled="@busy"
+                                @onclick="() => OpenPhotoAsync(photo.Id)">
+                            <img src="@ImageSource(photo.Thumbnail)" alt="" loading="lazy" />
+                        </button>
+                        <span class="photo-author">@photo.Uploader</span>
+                        @if (photo.CanDelete)
+                        {
+                            <button type="button" class="secondary" disabled="@busy" @onclick="() => DeletePhotoAsync(photo.Id)">Borrar foto</button>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+    <ActivityChecklistPanel @key="ActivityId" ActivityId="ActivityId" Context="ChecklistContext" />
+    </div>;
 
     private const int MaxPhotosPerSelection = 6;
     private readonly CancellationTokenSource lifetime = new();

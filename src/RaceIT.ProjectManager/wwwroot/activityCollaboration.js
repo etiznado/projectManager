@@ -19,7 +19,6 @@ export function attachDrop(panel) {
 
         const input = panel.querySelector("#activity-photo-input");
         if (!input || input.disabled || !event.dataTransfer.files.length) return;
-        popup.querySelector("#activity-collaboration-tab").click();
         input.files = event.dataTransfer.files;
         input.dispatchEvent(new Event("change", { bubbles: true }));
     };
