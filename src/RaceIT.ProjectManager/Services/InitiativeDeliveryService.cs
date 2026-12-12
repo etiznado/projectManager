@@ -105,6 +105,11 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         await ValidateViewTargetAsync(db, personId, selectedPersonId, cancellationToken);
 
+        if (access.JarvisRequest is { } jarvis)
+        {
+            var liveActor = await jarvis.ResolveAsync(db, cancellationToken);
+            selectedPersonId = WorkAccess.IsAdmin(liveActor) ? 0 : personId;
+        }
         if (!await VisibleProjects(db, personId, selectedPersonId).AnyAsync(project => project.Id == projectId, cancellationToken))
             throw new ArgumentException("El proyecto ya no está visible.");
 
@@ -117,7 +122,10 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         if (activityId == targetId || !order.Contains(activityId) || !order.Contains(targetId))
             throw new ArgumentException("Solo puedes mover actividades visibles dentro del mismo proyecto.");
         if (!order.SequenceEqual(observedOrder))
+        {
+            if (access.JarvisRequest is not null) throw new PlanningConflictException();
             throw new ArgumentException("La lista de actividades cambió. Vuelve a intentar el arrastre.");
+        }
 
         order.Remove(activityId);
         order.Insert(order.IndexOf(targetId) + (insertAfter ? 1 : 0), activityId);

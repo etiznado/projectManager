@@ -120,6 +120,8 @@ public sealed class WorkRecordService(IDbContextFactory<ProjectManagerDbContext>
         await access.RequireAuthenticatedAsync();
         if (hours <= 0) throw new ArgumentException("Registra una cantidad mayor a cero.");
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = access.DotRequest is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         var (_, personId) = await ResolveOwnedAsync(db, activityId);
         db.WorkRecords.Add(new WorkRecord
         {
@@ -130,17 +132,22 @@ public sealed class WorkRecordService(IDbContextFactory<ProjectManagerDbContext>
             Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim()
         });
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     public async Task CompleteAsync(int activityId)
     {
         await access.RequireAuthenticatedAsync();
         await using var db = await factory.CreateDbContextAsync();
-        var (activity, _) = await ResolveOwnedAsync(db, activityId);
+        await using var transaction = access.DotRequest is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var (activity, personId) = await ResolveOwnedAsync(db, activityId);
         var now = DateTimeOffset.Now;
         var openSessions = await db.WorkRecords
             .Where(x => x.ActivityId == activityId && x.Kind == WorkRecordKind.Session && x.End == null)
             .ToListAsync();
+        if (access.DotRequest is not null && openSessions.Any(open => open.PersonId != personId))
+            throw DotMyWeekRequest.Conflict();
         foreach (var open in openSessions)
         {
             var start = open.Start ?? now;
@@ -149,6 +156,7 @@ public sealed class WorkRecordService(IDbContextFactory<ProjectManagerDbContext>
         }
         activity.Status = ActivityStatus.Completed;
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     private async Task<(Activity Activity, int PersonId)> ResolveTimerActivityAsync(ProjectManagerDbContext db, int activityId, ClaimsPrincipal actor)
@@ -173,6 +181,13 @@ public sealed class WorkRecordService(IDbContextFactory<ProjectManagerDbContext>
 
     private async Task<(Activity Activity, int PersonId)> ResolveOwnedAsync(ProjectManagerDbContext db, int activityId)
     {
+        if (access.DotRequest?.PersonId is int dotPersonId)
+        {
+            await DotMyWeekRequest.RequireActiveAsync(db, dotPersonId);
+            var ownActivity = await db.Activities.SingleOrDefaultAsync(x => x.Id == activityId && x.PersonId == dotPersonId)
+                ?? throw DotMyWeekRequest.Missing();
+            return (ownActivity, dotPersonId);
+        }
         var activity = await db.Activities.SingleOrDefaultAsync(x => x.Id == activityId)
             ?? throw new ArgumentException("La actividad no existe.");
         await access.RequireOwnAsync(activity.PersonId);

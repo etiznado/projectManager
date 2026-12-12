@@ -91,6 +91,7 @@ public static class JarvisOpenFrontEndpoints
             Results.Ok(OpenFrontDto.From(await service.RecordAdvanceForConnectorAsync(user, frontId, request.Text, request.ExpectedRevision))));
         group.MapPut("/{frontId:int}/next-step", async (int frontId, TextRequest request, ClaimsPrincipal user, OpenFrontService service) =>
             Results.Ok(OpenFrontDto.From(await service.UpdateNextStepForConnectorAsync(user, frontId, request.Text, request.ExpectedRevision))));
+        group.MapJarvisRadarOperations();
         return endpoints;
     }
 }

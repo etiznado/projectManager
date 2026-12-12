@@ -35,7 +35,7 @@ public sealed partial class OpenFrontService
         var requested = personIds.Distinct().Order().ToArray();
         return JoinWithRetryAsync(async db =>
         {
-            var ownerId = await RequireActiveActorAsync(db, actor);
+            var ownerId = await RequireCollaborationActorAsync(db, actor);
             await RequireOpenOwnedFrontAsync(db, ownerId, frontId);
             if (requested.Length == 0 || requested.Contains(ownerId) ||
                 await db.People.CountAsync(person => person.IsActive && requested.Contains(person.Id)) != requested.Length)
@@ -54,7 +54,7 @@ public sealed partial class OpenFrontService
     public Task<OpenFront> JoinAsAdministratorAsync(ClaimsPrincipal actor, int frontId) =>
         JoinWithRetryAsync(async db =>
         {
-            var personId = await RequireActiveActorAsync(db, actor);
+            var personId = await RequireCollaborationActorAsync(db, actor);
             var administrator = await db.People.AnyAsync(person =>
                 person.Id == personId && person.IsActive && person.Role == PersonRole.Admin);
             if (!administrator) throw new OpenFrontUnavailableException();
@@ -87,7 +87,7 @@ public sealed partial class OpenFrontService
     {
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(FrontAccessIsolation(db));
-        var personId = await RequireActiveActorAsync(db, actor);
+        var personId = await RequireCollaborationActorAsync(db, actor);
         await RequireVisibleOpenFrontAsync(db, personId, frontId);
         var text = body?.Trim();
         if (string.IsNullOrEmpty(text) || text.Length > OpenFrontComment.MaxBodyLength)
@@ -106,6 +106,11 @@ public sealed partial class OpenFrontService
         await transaction.CommitAsync();
         return new OpenFrontCommentEntry(comment.Id, author, comment.Body, comment.CreatedAtUtc);
     }
+
+    private Task<int> RequireCollaborationActorAsync(ProjectManagerDbContext db, ClaimsPrincipal actor) =>
+        actor.Identities.Any(identity => identity.AuthenticationType == JarvisConnectorAccess.Scheme)
+            ? RequireConnectorAsync(db, actor)
+            : RequireActiveActorAsync(db, actor);
 
     private static async Task RequireOpenOwnedFrontAsync(ProjectManagerDbContext db, int personId, int frontId)
     {

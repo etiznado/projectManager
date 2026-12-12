@@ -23,6 +23,7 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
         await access.RequireAdminAsync();
         ValidateEditor(input);
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
         var template = new Template { Name = input.Name.Trim(), Category = input.Category };
         var order = 1;
         foreach (var item in input.Items)
@@ -34,6 +35,7 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
             });
         db.Templates.Add(template);
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
         return template;
     }
 
@@ -43,6 +45,7 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
         ValidateEditor(input);
 
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
         var template = await db.Templates.Include(x => x.Items).SingleOrDefaultAsync(x => x.Id == templateId)
             ?? throw new ArgumentException("La plantilla no existe.");
         template.Name = input.Name.Trim();
@@ -52,7 +55,10 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
         if (retainedIds.Count != retainedIds.Distinct().Count() || retainedIds.Any(id => !existing.ContainsKey(id)))
             throw new ArgumentException("La selección de elementos no corresponde a esta plantilla.");
 
-        db.TemplateItems.RemoveRange(template.Items.Where(x => !retainedIds.Contains(x.Id)).ToList());
+        var omitted = template.Items.Where(item => !retainedIds.Contains(item.Id)).ToList();
+        if (access.JarvisRequest is not null && omitted.Count != 0)
+            throw new ArgumentException("La edición por API conserva los elementos existentes.");
+        db.TemplateItems.RemoveRange(omitted);
         var added = new List<(TemplateItemEditInput Input, TemplateItem Entity)>();
         for (var i = 0; i < input.Items.Count; i++)
         {
@@ -70,6 +76,7 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
             }
         }
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
         foreach (var (source, item) in added) source.Id = item.Id;
         return template;
     }
@@ -100,8 +107,12 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
         if (weekStart.DayOfWeek != DayOfWeek.Monday || weekStart.DayNumber > DateOnly.MaxValue.DayNumber - 6)
             throw new ArgumentException("Selecciona una semana válida que comience en lunes.");
         await using var db = await factory.CreateDbContextAsync();
-        var template = await db.Templates.Include(x => x.Items).SingleOrDefaultAsync(x => x.Id == templateId)
-            ?? throw new ArgumentException("Selecciona una plantilla válida.");
+        await using var transaction = access.DotRequest is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        if (transaction is not null) await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        var template = await db.Templates.Include(x => x.Items).SingleOrDefaultAsync(x => x.Id == templateId);
+        if (template is null)
+            throw access.DotRequest is not null ? DotMyWeekRequest.Missing() : new ArgumentException("Selecciona una plantilla válida.");
         var items = template.Items.OrderBy(x => x.Order).ThenBy(x => x.Id).ToList();
         if (items.Count == 0) throw new ArgumentException("La plantilla no tiene actividades.");
         foreach (var item in items)
@@ -119,6 +130,8 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
             CurrentEstimateHours = item.EstimatedHours,
             Status = ActivityStatus.Pending
         }).ToList();
+        if (transaction is not null && activities.Any(activity => activity.Title.Length > 200))
+            throw new ArgumentException("Los títulos generados admiten hasta 200 caracteres.");
         db.Activities.AddRange(activities);
         for (var i = 0; i < items.Count; i++)
             if (items[i].DistributionDaysMask is int daysMask)
@@ -129,6 +142,7 @@ public sealed class TemplateService(IDbContextFactory<ProjectManagerDbContext> f
                     Revision = DateTime.UtcNow.Ticks
                 });
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
         return activities;
     }
 

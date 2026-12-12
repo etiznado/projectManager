@@ -18,6 +18,10 @@ Prefijo `/api/dot/v1/my-week`. `{weekStart}` es un lunes en formato `AAAA-MM-DD`
 | `GET /activities/{id}` | Sin cuerpo | 200. Actividad propia con horas registradas de la persona y estado de su sesión |
 | `POST /activities` | `title`, `initialEstimateHours`, `description?`, `projectId?` | 201. ID de la actividad y URL del detalle en `Location` |
 | `PUT /activities/{id}` | `title`, `description?` | 204. Conserva estimación, proyecto y responsable |
+| `POST /activities/{id}/complete` | Sin cuerpo | 204. Completa una actividad propia y cierra sus sesiones abiertas propias |
+| `POST /activities/{id}/work-records` | `hours`, `note` (puede ser nula) | 204. Registra horas de trabajo manual con su nota |
+| `POST /activities/{id}/continuations` | Sin cuerpo | 201. ID de la nueva actividad propia vinculada y URL de su detalle |
+| `POST /{weekStart}/race-activities` | `templateId`, `raceName`, `year` | 201. `activityIds` de las copias propias, con preparaciones de reparto en la semana de la ruta |
 | `POST /activities/{id}/start`, `/pause`, `/resume` | Sin cuerpo | 204. Aplica las reglas del temporizador |
 | `POST /{weekStart}/pool/{activityId}` | `expectedPreparationRevision`, `beforeBlockId?` | 204. Incorpora la actividad y consume su preparación si existe |
 | `POST /{weekStart}/pool/{activityId}/withdraw` | `observedBlocks` con `blockId`, `scheduledDate` y `plannedHours` por bloque | 204. Devuelve la actividad al pool y conserva como preparación su reparto válido |

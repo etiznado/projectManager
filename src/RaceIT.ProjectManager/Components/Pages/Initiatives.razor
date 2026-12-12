@@ -190,6 +190,14 @@
             <ProjectForm @ref="projectForm" InitialInitiativeId="initialInitiativeId" InitialPersonId="personId" Initiatives="projectInitiatives"
                          OnCreated="OnProjectCreatedAsync" OnCancel="CancelWorkAsync" />
         }
+        else if (workForm == WorkForm.Activity && editingActivity is not null)
+        {
+            <ActivityDetailTabs @key="editingActivity.Id" ActivityId="editingActivity.Id" WorkTabLabel="Detalle">
+                <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" InitialProjectId="initialProjectId"
+                              InitialPersonId="personId" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync"
+                              OnCancel="CancelWorkAsync" OnWorkChanged="RefreshWorkDataAsync" />
+            </ActivityDetailTabs>
+        }
         else if (workForm == WorkForm.Activity)
         {
             <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" InitialProjectId="initialProjectId"

@@ -9,9 +9,11 @@ namespace RaceIT.ProjectManager.Services;
 public enum WorkPermission { ReadOwnWork, ManageOwnWork, ManageProjects, ReadAll, ManageUsers }
 
 public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbContextFactory<ProjectManagerDbContext> factory,
-    MobileReviewProfile? mobileProfile = null, DotMyWeekRequest? dotRequest = null)
+    MobileReviewProfile? mobileProfile = null, DotMyWeekRequest? dotRequest = null,
+    JarvisOperationRequest? jarvisRequest = null)
 {
     internal DotMyWeekRequest? DotRequest => dotRequest?.PersonId is not null ? dotRequest : null;
+    internal JarvisOperationRequest? JarvisRequest => jarvisRequest?.IsBound == true ? jarvisRequest : null;
 
     public async Task<ClaimsPrincipal> UserAsync()
     {
@@ -23,6 +25,11 @@ public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbCo
                 new Claim("PersonId", dotPersonId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                 new Claim(ClaimTypes.Role, "Usuario")
             ], DotMyWeekAccess.Scheme));
+        }
+        if (JarvisRequest is not null)
+        {
+            await using var jarvisDb = await factory.CreateDbContextAsync();
+            return await JarvisRequest.ResolveAsync(jarvisDb);
         }
         var user = (await authentication.GetAuthenticationStateAsync()).User;
         var id = PersonIdOf(user);
@@ -65,6 +72,22 @@ public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbCo
     public async Task RequireAuthenticatedAsync()
     {
         if (!await IsAuthenticatedAsync()) throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+    }
+
+    internal async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginJarvisAdminMutationAsync(ProjectManagerDbContext db)
+    {
+        if (JarvisRequest is not { } request) return null;
+        var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        try
+        {
+            if (!IsAdmin(await request.ResolveAsync(db))) throw new UnauthorizedAccessException();
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
     }
 
     public async Task RequireAdminAsync()

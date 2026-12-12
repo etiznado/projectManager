@@ -24,17 +24,24 @@ public sealed class ProjectService(IDbContextFactory<ProjectManagerDbContext> fa
 
     public async Task UpdateEstimatedDateAsync(int projectId, DateOnly? estimatedDate, CancellationToken cancellationToken = default)
     {
-        var user = await access.UserAsync();
+        var jarvis = access.JarvisRequest;
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = jarvis is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var user = jarvis is null ? await access.UserAsync() : await jarvis.ResolveAsync(db, cancellationToken);
         if (user.Identity?.IsAuthenticated != true)
             throw new UnauthorizedAccessException("Inicia sesión para continuar.");
-        await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var project = await db.Projects.SingleOrDefaultAsync(x => x.Id == projectId, cancellationToken)
-            ?? throw new ArgumentException("El proyecto no existe.");
-        if (!WorkAccess.CanEditProject(WorkAccess.IsAdmin(user), WorkAccess.PersonIdOf(user), project.PersonId))
+        var project = await db.Projects.SingleOrDefaultAsync(x => x.Id == projectId, cancellationToken);
+        if (project is null || !WorkAccess.CanEditProject(WorkAccess.IsAdmin(user), WorkAccess.PersonIdOf(user), project.PersonId))
+        {
+            if (jarvis is not null) throw new KeyNotFoundException();
+            if (project is null) throw new ArgumentException("El proyecto no existe.");
             throw new UnauthorizedAccessException("El proyecto no está asignado a ti.");
+        }
         // A forecast edit never writes the agreed date or any planning/effort values.
         project.EstimatedDate = estimatedDate;
         await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<List<Initiative>> ListInitiativesAsync()

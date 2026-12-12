@@ -4,7 +4,7 @@
             @onclick="() => showWork = false" @onkeydown="HandleTabKeyAsync">Comentarios y fotos</button>
     <button @ref="workTab" id="activity-work-tab" type="button" role="tab" class="secondary"
             aria-controls="activity-work-panel" aria-selected="@Aria(showWork)" tabindex="@(showWork ? 0 : -1)"
-            @onclick="() => showWork = true" @onkeydown="HandleTabKeyAsync">Plan y horas</button>
+            @onclick="() => showWork = true" @onkeydown="HandleTabKeyAsync">@WorkTabLabel</button>
 </div>
 <div id="activity-collaboration-panel" role="tabpanel" aria-labelledby="activity-collaboration-tab" hidden="@showWork">
     <ActivityCollaborationPanel @key="ActivityId" ActivityId="ActivityId" />
@@ -15,6 +15,7 @@
 
 @code {
     [Parameter, EditorRequired] public int ActivityId { get; set; }
+    [Parameter] public string WorkTabLabel { get; set; } = "Plan y horas";
     [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = default!;
 
     private bool showWork;

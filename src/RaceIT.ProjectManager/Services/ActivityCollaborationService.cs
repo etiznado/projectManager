@@ -29,14 +29,17 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
 
     public async Task AddCommentAsync(int activityId, string body, CancellationToken cancellationToken = default)
     {
-        var actor = await GetActorAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = access.JarvisRequest is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var actor = await GetActorAsync(db, cancellationToken);
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
         db.ActivityComments.Add(new()
         {
             ActivityId = activityId, AuthorId = actor.Id, CreatedAtUtc = DateTime.UtcNow, Body = Normalize(body)
         });
         await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task EditCommentAsync(int activityId, int commentId, string body, CancellationToken cancellationToken = default)
@@ -51,6 +54,13 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    internal async Task AuthorizeUploadAsync(int activityId, CancellationToken cancellationToken)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+    }
+
     public async Task AddPhotoAsync(int activityId, byte[] upload, CancellationToken cancellationToken = default)
     {
         var actor = await GetActorAsync();
@@ -58,7 +68,9 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
         var photo = ActivityPhotoProcessor.Process(upload);
         cancellationToken.ThrowIfCancellationRequested();
-        actor = await GetActorAsync();
+        await using var transaction = access.JarvisRequest is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        actor = await GetActorAsync(db, cancellationToken);
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
         db.ActivityPhotos.Add(new()
         {
@@ -66,6 +78,7 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
             Width = photo.Width, Height = photo.Height, Image = photo.Image, Thumbnail = photo.Thumbnail
         });
         await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<byte[]> GetPhotoAsync(int activityId, int photoId, CancellationToken cancellationToken = default)
@@ -90,23 +103,29 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task<(int Id, bool Admin)> GetActorAsync()
+    private async Task<(int Id, bool Admin)> GetActorAsync(ProjectManagerDbContext? db = null,
+        CancellationToken cancellationToken = default)
     {
         if (access.DotRequest is not null)
             throw new UnauthorizedAccessException("Inicia sesión para continuar.");
 
-        var user = await access.UserAsync();
+        var user = db is not null && access.JarvisRequest is { } request
+            ? await request.ResolveAsync(db, cancellationToken)
+            : await access.UserAsync();
         if (!WorkAccess.Allows(user, WorkPermission.ManageOwnWork) || WorkAccess.PersonIdOf(user) is not int id)
             throw new UnauthorizedAccessException("Inicia sesión para continuar.");
 
         return (id, WorkAccess.IsAdmin(user));
     }
 
-    private static async Task RequireActivityAsync(ProjectManagerDbContext db, (int Id, bool Admin) actor, int activityId,
+    private async Task RequireActivityAsync(ProjectManagerDbContext db, (int Id, bool Admin) actor, int activityId,
         CancellationToken cancellationToken)
     {
         if (!await db.Activities.AnyAsync(x => x.Id == activityId && (actor.Admin || x.PersonId == actor.Id), cancellationToken))
+        {
+            if (access.JarvisRequest is not null) throw new KeyNotFoundException();
             throw new UnauthorizedAccessException("No puedes consultar la colaboración de esta actividad.");
+        }
     }
 
     private static string Normalize(string body)
