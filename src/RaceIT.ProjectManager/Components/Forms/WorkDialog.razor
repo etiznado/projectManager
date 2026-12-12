@@ -3,7 +3,7 @@
 @if (Open)
 {
     <dialog class="modal-backdrop work-dialog" aria-labelledby="work-dialog-title" @ref="dialog" @onclick="OnCancel">
-        <section class="modal" @onclick:stopPropagation>
+        <section class="modal @(ActivityLayout ? "activity-detail-modal" : null)" @onclick:stopPropagation>
             <div class="modal-head">
                 <h2 id="work-dialog-title">@Title</h2>
                 <button type="button" class="modal-close" aria-label="Cerrar formulario" @onclick="OnCancel">✕</button>
@@ -15,6 +15,7 @@
 
 @code {
     [Parameter] public bool Open { get; set; }
+    [Parameter] public bool ActivityLayout { get; set; }
     [Parameter] public string? Title { get; set; }
     [Parameter] public string? TriggerId { get; set; }
     [Parameter] public string? FallbackId { get; set; }

@@ -185,7 +185,7 @@
         }
     }
     <WorkDialog Open="@(workForm is not null)" Title="@WorkTitle" TriggerId="@workTriggerId"
-                FallbackId="initiative-workspace-title" OnCancel="CancelWorkAsync">
+                FallbackId="initiative-workspace-title" OnCancel="CancelWorkAsync" ActivityLayout="@(workForm == WorkForm.Activity && editingActivity is not null)">
         @if (workForm == WorkForm.Project)
         {
             <ProjectForm @ref="projectForm" InitialInitiativeId="initialInitiativeId" InitialPersonId="personId" Initiatives="projectInitiatives"
@@ -193,12 +193,12 @@
         }
         else if (workForm == WorkForm.Activity && editingActivity is not null)
         {
-            <ActivityDetailTabs @key="editingActivity.Id" ActivityId="editingActivity.Id" WorkTabLabel="Detalle"
+            <ActivityCollaborationPanel @key="editingActivity.Id" ActivityId="editingActivity.Id"
                                 ChecklistContext="@(new ActivityChecklistContext.Initiatives())">
                 <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" InitialProjectId="initialProjectId"
                               InitialPersonId="personId" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync"
                               OnCancel="CancelWorkAsync" OnWorkChanged="RefreshWorkDataAsync" />
-            </ActivityDetailTabs>
+            </ActivityCollaborationPanel>
         }
         else if (workForm == WorkForm.Activity)
         {
