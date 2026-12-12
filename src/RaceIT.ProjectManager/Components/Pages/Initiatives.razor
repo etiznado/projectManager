@@ -657,9 +657,11 @@
         @foreach (var activity in project.Activities)
         {
             var draggable = !measurement && !ViewBusy && project.Activities.Count > 1;
-            <div @key="activity.Id" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")"
+            var hasDescription = !measurement && !string.IsNullOrWhiteSpace(activity.Description);
+            var anchorStyle = hasDescription ? $"--description-anchor: --initiative-title-{activity.Id}" : null;
+            <div @key="activity.Id" style="@anchorStyle" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")"
                  title="@ActivityLabel(activity.Status)" data-activity-id="@(measurement ? null : activity.Id)" draggable="@(draggable ? "true" : "false")">
-                @if (!measurement && !string.IsNullOrWhiteSpace(activity.Description))
+                @if (hasDescription)
                 {
                     var descriptionId = $"initiative-activity-description-{activity.Id}";
                     <button type="button" class="activity-title" popovertarget="@descriptionId">

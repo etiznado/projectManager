@@ -104,8 +104,11 @@ button.activity-title:focus-visible { outline: 2px solid var(--accent); outline-
     overflow-wrap: anywhere;
 }
 .activity-description:popover-open { display: block; }
-@supports (top: anchor(bottom)) and (position-try-fallbacks: flip-block) {
+@supports (anchor-name: --initiative-title) and (position-anchor: --initiative-title) and
+          (top: anchor(bottom)) and (position-try-fallbacks: flip-block) {
+    button.activity-title[popovertarget] { anchor-name: var(--description-anchor); }
     .activity-description {
+        position-anchor: var(--description-anchor);
         inset: auto;
         top: anchor(bottom);
         left: clamp(.75rem, calc(anchor(center) - var(--description-width) / 2),
