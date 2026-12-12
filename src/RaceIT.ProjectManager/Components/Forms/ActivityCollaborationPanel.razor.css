@@ -31,7 +31,7 @@
     border-top: 1px solid var(--panel-border);
 }
 
-.new-comment textarea {
+.comment-form.new-comment textarea {
     box-sizing: border-box;
     max-width: none;
     height: 2.5rem;
@@ -39,7 +39,7 @@
     resize: none;
 }
 
-.new-comment textarea:focus {
+.comment-form.new-comment textarea:focus {
     height: 6rem;
     resize: vertical;
 }
