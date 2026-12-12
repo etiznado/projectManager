@@ -193,11 +193,11 @@
         }
         else if (workForm == WorkForm.Activity && editingActivity is not null)
         {
-            <ActivityCollaborationPanel @key="editingActivity.Id" ActivityId="editingActivity.Id"
+            <ActivityCollaborationPanel @key="editingActivity.Id" ActivityId="editingActivity.Id" Context="photosAndChecklist"
                                 ChecklistContext="@(new ActivityChecklistContext.Initiatives())">
                 <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" InitialProjectId="initialProjectId"
                               InitialPersonId="personId" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync"
-                              OnCancel="CancelWorkAsync" OnWorkChanged="RefreshWorkDataAsync" />
+                              OnCancel="CancelWorkAsync" OnWorkChanged="RefreshWorkDataAsync" AfterWorkActions="photosAndChecklist" />
             </ActivityCollaborationPanel>
         }
         else if (workForm == WorkForm.Activity)

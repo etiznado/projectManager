@@ -232,12 +232,13 @@
         <section class="modal activity-detail-modal" role="dialog" aria-modal="true" aria-labelledby="planned-block-title" @onclick:stopPropagation>
             <div class="modal-head">
                 <h2 id="planned-block-title">@foreignBlock.Title</h2>
+                <span class="badge @BadgeClass(foreignBlock.Status)">@Status(foreignBlock.Status)</span>
                 <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
             </div>
             <div class="modal-body">
-                <ActivityCollaborationPanel @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId"
+                <ActivityCollaborationPanel @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId" Context="photosAndChecklist"
                                     ChecklistContext="@(new ActivityChecklistContext.ForeignWeek(weekStart, foreignPersonId, foreignBlock.BlockId))">
-                    <p><span class="badge @BadgeClass(foreignBlock.Status)">@Status(foreignBlock.Status)</span></p>
+                    @photosAndChecklist
                     @if (!string.IsNullOrEmpty(foreignBlock.Description))
                     {
                         <p class="work-description">@foreignBlock.Description</p>
@@ -257,21 +258,21 @@ else if (!IsReadOnly && detail is not null)
         <section class="modal activity-detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" @onclick:stopPropagation>
             <div class="modal-head">
                 <h2 id="detail-title">@detail.Activity.Title</h2>
+                <span class="badge @BadgeClass(detail.Activity.Status)">@Status(detail.Activity.Status)</span>
                 <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
             </div>
             <div class="modal-body">
                 @if (error is not null) { <p role="alert">@error</p> }
-                <ActivityCollaborationPanel @key="detail.Activity.Id" ActivityId="detail.Activity.Id"
+                <ActivityCollaborationPanel @key="detail.Activity.Id" ActivityId="detail.Activity.Id" Context="photosAndChecklist"
                                     ChecklistContext="@(new ActivityChecklistContext.OwnWeek())">
-                    <p><span class="badge @BadgeClass(detail.Activity.Status)">@Status(detail.Activity.Status)</span></p>
+                    <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
+                                       OtherWriteInProgress="() => !CanEditWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
+                    @photosAndChecklist
                     @if (!string.IsNullOrEmpty(detail.Activity.Description))
                     {
                         <p class="work-description">@detail.Activity.Description</p>
                     }
                     <p class="muted">@Format(detail.Activity.CurrentEstimateHours) estimación · @Format(detail.RecordedHours) registradas · @Format(detail.RemainingHours) pendientes @if (detail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
-
-                    <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
-                                       OtherWriteInProgress="() => !CanEditWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
 
                     @if (DetailBlocks.Count > 1)
                     {

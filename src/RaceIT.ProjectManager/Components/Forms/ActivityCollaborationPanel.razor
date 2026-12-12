@@ -11,49 +11,7 @@
         {
             <p role="alert">@error</p>
         }
-        @if (data is not null)
-        {
-            <div class="photo-upload-actions">
-                <label class="photo-upload-action" for="activity-camera-input">
-                    Tomar foto
-                    <InputFile id="activity-camera-input" OnChange="UploadAsync" accept="image/*"
-                               capture="environment" disabled="@busy" />
-                </label>
-                <label class="photo-upload-action" for="activity-photo-input">
-                    Elegir fotos
-                    <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
-                               multiple disabled="@busy" />
-                </label>
-                @if (uploadingPhotos)
-                {
-                    <p class="muted" role="status"><progress aria-hidden="true"></progress> Subiendo fotos…</p>
-                }
-            </div>
-            @if (data.Photos.Count > 0)
-            {
-                <ul class="photo-grid" aria-label="Fotos de la actividad">
-                    @foreach (var photo in data.Photos)
-                    {
-                        <li @key="photo.Id">
-                            <button type="button" class="secondary photo-thumbnail" id="@PhotoButtonId(photo.Id)"
-                                    aria-label="@($"Ampliar foto de {photo.Uploader}")" disabled="@busy"
-                                    @onclick="() => OpenPhotoAsync(photo.Id)">
-                                <img src="@ImageSource(photo.Thumbnail)" alt="" loading="lazy" />
-                            </button>
-                            <span class="photo-author">@photo.Uploader</span>
-                            @if (photo.CanDelete)
-                            {
-                                <button type="button" class="secondary" disabled="@busy" @onclick="() => DeletePhotoAsync(photo.Id)">Borrar foto</button>
-                            }
-                        </li>
-                    }
-                </ul>
-            }
-        }
-        <ActivityChecklistPanel @key="ActivityId" ActivityId="ActivityId" Context="ChecklistContext" />
-        <div class="activity-work">
-            @ChildContent
-        </div>
+        @ChildContent(PhotosAndChecklist)
     </div>
 
     <section class="activity-comments-pane" aria-label="Comentarios" tabindex="0">
@@ -62,7 +20,7 @@
         {
             <form class="comment-form new-comment" @onsubmit="AddCommentAsync" @onsubmit:preventDefault>
                 <textarea aria-label="Escribe un comentario" placeholder="Escribe un comentario…" @bind="newComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="1"></textarea>
-                <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(newComment))">Agregar comentario</button>
+                <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(newComment))">Guardar</button>
             </form>
 
             @if (data.Comments.Count > 0)
@@ -135,7 +93,50 @@
 @code {
     [Parameter, EditorRequired] public int ActivityId { get; set; }
     [Parameter, EditorRequired] public ActivityChecklistContext ChecklistContext { get; set; } = default!;
-    [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = default!;
+    [Parameter, EditorRequired] public RenderFragment<RenderFragment> ChildContent { get; set; } = default!;
+
+    private RenderFragment PhotosAndChecklist => @<div>
+    @if (data is not null)
+    {
+        <div class="photo-upload-actions">
+            <label class="photo-upload-action" for="activity-camera-input">
+                Tomar foto
+                <InputFile id="activity-camera-input" OnChange="UploadAsync" accept="image/*"
+                           capture="environment" disabled="@busy" />
+            </label>
+            <label class="photo-upload-action" for="activity-photo-input">
+                Elegir fotos
+                <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
+                           multiple disabled="@busy" />
+            </label>
+            @if (uploadingPhotos)
+            {
+                <p class="muted" role="status"><progress aria-hidden="true"></progress> Subiendo fotos…</p>
+            }
+        </div>
+        @if (data.Photos.Count > 0)
+        {
+            <ul class="photo-grid" aria-label="Fotos de la actividad">
+                @foreach (var photo in data.Photos)
+                {
+                    <li @key="photo.Id">
+                        <button type="button" class="secondary photo-thumbnail" id="@PhotoButtonId(photo.Id)"
+                                aria-label="@($"Ampliar foto de {photo.Uploader}")" disabled="@busy"
+                                @onclick="() => OpenPhotoAsync(photo.Id)">
+                            <img src="@ImageSource(photo.Thumbnail)" alt="" loading="lazy" />
+                        </button>
+                        <span class="photo-author">@photo.Uploader</span>
+                        @if (photo.CanDelete)
+                        {
+                            <button type="button" class="secondary" disabled="@busy" @onclick="() => DeletePhotoAsync(photo.Id)">Borrar foto</button>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+    <ActivityChecklistPanel @key="ActivityId" ActivityId="ActivityId" Context="ChecklistContext" />
+    </div>;
 
     private const int MaxPhotosPerSelection = 6;
     private readonly CancellationTokenSource lifetime = new();

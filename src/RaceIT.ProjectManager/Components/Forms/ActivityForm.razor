@@ -5,6 +5,11 @@
 @inject WorkRecordService Time
 
 @if (error is not null) { <p role="alert">@error</p> }
+@if (AfterWorkActions is not null)
+{
+    @WorkActions
+    @AfterWorkActions
+}
 <EditForm Model="input" OnValidSubmit="SaveAsync" FormName="@(ExistingActivity is null ? "activity" : "edit-activity")">
     <DataAnnotationsValidator /><ValidationSummary />
     <label>Título<InputText @bind-Value="input.Title" /></label>
@@ -33,13 +38,14 @@
         }
     </div>
 </EditForm>
-@if (detail is not null)
+@if (AfterWorkActions is null)
 {
-    <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="RefreshStatusAsync" OtherWriteInProgress="() => saving" />
+    @WorkActions
 }
 
 @code {
     [Parameter] public bool AssignToCurrentPerson { get; set; }
+    [Parameter] public RenderFragment? AfterWorkActions { get; set; }
     [Parameter] public Activity? ExistingActivity { get; set; }
     [Parameter] public int? InitialProjectId { get; set; }
     [Parameter] public int? InitialPersonId { get; set; }
@@ -47,6 +53,13 @@
     [Parameter] public EventCallback<Activity> OnCreated { get; set; }
     [Parameter] public EventCallback<Activity> OnSaved { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
+
+    private RenderFragment WorkActions => @<text>
+        @if (detail is not null)
+        {
+            <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="RefreshStatusAsync" OtherWriteInProgress="() => saving" />
+        }
+    </text>;
 
     private ActivityInput input = new();
     private List<Project> projects = [];

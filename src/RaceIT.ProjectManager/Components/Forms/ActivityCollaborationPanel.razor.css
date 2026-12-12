@@ -25,10 +25,14 @@
     margin: 0 0 .65rem;
 }
 
-.activity-work {
-    margin-top: 1rem;
-    padding-top: .65rem;
-    border-top: 1px solid var(--panel-border);
+.activity-main ::deep .work-status-buttons {
+    margin: 0 0 .65rem;
+}
+
+.activity-main ::deep .work-status-buttons button {
+    min-height: 36px;
+    padding: .4rem .65rem;
+    font-size: .85rem;
 }
 
 .comment-form.new-comment textarea {
@@ -92,10 +96,21 @@
     min-height: 36px;
     margin: 0;
     padding: .4rem .65rem;
-    border: 1px solid var(--panel-border);
+    border: 1px solid color-mix(in srgb, var(--accent) 68%, var(--panel-border));
     border-radius: 6px;
+    background: var(--tint-accent);
+    font-size: .85rem;
     color: var(--text);
     cursor: pointer;
+}
+
+.photo-upload-action[for="activity-camera-input"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 .65rem color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.photo-upload-action:hover {
+    border-color: var(--accent);
 }
 
 .photo-upload-action:has(input:focus-visible) {

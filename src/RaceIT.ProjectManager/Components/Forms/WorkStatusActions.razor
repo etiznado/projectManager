@@ -4,7 +4,7 @@
 @if (Detail.Activity.Status != ActivityStatus.Completed)
 {
     @if (error is not null) { <p role="alert">@error</p> }
-    <div class="form-actions">
+    <div class="form-actions work-status-buttons">
         @if (Detail.Activity.Status == ActivityStatus.Pending)
         {
             <button type="button" disabled="@Blocked" @onclick="StartAsync">Iniciar</button>

@@ -47,3 +47,7 @@
     flex: 1 1 12rem;
     min-width: 0;
 }
+
+.checklist-add input:focus::placeholder {
+    opacity: 0;
+}
