@@ -82,7 +82,7 @@
     margin: 0;
 }
 
-.photo-upload-actions progress {
+.photo-upload-status progress {
     inline-size: 2.5rem;
     margin-inline-end: .35rem;
     vertical-align: middle;
@@ -273,4 +273,44 @@
     inset: .9rem .9rem auto auto;
     color: CanvasText;
     background: Canvas;
+}
+.activity-main ::deep .initiative-activity-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: .5rem;
+    padding: .125rem .125rem .65rem;
+    margin-bottom: .85rem;
+    border-bottom: 1px solid var(--panel-border);
+}
+
+.activity-main ::deep .initiative-activity-toolbar .photo-upload-actions {
+    border: 0;
+    padding: 0;
+    margin: 0;
+}
+
+.activity-main ::deep .initiative-activity-toolbar .photo-upload-action svg {
+    width: 1.2rem;
+    height: 1.2rem;
+}
+
+.activity-main ::deep .initiative-work-actions {
+    margin-inline-start: auto;
+}
+
+.activity-main ::deep .initiative-work-actions .work-status-buttons {
+    margin: 0;
+    justify-content: flex-end;
+}
+
+.activity-main ::deep .initiative-work-actions .work-status-buttons button:first-child {
+    background: transparent;
+    border: 1px solid var(--panel-border);
+    color: var(--text);
+}
+
+.activity-main ::deep .initiative-work-actions .work-status-buttons button:first-child:hover:not(:disabled) {
+    border-color: var(--accent);
 }

@@ -11,7 +11,7 @@
         {
             <p role="alert">@error</p>
         }
-        @ChildContent(PhotosAndChecklist)
+        @ChildContent((PhotoActions, PhotosAndChecklist))
     </div>
 
     <section class="activity-comments-pane" aria-label="Comentarios" tabindex="0">
@@ -93,27 +93,58 @@
 @code {
     [Parameter, EditorRequired] public int ActivityId { get; set; }
     [Parameter, EditorRequired] public ActivityChecklistContext ChecklistContext { get; set; } = default!;
-    [Parameter, EditorRequired] public RenderFragment<RenderFragment> ChildContent { get; set; } = default!;
+    [Parameter, EditorRequired] public RenderFragment<(RenderFragment PhotoActions, RenderFragment PhotosAndChecklist)> ChildContent { get; set; } = default!;
+
+    private bool UsePhotoIcons => ChecklistContext is ActivityChecklistContext.Initiatives;
+
+    private RenderFragment PhotoActions => @<div class="photo-upload-actions">
+        @if (data is not null)
+        {
+            <label class="photo-upload-action" for="activity-camera-input" title="Tomar foto">
+                @if (UsePhotoIcons)
+                {
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+                        <circle cx="12" cy="13.5" r="3.5" />
+                    </svg>
+                }
+                else
+                {
+                    <span>Tomar foto</span>
+                }
+                <InputFile id="activity-camera-input" aria-label="Tomar foto" OnChange="UploadAsync" accept="image/*"
+                           capture="environment" disabled="@busy" />
+            </label>
+            <label class="photo-upload-action" for="activity-photo-input" title="Elegir fotos">
+                @if (UsePhotoIcons)
+                {
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="M3 19V5h7l2 3h9v11z" />
+                    </svg>
+                }
+                else
+                {
+                    <span>Elegir fotos</span>
+                }
+                <InputFile id="activity-photo-input" aria-label="Elegir fotos" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
+                           multiple disabled="@busy" />
+            </label>
+            @if (uploadingPhotos && !UsePhotoIcons)
+            {
+                @UploadStatus
+            }
+        }
+    </div>;
+
+    private static RenderFragment UploadStatus => @<p class="muted photo-upload-status" role="status"><progress aria-hidden="true"></progress> Subiendo fotos…</p>;
 
     private RenderFragment PhotosAndChecklist => @<div>
     @if (data is not null)
     {
-        <div class="photo-upload-actions">
-            <label class="photo-upload-action" for="activity-camera-input">
-                Tomar foto
-                <InputFile id="activity-camera-input" OnChange="UploadAsync" accept="image/*"
-                           capture="environment" disabled="@busy" />
-            </label>
-            <label class="photo-upload-action" for="activity-photo-input">
-                Elegir fotos
-                <InputFile id="activity-photo-input" OnChange="UploadAsync" accept="image/jpeg,image/png,image/gif,image/webp"
-                           multiple disabled="@busy" />
-            </label>
-            @if (uploadingPhotos)
-            {
-                <p class="muted" role="status"><progress aria-hidden="true"></progress> Subiendo fotos…</p>
-            }
-        </div>
+        @if (uploadingPhotos && UsePhotoIcons)
+        {
+            @UploadStatus
+        }
         @if (data.Photos.Count > 0)
         {
             <ul class="photo-grid" aria-label="Fotos de la actividad">

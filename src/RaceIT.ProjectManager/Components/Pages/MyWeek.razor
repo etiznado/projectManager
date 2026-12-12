@@ -236,9 +236,10 @@
                 <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
             </div>
             <div class="modal-body">
-                <ActivityCollaborationPanel @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId" Context="photosAndChecklist"
+                <ActivityCollaborationPanel @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId" Context="collaboration"
                                     ChecklistContext="@(new ActivityChecklistContext.ForeignWeek(weekStart, foreignPersonId, foreignBlock.BlockId))">
-                    @photosAndChecklist
+                    @collaboration.PhotoActions
+                    @collaboration.PhotosAndChecklist
                     @if (!string.IsNullOrEmpty(foreignBlock.Description))
                     {
                         <p class="work-description">@foreignBlock.Description</p>
@@ -263,11 +264,12 @@ else if (!IsReadOnly && detail is not null)
             </div>
             <div class="modal-body">
                 @if (error is not null) { <p role="alert">@error</p> }
-                <ActivityCollaborationPanel @key="detail.Activity.Id" ActivityId="detail.Activity.Id" Context="photosAndChecklist"
+                <ActivityCollaborationPanel @key="detail.Activity.Id" ActivityId="detail.Activity.Id" Context="collaboration"
                                     ChecklistContext="@(new ActivityChecklistContext.OwnWeek())">
                     <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
                                        OtherWriteInProgress="() => !CanEditWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
-                    @photosAndChecklist
+                    @collaboration.PhotoActions
+                    @collaboration.PhotosAndChecklist
                     @if (!string.IsNullOrEmpty(detail.Activity.Description))
                     {
                         <p class="work-description">@detail.Activity.Description</p>

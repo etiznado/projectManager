@@ -86,7 +86,7 @@ En **Configuración de usuario**, cada administrador puede guardar qué semana s
 
 ### Comentarios y fotos
 
-El detalle de una actividad en Mi semana e Iniciativas muestra dos columnas en escritorio. A la izquierda están el título, las acciones de trabajo disponibles, las fotos, el checklist y los controles de detalle o planificación. A la derecha, el editor y el historial de comentarios tienen su propio desplazamiento. En pantallas estrechas, las secciones se apilan.
+El detalle de una actividad en Mi semana e Iniciativas muestra dos columnas en escritorio. A la izquierda están el título, las acciones de trabajo disponibles, las fotos, el checklist y los controles de detalle o planificación. A la derecha, el editor y el historial de comentarios tienen su propio desplazamiento. En pantallas estrechas, las secciones se apilan. En Iniciativas, una fila reúne los iconos de fotos a la izquierda y la acción de sesión vigente junto a Completar a la derecha. Mi semana conserva Registrar tiempo y Continuar.
 
 El campo para escribir un comentario es compacto y se amplía al recibir el foco. Los comentarios muestran autor y fecha, y el autor puede editar sus propios comentarios y borrar las fotos que subió. Un administrador puede además editar comentarios y borrar fotos de otras personas.
 
