@@ -254,6 +254,58 @@ public sealed class DotMyWeekApiTests
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddDotMyWeek(config));
     }
 
+    [Fact]
+    public async Task Dot_owned_mutations_are_isolated_even_when_the_paired_person_is_an_administrator()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var template = new Template
+        {
+            Name = "Carrera sintética",
+            Items = [new() { Title = "Preparar equipo", EstimatedHours = 2, DistributionDaysMask = 1, DistributionHoursPerDay = 2 }]
+        };
+        db.Templates.Add(template);
+        var foreignSession = new WorkRecord
+        {
+            PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Session, Start = DateTimeOffset.UtcNow.AddHours(-1)
+        };
+        db.WorkRecords.Add(foreignSession);
+        var original = await db.Activities.SingleAsync(activity => activity.Id == 1);
+        var titlePrefix = new string('x', 200 - " (continuación)".Length - 1);
+        original.Title = titlePrefix + "🏁 final";
+        await db.SaveChangesAsync();
+        await fixture.ExpectAsync(HttpStatusCode.NotFound, HttpMethod.Post, "/activities/90/complete");
+        await fixture.ExpectAsync(HttpStatusCode.NotFound, HttpMethod.Post, "/activities/90/work-records", new { hours = 1m, note = "Ajena" });
+        await fixture.ExpectAsync(HttpStatusCode.NotFound, HttpMethod.Post, "/activities/90/continuations");
+        await fixture.ExpectAsync(HttpStatusCode.Conflict, HttpMethod.Post, "/activities/2/complete");
+        await fixture.ExpectAsync(HttpStatusCode.Unauthorized, HttpMethod.Put, "/api/jarvis/v1/administration/default-week",
+            new { personId = 2 }, absolute: true);
+        await fixture.ExpectAsync(HttpStatusCode.BadRequest, HttpMethod.Post, Week + "/race-activities",
+            new { templateId = template.Id, raceName = "Prueba", year = 2026, personId = 2 });
+
+        await fixture.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Post, "/activities/1/work-records", new { hours = 2m, note = "Nota propia" });
+        await fixture.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Post, "/activities/1/complete");
+        await fixture.ExpectAsync(HttpStatusCode.Created, HttpMethod.Post, "/activities/1/continuations");
+        await fixture.ExpectAsync(HttpStatusCode.Created, HttpMethod.Post, Week + "/race-activities",
+            new { templateId = template.Id, raceName = "Carrera ficticia", year = 2026 });
+
+        Assert.Equal(ActivityStatus.Completed, (await db.Activities.AsNoTracking().SingleAsync(activity => activity.Id == 1)).Status);
+        Assert.Equal(ActivityStatus.Pending, (await db.Activities.AsNoTracking().SingleAsync(activity => activity.Id == 90)).Status);
+        Assert.Equal(3m, (await db.PlanBlocks.SingleAsync(block => block.Id == 1)).PlannedHours);
+        Assert.Equal(5m, (await db.PlanBlocks.SingleAsync(block => block.Id == 91)).PlannedHours);
+        Assert.Null((await db.WorkRecords.AsNoTracking().SingleAsync(record => record.Id == foreignSession.Id)).End);
+        Assert.Equal(2m, (await db.WorkRecords.SingleAsync(record => record.Note == "Nota propia")).Hours);
+        var continuation = await db.Continuations.Include(item => item.ToActivity).SingleAsync();
+        Assert.Equal(1, continuation.FromActivityId);
+        Assert.Equal(1, continuation.ToActivity.PersonId);
+        Assert.Equal(5m, continuation.ToActivity.CurrentEstimateHours);
+        Assert.Equal(titlePrefix + " (continuación)", continuation.ToActivity.Title);
+        Assert.Equal(titlePrefix + "🏁 final", (await db.Activities.AsNoTracking().SingleAsync(activity => activity.Id == 1)).Title);
+        var draft = await db.WeeklyDistributionDrafts.Include(item => item.Activity).SingleAsync();
+        Assert.Equal(1, draft.PersonId);
+        Assert.Equal("Preparar equipo — Carrera ficticia 2026", draft.Activity.Title);
+    }
+
     private static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
     {
         Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
@@ -343,6 +395,13 @@ public sealed class DotMyWeekApiTests
             builder.Services.AddScoped<WeeklyPlanService>();
             builder.Services.AddScoped<WorkRecordService>();
             builder.Services.AddScoped<OpenFrontService>();
+            builder.Services.AddScoped<ProjectService>();
+            builder.Services.AddScoped<ActivityCollaborationService>();
+            builder.Services.AddScoped<InitiativeDeliveryService>();
+            builder.Services.AddScoped<PersonService>();
+            builder.Services.AddScoped<LeaveDayService>();
+            builder.Services.AddScoped<TemplateService>();
+            builder.Services.AddScoped<UserPreferencesService>();
             app = builder.Build();
             app.UseConnectorApiAndBrowserPipeline(redirectBrowserToHttps: true);
             app.UseAuthentication();

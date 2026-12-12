@@ -63,6 +63,7 @@ public static class JarvisConnectorRegistration
     public static IServiceCollection AddJarvisConnector(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton(JarvisConnectorAccess.Read(configuration));
+        services.AddScoped<JarvisOperationRequest>();
         services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, JarvisConnectorHandler>(JarvisConnectorAccess.Scheme, _ => { });
         services.AddAuthorization(options => options.AddPolicy(JarvisConnectorAccess.Scheme, policy =>
             policy.AddAuthenticationSchemes(JarvisConnectorAccess.Scheme).RequireAuthenticatedUser()));

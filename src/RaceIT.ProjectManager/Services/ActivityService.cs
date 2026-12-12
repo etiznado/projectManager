@@ -179,14 +179,30 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
     {
         await access.RequireAuthenticatedAsync();
         await using var db = await factory.CreateDbContextAsync();
-        var original = await db.Activities.SingleOrDefaultAsync(x => x.Id == activityId)
-            ?? throw new ArgumentException("La actividad no existe.");
-        await access.RequireOwnAsync(original.PersonId);
+        var dotPersonId = access.DotRequest?.PersonId;
+        await using var transaction = dotPersonId is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        if (dotPersonId is int personId) await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        var original = await db.Activities.SingleOrDefaultAsync(x =>
+            x.Id == activityId && (dotPersonId == null || x.PersonId == dotPersonId));
+        if (original is null)
+            throw dotPersonId is not null ? DotMyWeekRequest.Missing() : new ArgumentException("La actividad no existe.");
+        if (dotPersonId is null) await access.RequireOwnAsync(original.PersonId);
         var recorded = await db.WorkRecords.Where(x => x.ActivityId == activityId).SumAsync(x => (decimal?)x.Hours) ?? 0;
         var remaining = Math.Max(0m, original.CurrentEstimateHours - recorded);
+        const string suffix = " (continuación)";
+        var title = original.Title;
+        var maxTitlePrefixLength = 200 - suffix.Length;
+        if (dotPersonId is not null && title.Length > maxTitlePrefixLength)
+        {
+            var prefixLength = char.IsHighSurrogate(title[maxTitlePrefixLength - 1])
+                ? maxTitlePrefixLength - 1
+                : maxTitlePrefixLength;
+            title = title[..prefixLength].TrimEnd();
+        }
         var entity = new Activity
         {
-            Title = $"{original.Title} (continuación)",
+            Title = title + suffix,
             ProjectId = original.ProjectId,
             PersonId = original.PersonId,
             CurrentEstimateHours = remaining,
@@ -195,6 +211,7 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
         db.Activities.Add(entity);
         db.Continuations.Add(new Continuation { FromActivityId = activityId, ToActivity = entity });
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
         return entity;
     }
 

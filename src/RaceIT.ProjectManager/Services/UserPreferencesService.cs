@@ -27,6 +27,7 @@ public sealed class UserPreferencesService(
     {
         var ownId = await RequireAdminIdAsync();
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
         var own = await db.People.SingleOrDefaultAsync(p => p.Id == ownId && p.IsActive && p.Role == PersonRole.Admin)
             ?? throw new UnauthorizedAccessException("Esta operación requiere permisos de administrador.");
         if (targetId != ownId)
@@ -34,6 +35,7 @@ public sealed class UserPreferencesService(
         own.DefaultWeekPersonId = targetId == ownId ? null : targetId;
         db.Entry(own).Property(p => p.DefaultWeekPersonId).IsModified = true;
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     internal static async Task<Person> RequireEligibleWeekTargetAsync(

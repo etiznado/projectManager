@@ -40,6 +40,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             throw new ArgumentException("Captura una cantidad positiva de días con hasta dos decimales.");
 
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
         await RequirePersonAsync(db, personId);
         db.LeaveDayMovements.Add(new()
         {
@@ -50,6 +51,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             RecordedAtUtc = DateTime.UtcNow
         });
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     public async Task RecordWeekendRaceAsync(int personId, string? raceReference, DateOnly? workDate)
@@ -66,6 +68,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             throw new ArgumentException("La referencia de la edición de la carrera es demasiado larga.");
 
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
         await RequirePersonAsync(db, personId);
         const string duplicateMessage = "Esta edición de la carrera ya está registrada para la persona.";
         if (await db.LeaveDayMovements.AnyAsync(x => x.PersonId == personId && x.RaceReferenceKey == key))
@@ -85,6 +88,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
         try
         {
             await db.SaveChangesAsync();
+            if (transaction is not null) await transaction.CommitAsync();
         }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 } sql &&
             sql.Message.Contains(ProjectManagerDbContext.LeaveDayRaceIndexName, StringComparison.Ordinal))

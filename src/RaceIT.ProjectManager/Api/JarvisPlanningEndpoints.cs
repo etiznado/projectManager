@@ -18,6 +18,7 @@ public static class JarvisPlanningEndpoints
         services.AddSingleton(provider => new Lazy<JarvisPlanningAccess>(() =>
             JarvisPlanningAccess.Read(configuration, provider.GetRequiredService<JarvisConnectorAccess>())));
         services.AddScoped<JarvisPlanningService>();
+        services.AddScoped<JarvisPlanningOperations>();
         return services;
     }
 
@@ -84,6 +85,7 @@ public static class JarvisPlanningEndpoints
             await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "status", request.Command() with { Status = request.Status }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}/dependencies", async (int id, PlanningDependenciesRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
             await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "dependencies", request.Command() with { PredecessorIds = request.PredecessorIds }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+        endpoints.MapJarvisOperations();
         return endpoints;
     }
 

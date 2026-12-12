@@ -68,7 +68,8 @@
                             <button type="button" class="plan-initiative-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")"
                                     aria-controls="plan-projects-@initiative.Id" disabled="@ViewBusy" @onclick="() => ToggleExpansionAsync(InitiativeExpansionKind.Initiative, initiative.Id)">
                                 <span class="plan-chevron" aria-hidden="true"></span>
-                                <span>@initiative.Name</span>
+                                <span class="plan-initiative-name">@initiative.Name</span>
+                                @InitiativeState(initiative)
                             </button>
                         </h2>
                         @if (isAdmin && initiative.Id != DeliveryInitiative.UnassignedGroupId)
@@ -142,7 +143,7 @@
                     <div @key="initiative.Id" class="carousel-card @(isAdmin ? "carousel-card-with-add" : "")">
                         <button id="initiative-@initiative.Id" class="initiative-card @(initiative.Id == selectedId ? "selected" : "")"
                                 aria-pressed="@(initiative.Id == selectedId ? "true" : "false")" aria-controls="initiative-detail" @onclick="() => Select(initiative.Id)">
-                            <span class="card-heading"><strong title="@initiative.Name">@initiative.Name</strong><span class="delivery-state @initiative.State.ToString().ToLowerInvariant()">@InitiativeDeliveryRules.Label(initiative.State)</span></span>
+                            <span class="card-heading"><strong title="@initiative.Name">@initiative.Name</strong>@InitiativeState(initiative)</span>
                             <span class="card-projects @(initiative.Projects.Count == 1 ? "single" : "")">
                                 @foreach (var project in initiative.Projects)
                                 {
@@ -190,6 +191,14 @@
             <ProjectForm @ref="projectForm" InitialInitiativeId="initialInitiativeId" InitialPersonId="personId" Initiatives="projectInitiatives"
                          OnCreated="OnProjectCreatedAsync" OnCancel="CancelWorkAsync" />
         }
+        else if (workForm == WorkForm.Activity && editingActivity is not null)
+        {
+            <ActivityDetailTabs @key="editingActivity.Id" ActivityId="editingActivity.Id" WorkTabLabel="Detalle">
+                <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" InitialProjectId="initialProjectId"
+                              InitialPersonId="personId" OnCreated="OnActivitySavedAsync" OnSaved="OnActivitySavedAsync"
+                              OnCancel="CancelWorkAsync" OnWorkChanged="RefreshWorkDataAsync" />
+            </ActivityDetailTabs>
+        }
         else if (workForm == WorkForm.Activity)
         {
             <ActivityForm @ref="activityForm" ExistingActivity="editingActivity" InitialProjectId="initialProjectId"
@@ -225,6 +234,8 @@
 </div>
 
 @code {
+    private static RenderFragment InitiativeState(DeliveryInitiative initiative) => @<span class="delivery-state @initiative.State.ToString().ToLowerInvariant()">@InitiativeDeliveryRules.Label(initiative.State)</span>;
+
     private IReadOnlyList<DeliveryInitiative> initiatives = [];
     private IReadOnlyList<DeliveryInitiative> visibleInitiatives = [];
     private HashSet<InitiativeExpansionGroup>? expansions;
@@ -649,9 +660,24 @@
         @foreach (var activity in project.Activities)
         {
             var draggable = !measurement && !ViewBusy && project.Activities.Count > 1;
-            <div @key="activity.Id" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")"
+            var hasDescription = !measurement && !string.IsNullOrWhiteSpace(activity.Description);
+            var anchorStyle = hasDescription ? $"--description-anchor: --initiative-title-{activity.Id}" : null;
+            <div @key="activity.Id" style="@anchorStyle" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")"
                  title="@ActivityLabel(activity.Status)" data-activity-id="@(measurement ? null : activity.Id)" draggable="@(draggable ? "true" : "false")">
-                @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
+                @if (hasDescription)
+                {
+                    var descriptionId = $"initiative-activity-description-{activity.Id}";
+                    <button type="button" class="activity-title" popovertarget="@descriptionId">
+                        @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
+                    </button>
+                    <div id="@descriptionId" class="activity-description" popover="auto">@activity.Description</div>
+                }
+                else
+                {
+                    <span class="activity-title">
+                        @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
+                    </span>
+                }
                 @if (isAdmin && !measurement)
                 {
                     <button type="button" class="secondary delivery-edit" id="initiative-edit-activity-@activity.Id"

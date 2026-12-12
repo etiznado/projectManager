@@ -54,18 +54,6 @@
     cursor: inherit;
 }
 
-@media (min-height: 34rem) {
-    .photo-upload-actions {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-    }
-
-    .activity-collaboration :is(textarea, button) {
-        scroll-margin-block-start: 9rem;
-    }
-}
-
 .comment-form {
     display: grid;
     justify-items: start;

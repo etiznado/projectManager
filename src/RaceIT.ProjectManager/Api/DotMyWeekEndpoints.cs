@@ -92,6 +92,15 @@ public static class DotMyWeekEndpoints
             return Results.NoContent();
         });
 
+        weeks.MapPost("/race-activities", async (HttpContext http, DotMyWeekRequest scope, TemplateService service) =>
+        {
+            var input = await ReadAsync<RaceActivities>(http);
+            if (input.TemplateId <= 0 || input.Year is < 1 or > 9999 || input.RaceName.Length > 200)
+                throw new ArgumentException();
+            var created = await service.GenerateAsync(input.TemplateId, input.RaceName, input.Year, Week(scope));
+            return Results.Json(new { activityIds = created.Select(activity => activity.Id) }, statusCode: 201);
+        });
+
         var activities = group.MapGroup("/activities");
         activities.MapGet("/{id:int}", async (int id, DotMyWeekReadService reader) => Results.Ok(await reader.GetActivityAsync(id)));
         activities.MapPost("", async (HttpContext http, ActivityService service) =>
@@ -116,6 +125,26 @@ public static class DotMyWeekEndpoints
             return Results.NoContent();
         });
 
+        activities.MapPost("/{id:int}/complete", async (int id, HttpContext http, WorkRecordService service) =>
+        {
+            RequireNoBody(http);
+            await service.CompleteAsync(id);
+            return Results.NoContent();
+        });
+        activities.MapPost("/{id:int}/work-records", async (int id, HttpContext http, WorkRecordService service) =>
+        {
+            var input = await ReadAsync<ManualRecord>(http);
+            if (!ValidHours(input.Hours) || input.Hours > 1000000m || input.Note?.Length > 2000)
+                throw new ArgumentException();
+            await service.RecordManualAsync(id, input.Hours, input.Note);
+            return Results.NoContent();
+        });
+        activities.MapPost("/{id:int}/continuations", async (int id, HttpContext http, ActivityService service) =>
+        {
+            RequireNoBody(http);
+            var activity = await service.ContinueActivityAsync(id);
+            return Results.Created($"{Prefix}/activities/{activity.Id}", new { activity.Id });
+        });
         activities.MapPost("/{id:int}/start", StartTimerAsync);
         activities.MapPost("/{id:int}/resume", StartTimerAsync);
         activities.MapPost("/{id:int}/pause", async (int id, HttpContext http, WorkRecordService service) =>
@@ -206,4 +235,6 @@ public static class DotMyWeekEndpoints
     private sealed record Distribute(DateOnly[] Dates, decimal HoursPerDay);
     private sealed record Create(string Title, decimal InitialEstimateHours, string? Description = null, int? ProjectId = null);
     private sealed record Edit(string Title, JsonElement Description = default);
+    private sealed record ManualRecord(decimal Hours, string? Note);
+    private sealed record RaceActivities(int TemplateId, string RaceName, int Year);
 }

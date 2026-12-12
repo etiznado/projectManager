@@ -23,6 +23,7 @@ public sealed class PersonService(IDbContextFactory<ProjectManagerDbContext> fac
         if (!Validator.TryValidateObject(input, new ValidationContext(input), errors, true) || string.IsNullOrWhiteSpace(input.Name))
             throw new ArgumentException(string.Join(" ", errors.Select(x => x.ErrorMessage)));
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
         var person = new Person
         {
             Name = input.Name.Trim(),
@@ -35,6 +36,7 @@ public sealed class PersonService(IDbContextFactory<ProjectManagerDbContext> fac
         };
         db.People.Add(person);
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
         return person;
     }
 
@@ -45,10 +47,12 @@ public sealed class PersonService(IDbContextFactory<ProjectManagerDbContext> fac
         if (!Validator.TryValidateObject(input, new ValidationContext(input), errors, true) || string.IsNullOrWhiteSpace(input.Name))
             throw new ArgumentException(errors.Count > 0 ? string.Join(" ", errors.Select(x => x.ErrorMessage)) : "Captura el nombre.");
 
+        var currentPersonId = await access.PersonIdAsync();
         await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
         var person = await db.People.Include(x => x.Workdays).SingleOrDefaultAsync(x => x.Id == personId)
             ?? throw new ArgumentException("La persona no existe.");
-        if (person.Id == await access.PersonIdAsync() && person.Role != input.Role)
+        if (person.Id == currentPersonId && person.Role != input.Role)
             throw new ArgumentException("No puedes cambiar tu propio rol durante esta sesión.");
 
         foreach (var day in input.Workdays)
@@ -65,6 +69,7 @@ public sealed class PersonService(IDbContextFactory<ProjectManagerDbContext> fac
         person.PlanningMode = input.PlanningMode;
         person.WeeklyCapacityHours = input.WeeklyCapacityHours;
         await db.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
         return person;
     }
 

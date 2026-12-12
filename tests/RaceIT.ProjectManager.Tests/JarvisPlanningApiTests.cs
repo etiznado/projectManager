@@ -1034,6 +1034,152 @@ public sealed class JarvisPlanningApiTests
         }
     }
 
+    [Fact]
+    public async Task Collaboration_uses_the_existing_activity_store_and_live_permission()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        const string activity = "/api/jarvis/v1/planning/activities/2";
+        using var comment = await fixture.Client.PostAsJsonAsync(activity + "/comments", new { body = "Comentario sintético" });
+        Assert.Equal(HttpStatusCode.NoContent, comment.StatusCode);
+
+        using var image = new ImageMagick.MagickImage(ImageMagick.MagickColors.Blue, 8, 6);
+        using var photo = new ByteArrayContent(image.ToByteArray(ImageMagick.MagickFormat.Png));
+        photo.Headers.ContentType = new("image/png");
+        using var upload = await fixture.Client.PostAsync(activity + "/photos", photo);
+        Assert.Equal(HttpStatusCode.NoContent, upload.StatusCode);
+        using var oversizedPhoto = new ByteArrayContent(new byte[(12 * 1024 * 1024) + 1]);
+        oversizedPhoto.Headers.ContentType = new("application/octet-stream");
+        using var oversized = await fixture.Client.PostAsync(activity + "/photos", oversizedPhoto);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
+
+        var interactive = new WorkAccess(new InteractiveAuthentication(), fixture.Factory);
+        var service = new ActivityCollaborationService(fixture.Factory, interactive);
+        var result = await service.GetAsync(2);
+        Assert.Equal("Comentario sintético", Assert.Single(result.Comments).Body);
+        var attachment = Assert.Single(result.Photos);
+        Assert.NotEmpty(attachment.Thumbnail);
+        Assert.NotEmpty(await service.GetPhotoAsync(2, attachment.Id));
+        Assert.Empty(await db.JarvisPlanningChanges.ToListAsync());
+
+        var administrator = await db.People.SingleAsync(person => person.Id == 1);
+        administrator.Role = PersonRole.User;
+        await db.SaveChangesAsync();
+        using var forbidden = await fixture.Client.PostAsJsonAsync(activity + "/comments", new { body = "Rechazado" });
+        Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        using var forbiddenUpload = await fixture.Client.PostAsync(activity + "/photos", photo);
+        Assert.Equal(HttpStatusCode.NotFound, forbiddenUpload.StatusCode);
+        Assert.Single(await db.ActivityPhotos.ToListAsync());
+        using var actorOverride = await fixture.Client.PostAsJsonAsync("/api/jarvis/v1/planning/activities/1/comments",
+            new { body = "Rechazado", personId = 2 });
+        Assert.Equal(HttpStatusCode.BadRequest, actorOverride.StatusCode);
+        Assert.Single(await db.ActivityComments.ToListAsync());
+    }
+
+    [Fact]
+    public async Task New_planning_and_administration_routes_preserve_agreements_and_planned_hours()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var project = await db.Projects.SingleAsync(project => project.Id == 1);
+        project.TargetDate = new(2027, 1, 8);
+        await db.SaveChangesAsync();
+        const string planning = "/api/jarvis/v1/planning";
+        const string admin = "/api/jarvis/v1/administration";
+        var estimatedDate = new DateOnly(2027, 1, 12);
+        await Expect(HttpMethod.Put, planning + "/projects/1/estimated-date", new { estimatedDate });
+        var observed = (await db.Activities.Where(activity => activity.ProjectId == 1).ToListAsync())
+            .OrderBy(activity => activity.CreatedAt).ThenBy(activity => activity.Id).Select(activity => activity.Id).ToArray();
+        var move = new { activityId = observed[1], targetId = observed[0], insertAfter = false, observedOrder = observed };
+        await Expect(HttpMethod.Put, planning + "/projects/1/activity-order", move);
+        await Expect(HttpMethod.Put, planning + "/projects/1/activity-order", move, HttpStatusCode.Conflict);
+        await Expect(HttpMethod.Put, planning + "/projects/1/activity-order",
+            new { activityId = 2, targetId = 1, insertAfter = false, observedOrder = observed }, HttpStatusCode.BadRequest);
+        await Expect(HttpMethod.Put, planning + "/projects/1/responsible", new { personId = 2 });
+        await Expect(HttpMethod.Put, planning + "/activities/1/responsible", new { personId = 2 });
+        await Expect(HttpMethod.Put, planning + "/activities/1/estimate", new { hours = 6.5m });
+
+        var personInput = new
+        {
+            name = "Persona sintética", email = "qa@example.test", role = PersonRole.User, planningMode = PlanningMode.Weekly,
+            weeklyCapacityHours = 37.5m, workdays = Enum.GetValues<DayOfWeek>().Select(day => new { dayOfWeek = day, workingHours = 1m })
+        };
+        await Expect(HttpMethod.Post, admin + "/people", personInput, HttpStatusCode.Created);
+        await Expect(HttpMethod.Put, admin + "/people/2", personInput with { role = PersonRole.Admin });
+        await Expect(HttpMethod.Put, admin + "/default-week", new { personId = 2 }, HttpStatusCode.Forbidden);
+        await Expect(HttpMethod.Put, admin + "/people/2", personInput);
+        await Expect(HttpMethod.Put, admin + "/default-week", new { personId = 2 });
+
+        await Expect(HttpMethod.Post, admin + "/people/2/leave-days", new { type = LeaveDayType.Vacation, direction = LeaveDayDirection.Used, days = 2m });
+        await Expect(HttpMethod.Post, admin + "/people/2/leave-days", new { type = LeaveDayType.Vacation, direction = LeaveDayDirection.Credit, days = 1m });
+        var race = new { raceReference = "Edición de QA", workDate = new DateOnly(2027, 1, 9) };
+        await Expect(HttpMethod.Post, admin + "/people/2/worked-races", race);
+        await Expect(HttpMethod.Post, admin + "/people/2/worked-races", race, HttpStatusCode.BadRequest);
+        await Expect(HttpMethod.Post, admin + "/templates", new
+        {
+            name = "Plantilla sintética", category = TemplateCategory.Before,
+            items = new[] { new { title = "Preparar equipo", estimatedHours = 2m } }
+        }, HttpStatusCode.Created);
+        var template = await db.Templates.Include(item => item.Items).SingleAsync(item => item.Name == "Plantilla sintética");
+        await Expect(HttpMethod.Put, admin + $"/templates/{template.Id}", new
+        {
+            name = "Plantilla actualizada", category = TemplateCategory.During,
+            items = new[] { new { id = template.Items.Single().Id, title = "Revisar equipo", estimatedHours = 3m } }
+        }, HttpStatusCode.OK);
+
+        db.ChangeTracker.Clear();
+        project = await db.Projects.SingleAsync(project => project.Id == 1);
+        Assert.Equal(new DateOnly(2027, 1, 8), project.TargetDate);
+        Assert.Equal(estimatedDate, project.EstimatedDate);
+        Assert.Equal(2, project.PersonId);
+        var activity = await db.Activities.SingleAsync(item => item.Id == 1);
+        Assert.Equal(2, activity.PersonId);
+        Assert.Equal(6.5m, activity.CurrentEstimateHours);
+        Assert.Equal(3m, (await db.PlanBlocks.SingleAsync()).PlannedHours);
+        Assert.Equal(1m, (await db.WorkRecords.SingleAsync()).Hours);
+        Assert.Equal(2, (await db.People.SingleAsync(person => person.Id == 1)).DefaultWeekPersonId);
+        Assert.Equal(37.5m, (await db.People.SingleAsync(person => person.Id == 2)).WeeklyCapacityHours);
+        Assert.Equal(3, await db.LeaveDayMovements.CountAsync());
+        Assert.Equal("Plantilla actualizada", (await db.Templates.SingleAsync(item => item.Id == template.Id)).Name);
+
+        (await db.People.SingleAsync(person => person.Id == 1)).Role = PersonRole.User;
+        await db.SaveChangesAsync();
+        await Expect(HttpMethod.Put, planning + "/activities/1/estimate", new { hours = 5m }, HttpStatusCode.Forbidden);
+        await Expect(HttpMethod.Put, admin + "/default-week", new { personId = 1 }, HttpStatusCode.Forbidden);
+
+        async Task Expect(HttpMethod method, string uri, object input, HttpStatusCode status = HttpStatusCode.NoContent)
+        {
+            using var request = new HttpRequestMessage(method, uri) { Content = JsonContent.Create(input) };
+            using var response = await fixture.Client.SendAsync(request);
+            Assert.True(response.StatusCode == status, $"{method} {uri}: {response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        }
+    }
+
+    [Fact]
+    public async Task Radar_collaboration_uses_membership_owner_and_role_without_changing_legacy_grants()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        db.OpenFronts.Add(new() { Id = 2, PersonId = 2, Title = "Frente sintético ajeno" });
+        await db.SaveChangesAsync();
+        const string own = "/api/jarvis/v1/fronts/1";
+        const string foreign = "/api/jarvis/v1/fronts/2";
+        using var noMember = await fixture.Client.PostAsJsonAsync(foreign + "/comments", new { body = "No permitido" });
+        Assert.Equal(HttpStatusCode.NotFound, noMember.StatusCode);
+        using var share = await fixture.Client.PostAsJsonAsync(own + "/collaborators", new { personIds = new[] { 2 } });
+        Assert.Equal(HttpStatusCode.NoContent, share.StatusCode);
+        using var join = await fixture.Client.PostAsync(foreign + "/join", null);
+        Assert.Equal(HttpStatusCode.NoContent, join.StatusCode);
+        using var comment = await fixture.Client.PostAsJsonAsync(foreign + "/comments", new { body = "Comentario visible en Radar" });
+        Assert.Equal(HttpStatusCode.Created, comment.StatusCode);
+        using var forbiddenShare = await fixture.Client.PostAsJsonAsync(foreign + "/collaborators", new { personIds = new[] { 1 } });
+        Assert.Equal(HttpStatusCode.NotFound, forbiddenShare.StatusCode);
+        var fronts = await fixture.Client.GetFromJsonAsync<OpenFrontDto[]>("/api/jarvis/v1/fronts");
+        Assert.Equal(1, Assert.Single(fronts!).Id);
+        Assert.Equal(1, (await db.OpenFrontComments.SingleAsync()).AuthorId);
+        Assert.Equal(2, await db.OpenFrontCollaborators.CountAsync());
+    }
+
     private sealed class InteractiveAuthentication(string personId = "1") : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(
@@ -1144,6 +1290,15 @@ public sealed class JarvisPlanningApiTests
             builder.Services.AddJarvisConnector(builder.Configuration); builder.Services.AddJarvisPlanning(builder.Configuration);
             builder.Services.AddDbContextFactory<ProjectManagerDbContext>(options => options.UseSqlite(connection));
             builder.Services.AddScoped<OpenFrontService>();
+            builder.Services.AddScoped<AuthenticationStateProvider, InteractiveAuthentication>();
+            builder.Services.AddScoped<WorkAccess>();
+            builder.Services.AddScoped<ProjectService>();
+            builder.Services.AddScoped<ActivityCollaborationService>();
+            builder.Services.AddScoped<InitiativeDeliveryService>();
+            builder.Services.AddScoped<PersonService>();
+            builder.Services.AddScoped<LeaveDayService>();
+            builder.Services.AddScoped<TemplateService>();
+            builder.Services.AddScoped<UserPreferencesService>();
             app = builder.Build(); app.UseJarvisApiErrors(); app.UseAuthentication(); app.UseAuthorization();
             app.MapJarvisOpenFronts(); app.MapJarvisPlanning(); app.MapGet("/browser-only", () => "interactive").RequireAuthorization();
             await app.StartAsync(); Client = app.GetTestClient(); Client.BaseAddress = new Uri("https://localhost"); Authenticate();

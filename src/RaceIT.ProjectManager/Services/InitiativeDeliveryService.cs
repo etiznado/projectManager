@@ -4,7 +4,7 @@ using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
-public sealed record DeliveryActivity(int Id, string Title, ActivityStatus Status);
+public sealed record DeliveryActivity(int Id, string Title, ActivityStatus Status, string? Description);
 public sealed record DeliveryProject(int Id, string Name, DateOnly? AgreedDate, DateOnly? EstimatedDate,
     IReadOnlyList<DeliveryActivity> Activities, DeliveryProjectStatus Status)
 {
@@ -77,7 +77,7 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
                     projectActivities.Any(activity => workedIds.Contains(activity.Id)));
                 return new DeliveryProject(project.Id, project.Name, project.TargetDate, project.EstimatedDate,
                     OrderActivities(projectActivities, positions[project.Id])
-                        .Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status)).ToArray(), status);
+                        .Select(activity => new DeliveryActivity(activity.Id, activity.Title, activity.Status, activity.Description)).ToArray(), status);
             });
         var today = DateOnly.FromDateTime(DateTime.Today);
         var groups = initiatives.Where(initiative => allPeople || visibleByInitiative.Contains(initiative.Id))
@@ -105,6 +105,11 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         await ValidateViewTargetAsync(db, personId, selectedPersonId, cancellationToken);
 
+        if (access.JarvisRequest is { } jarvis)
+        {
+            var liveActor = await jarvis.ResolveAsync(db, cancellationToken);
+            selectedPersonId = WorkAccess.IsAdmin(liveActor) ? 0 : personId;
+        }
         if (!await VisibleProjects(db, personId, selectedPersonId).AnyAsync(project => project.Id == projectId, cancellationToken))
             throw new ArgumentException("El proyecto ya no está visible.");
 
@@ -117,7 +122,10 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         if (activityId == targetId || !order.Contains(activityId) || !order.Contains(targetId))
             throw new ArgumentException("Solo puedes mover actividades visibles dentro del mismo proyecto.");
         if (!order.SequenceEqual(observedOrder))
+        {
+            if (access.JarvisRequest is not null) throw new PlanningConflictException();
             throw new ArgumentException("La lista de actividades cambió. Vuelve a intentar el arrastre.");
+        }
 
         order.Remove(activityId);
         order.Insert(order.IndexOf(targetId) + (insertAfter ? 1 : 0), activityId);
