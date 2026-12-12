@@ -95,11 +95,11 @@ button.activity-title:focus-visible { outline: 2px solid var(--accent); outline-
     overflow: auto;
     margin: 0 auto;
     padding: .7rem .85rem;
-    border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--panel-border));
+    border: 2px solid light-dark(#087e72, #5eead4);
     border-radius: .6rem;
-    background: var(--panel);
-    color: var(--text);
-    box-shadow: 0 0 1rem color-mix(in srgb, var(--accent) 28%, transparent);
+    background: light-dark(rgb(207 251 239 / 62%), rgb(8 60 57 / 56%));
+    color: light-dark(#103833, #edfffa);
+    box-shadow: 0 0 1.1rem light-dark(rgb(8 126 114 / 32%), rgb(94 234 212 / 40%));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
@@ -137,11 +137,11 @@ button.activity-title:focus-visible { outline: 2px solid var(--accent); outline-
 .initiative-plan-card h2 { margin: 0; border: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 .plan-initiative-toggle {
     display: flex; align-items: center; gap: .65rem;
-    width: 100%; margin: 0; padding: .45rem .35rem;
+    width: 100%; margin: 0; padding: 0 .35rem .9rem;
     color: var(--text); background: transparent; border-radius: 6px;
     font: inherit; font-weight: 700; text-align: left;
 }
-.plan-initiative-toggle > span:last-child { min-width: 0; color: var(--accent); }
+.plan-initiative-name { flex: 1; min-width: 0; color: var(--accent); }
 .plan-initiative-toggle[aria-expanded="true"] { margin-bottom: .5rem; }
 .plan-initiative-heading { display: flex; align-items: flex-start; gap: .4rem; }
 .plan-initiative-heading h2 { flex: 1; min-width: 0; }

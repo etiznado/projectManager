@@ -68,7 +68,8 @@
                             <button type="button" class="plan-initiative-toggle" aria-expanded="@(initiativeExpanded ? "true" : "false")"
                                     aria-controls="plan-projects-@initiative.Id" disabled="@ViewBusy" @onclick="() => ToggleExpansionAsync(InitiativeExpansionKind.Initiative, initiative.Id)">
                                 <span class="plan-chevron" aria-hidden="true"></span>
-                                <span>@initiative.Name</span>
+                                <span class="plan-initiative-name">@initiative.Name</span>
+                                @InitiativeState(initiative)
                             </button>
                         </h2>
                         @if (isAdmin && initiative.Id != DeliveryInitiative.UnassignedGroupId)
@@ -142,7 +143,7 @@
                     <div @key="initiative.Id" class="carousel-card @(isAdmin ? "carousel-card-with-add" : "")">
                         <button id="initiative-@initiative.Id" class="initiative-card @(initiative.Id == selectedId ? "selected" : "")"
                                 aria-pressed="@(initiative.Id == selectedId ? "true" : "false")" aria-controls="initiative-detail" @onclick="() => Select(initiative.Id)">
-                            <span class="card-heading"><strong title="@initiative.Name">@initiative.Name</strong><span class="delivery-state @initiative.State.ToString().ToLowerInvariant()">@InitiativeDeliveryRules.Label(initiative.State)</span></span>
+                            <span class="card-heading"><strong title="@initiative.Name">@initiative.Name</strong>@InitiativeState(initiative)</span>
                             <span class="card-projects @(initiative.Projects.Count == 1 ? "single" : "")">
                                 @foreach (var project in initiative.Projects)
                                 {
@@ -233,6 +234,8 @@
 </div>
 
 @code {
+    private static RenderFragment InitiativeState(DeliveryInitiative initiative) => @<span class="delivery-state @initiative.State.ToString().ToLowerInvariant()">@InitiativeDeliveryRules.Label(initiative.State)</span>;
+
     private IReadOnlyList<DeliveryInitiative> initiatives = [];
     private IReadOnlyList<DeliveryInitiative> visibleInitiatives = [];
     private HashSet<InitiativeExpansionGroup>? expansions;
