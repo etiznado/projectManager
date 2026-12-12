@@ -22,7 +22,7 @@ public static class InitiativeDeliveryRules
 
     public static string Label(DeliveryProjectStatus status) => status switch
     {
-        DeliveryProjectStatus.InProgress => "En marcha",
+        DeliveryProjectStatus.InProgress => "En progreso",
         DeliveryProjectStatus.Completed => "Terminado",
         _ => "Pendiente"
     };

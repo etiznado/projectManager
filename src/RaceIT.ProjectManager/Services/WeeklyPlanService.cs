@@ -10,7 +10,8 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
     {
         public IReadOnlyList<DateOnly> Dates => Enumerable.Range(0, 7).Where(day => (DaysMask & (1 << day)) != 0).Select(WeekStart.AddDays).ToArray();
     }
-    public sealed record WeekView(int PlanId, WeekLayout Layout, IReadOnlyList<DistributionPreparation> Preparations);
+    public sealed record WeekView(int PlanId, WeekLayout Layout, IReadOnlyList<DistributionPreparation> Preparations,
+        IReadOnlyDictionary<int, ActivityStatus> ActivityStatuses);
     public sealed record ActivityBlockSnapshot(int BlockId, DateOnly? ScheduledDate, decimal PlannedHours);
 
     public sealed record PlannedBlockDetail(int BlockId, int ActivityId, string Title, string? Description,
@@ -35,11 +36,13 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
                 .ToList();
         }
         var layout = WeekLayoutCalculator.CalculateScheduled(weekStart, person.WeeklyCapacityHours, workdays, blocks);
-        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, []);
+        var statuses = (plan?.Blocks.AsEnumerable() ?? [])
+            .GroupBy(block => block.ActivityId).ToDictionary(group => group.Key, group => group.First().Activity.Status);
+        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, [], statuses);
         var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
             .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId && d.Activity.Status != ActivityStatus.Completed)
             .Select(d => new DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision)).ToListAsync();
-        return new WeekView(plan?.Id ?? 0, layout, preparations);
+        return new WeekView(plan?.Id ?? 0, layout, preparations, statuses);
     }
 
     public async Task<PlannedBlockDetail> GetPlannedBlockDetailAsync(DateOnly weekStart, int targetId, int blockId)

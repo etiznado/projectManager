@@ -25,10 +25,9 @@
             @if (isAdmin)
             {
                 <label class="initiative-person" for="initiative-person">
-                    Ver iniciativas de
-                    <select id="initiative-person" disabled="@ViewBusy" @bind:get="PersonViewValue" @bind:set="ChangePersonAsync">
+                    <select id="initiative-person" aria-label="Persona para filtrar iniciativas" disabled="@ViewBusy" @bind:get="PersonViewValue" @bind:set="ChangePersonAsync">
                         <option value="">Mi vista</option>
-                        <option value="0">Todas las personas</option>
+                        <option value="0">Todas</option>
                         @foreach (var person in people)
                         {
                             <option value="@person.Id">@person.Name</option>
@@ -37,9 +36,9 @@
                 </label>
             }
             <button type="button" class="secondary delivery-control initiative-filter" aria-pressed="@(filter == InitiativeFilter.InProgress ? "true" : "false")"
-                    aria-label="@(filter == InitiativeFilter.All ? "Vista actual: Todas. Cambiar a En marcha" : "Vista actual: En marcha. Cambiar a Todas")"
+                    aria-label="@(filter == InitiativeFilter.All ? "Vista actual: Todas. Cambiar a En progreso" : "Vista actual: En progreso. Cambiar a Todas")"
                     @onclick="ToggleFilter">
-                @(filter == InitiativeFilter.All ? "Todas" : "En marcha")
+                @(filter == InitiativeFilter.All ? "Todas" : "En progreso")
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4" /></svg>
             </button>
             @if (lastUpdate is not null) { <span class="updated">Actualizado @lastUpdate.Value.ToString("HH:mm:ss")</span> }
@@ -51,10 +50,11 @@
     </header>
     @if (error is not null) { <p role="alert">@error</p><button class="secondary" @onclick="Refresh">Reintentar</button> }
     @if (preferenceError is not null) { <p role="alert">@preferenceError</p> }
+    @if (activityOrderError is not null) { <p role="alert">@activityOrderError</p> }
     @if (!loaded && error is null) { <p class="muted" role="status">Cargando iniciativas…</p> }
     else if (loaded && visibleInitiatives.Count == 0)
     {
-        <p class="empty-deliveries" role="status">@(filter == InitiativeFilter.InProgress ? "No hay iniciativas en marcha." : "No hay iniciativas para mostrar.")</p>
+        <p class="empty-deliveries" role="status">@(filter == InitiativeFilter.InProgress ? "No hay iniciativas en progreso." : "No hay iniciativas para mostrar.")</p>
     }
     else if (loaded && filter == InitiativeFilter.All)
     {
@@ -119,7 +119,7 @@
                                                 }
                                                 else
                                                 {
-                                                    @ActivityList(project.Activities)
+                                                    @ActivityList(project)
                                                 }
                                             </div>
                                         }
@@ -165,7 +165,7 @@
             <section id="initiative-detail" class="initiative-detail @(selected.Projects.Count == 1 ? "single-project" : "")" aria-label="Proyectos de la iniciativa seleccionada">
                 @if (selected.Projects.Count == 0)
                 {
-                    <p class="muted">Sin proyectos visibles en marcha.</p>
+                    <p class="muted">Sin proyectos visibles en progreso.</p>
                 }
                 @foreach (var project in selected.Projects)
                 {
@@ -234,7 +234,7 @@
     private bool updatingView;
     private bool ViewBusy => !loaded || updatingView || openingWorkForm || workForm is not null || editingProject is not null;
     private string PersonViewValue => selectedPersonId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
-    private string? preferenceError;
+    private string? preferenceError, activityOrderError;
     private int? personId;
     private bool isAdmin;
     private WorkForm? workForm;
@@ -269,6 +269,7 @@
     private readonly SemaphoreSlim operations = new(1, 1);
     private Task? timerTask;
     private IJSObjectReference? module;
+    private DotNetObjectReference<Initiatives>? dragCallback;
 
     protected override Task OnInitializedAsync() => Refresh();
 
@@ -276,7 +277,8 @@
     {
         if (disposed) return;
         module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./initiative-deliveries.js");
-        await module.InvokeVoidAsync("update", workspace);
+        dragCallback ??= DotNetObjectReference.Create(this);
+        await module.InvokeVoidAsync("update", workspace, dragCallback);
         if (focusModal) { focusModal = false; await module.InvokeVoidAsync("openModal", workspace); }
         if (restoreFocus) { restoreFocus = false; await module.InvokeVoidAsync("restoreFocus", workspace, returnControlId); }
         if (firstRender) timerTask = RunTimer();
@@ -511,6 +513,50 @@
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
+    [JSInvokable]
+    public async Task MoveActivityAsync(int projectId, int activityId, int targetId, bool insertAfter, int[] observedOrder)
+    {
+        if (disposed || ViewBusy) return;
+        var projects = filter == InitiativeFilter.All
+            ? visibleInitiatives.SelectMany(initiative => initiative.VisibleProjects)
+            : Selected?.Projects ?? [];
+        if (!projects.Any(project => project.Id == projectId)) return;
+
+        var selection = selectedPersonId;
+        var acquired = false;
+        updatingView = true;
+        activityOrderError = null;
+        try
+        {
+            await operations.WaitAsync(stop.Token);
+            acquired = true;
+            try
+            {
+                await Service.MoveActivityAsync(selection, projectId, activityId, targetId, insertAfter, observedOrder, stop.Token);
+            }
+            catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException)
+            {
+                activityOrderError = ex.Message;
+            }
+            catch (Exception) when (!stop.IsCancellationRequested)
+            {
+                activityOrderError = "No se pudo guardar el orden de actividades. Vuelve a intentarlo.";
+            }
+            await ReadViewAsync(selection);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!disposed) activityOrderError ??= "No se pudo actualizar la lista de actividades.";
+        }
+        finally
+        {
+            if (acquired) operations.Release();
+            updatingView = false;
+            if (!disposed) StateHasChanged();
+        }
+    }
+
     private void Select(int id) => selectedId = id;
     private async Task Scroll(int direction) { if (module is not null) await module.InvokeVoidAsync("scroll", workspace, direction); }
     private void OpenDate(DeliveryProject project, DateField field)
@@ -566,6 +612,7 @@
             try { await module.InvokeVoidAsync("dispose", workspace); await module.DisposeAsync(); }
             catch (JSDisconnectedException) { }
         }
+        dragCallback?.Dispose();
         stop.Dispose();
     }
 
@@ -590,17 +637,20 @@
                 @if (project.DelayDays is int days) { <span class="delivery-delay">+@days @(days == 1 ? "día" : "días")</span> }
             </div>
         </div>
-        @ActivityList(project.Activities, measurement)
+        @ActivityList(project, measurement)
     </article>;
 
     private RenderFragment ProjectAdd(DeliveryInitiative initiative, string triggerId) => @<button type="button"
         id="@triggerId" class="secondary delivery-add" aria-label="@($"Nuevo proyecto en {initiative.Name}")" aria-haspopup="dialog"
         @onclick="() => OpenNewProjectAsync(initiative.Id, triggerId)">+</button>;
 
-    private RenderFragment ActivityList(IReadOnlyList<DeliveryActivity> activities, bool measurement = false) => @<div class="delivery-activities" aria-label="Actividades">
-        @foreach (var activity in activities)
+    private RenderFragment ActivityList(DeliveryProject project, bool measurement = false) => @<div class="delivery-activities" aria-label="Actividades"
+        data-project-id="@(measurement ? null : project.Id)" data-person-view="@PersonViewValue">
+        @foreach (var activity in project.Activities)
         {
-            <div @key="activity.Id" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")" title="@ActivityLabel(activity.Status)">
+            var draggable = !measurement && !ViewBusy && project.Activities.Count > 1;
+            <div @key="activity.Id" class="delivery-activity @activity.Status.ToString().ToLowerInvariant() @(isAdmin ? "editable-activity" : "")"
+                 title="@ActivityLabel(activity.Status)" data-activity-id="@(measurement ? null : activity.Id)" draggable="@(draggable ? "true" : "false")">
                 @activity.Title<span class="activity-status"> · @ActivityLabel(activity.Status)</span>
                 @if (isAdmin && !measurement)
                 {

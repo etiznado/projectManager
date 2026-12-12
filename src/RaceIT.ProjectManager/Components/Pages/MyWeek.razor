@@ -235,7 +235,7 @@
                 <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
             </div>
             <div class="modal-body">
-                <p><span class="badge info">@Status(foreignBlock.Status)</span></p>
+                <p><span class="badge @BadgeClass(foreignBlock.Status)">@Status(foreignBlock.Status)</span></p>
                 @if (!string.IsNullOrEmpty(foreignBlock.Description))
                 {
                     <p class="work-description">@foreignBlock.Description</p>
@@ -260,7 +260,7 @@ else if (!IsReadOnly && detail is not null)
             </div>
             <div class="modal-body">
                 @if (error is not null) { <p role="alert">@error</p> }
-                <p><span class="badge info">@Status(detail.Activity.Status)</span></p>
+                <p><span class="badge @BadgeClass(detail.Activity.Status)">@Status(detail.Activity.Status)</span></p>
                 @if (!string.IsNullOrEmpty(detail.Activity.Description))
                 {
                     <p class="work-description">@detail.Activity.Description</p>
@@ -617,7 +617,13 @@ else if (!IsReadOnly && detail is not null)
                 var segments = layout.Segments(b);
                 var left = segments.Count > 0 ? (segments[0].DayIndex + segments[0].FromFraction) * 100m / workingDays.Count : 100m;
                 var right = segments.Count > 0 ? (segments[^1].DayIndex + segments[^1].ToFraction) * 100m / workingDays.Count : 100m;
-                return new BlockVm { BlockId = b.BlockId, ActivityId = b.ActivityId, Title = b.Title, ProjectName = b.ProjectName, Hours = b.PlannedHours, StartOffset = b.StartOffset, EndOffset = b.EndOffset, ScheduledDate = b.ScheduledDate, Segments = segments, LeftPercent = left, SpanPercent = right - left, OverflowHours = layout.BlockOverflow(b) };
+                return new BlockVm
+                {
+                    BlockId = b.BlockId, ActivityId = b.ActivityId, Title = b.Title, ProjectName = b.ProjectName,
+                    Hours = b.PlannedHours, StartOffset = b.StartOffset, EndOffset = b.EndOffset, ScheduledDate = b.ScheduledDate,
+                    Segments = segments, LeftPercent = left, SpanPercent = right - left, OverflowHours = layout.BlockOverflow(b),
+                    Status = view.ActivityStatuses[b.ActivityId]
+                };
             }).ToList();
             var blocksById = blocks.ToDictionary(b => b.BlockId);
             activityRows = WeekActivityRows.Build(layout).Select(row => new ActivityRowVm(row.ActivityId,
@@ -635,7 +641,6 @@ else if (!IsReadOnly && detail is not null)
             foreach (var block in blocks)
             {
                 if (!rowsById.TryGetValue(block.ActivityId, out var row)) continue;
-                block.Status = row.Activity.Status;
                 block.HasOpenSession = openSessionIds.Contains(block.ActivityId);
                 block.Progress = row.Activity.Status == ActivityStatus.Completed ? 1m
                     : row.Activity.CurrentEstimateHours > 0
@@ -957,13 +962,26 @@ else if (!IsReadOnly && detail is not null)
     private static string Format(decimal value) => value.ToString("0.##") + " h";
     private static string Pct(decimal value, decimal total) => total <= 0 ? "0" : (value / total * 100m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
     private static string Num(decimal value) => value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-    private static string BarClass(BlockVm block) => block.HasOpenSession ? "running" : block.Status == ActivityStatus.InProgress ? "in-progress" : "";
+    private static string BarClass(BlockVm block) => block.Status switch
+    {
+        ActivityStatus.Completed => "completed",
+        _ when block.HasOpenSession => "running",
+        ActivityStatus.InProgress => "in-progress",
+        _ => ""
+    };
+
+    private static string BadgeClass(ActivityStatus status) => status switch
+    {
+        ActivityStatus.Completed => "ok",
+        ActivityStatus.InProgress => "risk",
+        _ => "info"
+    };
     private static string SegmentClass(bool isFirst, bool isLast) => isFirst && isLast ? "segment-only" : isFirst ? "segment-first" : isLast ? "segment-last" : "segment-middle";
 
     private static string Status(ActivityStatus status) => status switch
     {
         ActivityStatus.Pending => "Pendiente",
-        ActivityStatus.InProgress => "En curso",
+        ActivityStatus.InProgress => "En progreso",
         _ => "Completada"
     };
 
