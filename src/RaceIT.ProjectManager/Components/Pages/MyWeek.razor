@@ -226,7 +226,7 @@
     </div>
 }
 
-@if (readOnlyDetail is { } foreignBlock)
+@if (readOnlyDetail is { } foreignBlock && selectedPersonId is int foreignPersonId)
 {
     <div class="modal-backdrop" tabindex="-1" @ref="detailModal" @onkeydown="OnDetailKeyDown" @onclick="CloseDetailAsync">
         <section class="modal" role="dialog" aria-modal="true" aria-labelledby="planned-block-title" @onclick:stopPropagation>
@@ -240,7 +240,8 @@
                 {
                     <p class="work-description">@foreignBlock.Description</p>
                 }
-                <ActivityDetailTabs @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId">
+                <ActivityDetailTabs @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId"
+                                    ChecklistContext="@(new ActivityChecklistContext.ForeignWeek(weekStart, foreignPersonId, foreignBlock.BlockId))">
                     @if (blocks.FirstOrDefault(b => b.BlockId == foreignBlock.BlockId) is { } block)
                     {
                         <p>@BlockDescription(block) · @Format(foreignBlock.PlannedHours) planeadas</p>
@@ -265,7 +266,8 @@ else if (!IsReadOnly && detail is not null)
                 {
                     <p class="work-description">@detail.Activity.Description</p>
                 }
-                <ActivityDetailTabs @key="detail.Activity.Id" ActivityId="detail.Activity.Id">
+                <ActivityDetailTabs @key="detail.Activity.Id" ActivityId="detail.Activity.Id"
+                                    ChecklistContext="@(new ActivityChecklistContext.OwnWeek())">
                     <p class="muted">@Format(detail.Activity.CurrentEstimateHours) estimación · @Format(detail.RecordedHours) registradas · @Format(detail.RemainingHours) pendientes @if (detail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
 
                     <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
