@@ -181,6 +181,36 @@
     align-items: baseline;
 }
 
+.comment-timestamp {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    min-width: 0;
+}
+
+.comment-edit {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+}
+
+.comment-edit:not(:disabled):hover {
+    color: var(--accent);
+    border-color: var(--panel-border);
+}
+
+.comment-edit svg {
+    width: .85rem;
+    height: .85rem;
+}
+
 .comment-meta time,
 .photo-author {
     font-size: .85rem;

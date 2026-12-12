@@ -33,7 +33,18 @@
                             <div class="comment-content">
                                 <div class="comment-meta">
                                     <strong>@comment.Author</strong>
-                                    <time datetime="@Utc(comment.CreatedAtUtc).ToString("O")">@LocalDate(comment.CreatedAtUtc)</time>
+                                    <span class="comment-timestamp">
+                                        <time datetime="@Utc(comment.CreatedAtUtc).ToString("O")">@LocalDate(comment.CreatedAtUtc)</time>
+                                        @if (comment.CanEdit && editingId != comment.Id)
+                                        {
+                                            <button type="button" class="secondary comment-edit" aria-label="Editar comentario" title="Editar comentario"
+                                                    disabled="@busy" @onclick="() => StartEdit(comment)">
+                                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                                                    <path d="M15 5l4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4L4.5 15z" />
+                                                </svg>
+                                            </button>
+                                        }
+                                    </span>
                                 </div>
                                 @if (editingId == comment.Id)
                                 {
@@ -49,10 +60,6 @@
                                 else
                                 {
                                     <p class="comment-text">@comment.Body</p>
-                                    @if (comment.CanEdit)
-                                    {
-                                        <button type="button" class="secondary" disabled="@busy" @onclick="() => StartEdit(comment)">Editar</button>
-                                    }
                                 }
                             </div>
                         </li>

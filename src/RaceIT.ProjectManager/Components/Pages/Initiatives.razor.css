@@ -219,3 +219,44 @@ button.activity-title:focus-visible { outline: 2px solid var(--accent); outline-
 }
 
 @media (prefers-reduced-motion: reduce) { .initiative-track { scroll-behavior: auto; } .date-value { transition: none; } }
+
+.initiative-activity-edit {
+    margin-block-start: 1rem;
+    padding-block-start: .7rem;
+    border-block-start: 1px solid var(--panel-border);
+}
+
+.initiative-activity-edit summary {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    width: fit-content;
+    padding: .35rem .5rem;
+    border-radius: .35rem;
+    cursor: pointer;
+}
+
+.initiative-activity-edit summary::-webkit-details-marker {
+    display: none;
+}
+
+.initiative-activity-edit summary::after {
+    content: "";
+    width: .4rem;
+    height: .4rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-.1rem) rotate(45deg);
+}
+
+.initiative-activity-edit[open] summary {
+    margin-block-end: .65rem;
+}
+
+.initiative-activity-edit[open] summary::after {
+    transform: translateY(.1rem) rotate(225deg);
+}
+
+.initiative-activity-edit summary:hover {
+    color: var(--accent);
+}
