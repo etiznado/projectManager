@@ -192,8 +192,14 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
         var remaining = Math.Max(0m, original.CurrentEstimateHours - recorded);
         const string suffix = " (continuación)";
         var title = original.Title;
-        if (dotPersonId is not null && title.Length > 200 - suffix.Length)
-            title = title[..(200 - suffix.Length)].TrimEnd();
+        var maxTitlePrefixLength = 200 - suffix.Length;
+        if (dotPersonId is not null && title.Length > maxTitlePrefixLength)
+        {
+            var prefixLength = char.IsHighSurrogate(title[maxTitlePrefixLength - 1])
+                ? maxTitlePrefixLength - 1
+                : maxTitlePrefixLength;
+            title = title[..prefixLength].TrimEnd();
+        }
         var entity = new Activity
         {
             Title = title + suffix,

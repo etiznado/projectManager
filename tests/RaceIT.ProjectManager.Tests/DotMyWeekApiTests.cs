@@ -270,6 +270,9 @@ public sealed class DotMyWeekApiTests
             PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Session, Start = DateTimeOffset.UtcNow.AddHours(-1)
         };
         db.WorkRecords.Add(foreignSession);
+        var original = await db.Activities.SingleAsync(activity => activity.Id == 1);
+        var titlePrefix = new string('x', 200 - " (continuación)".Length - 1);
+        original.Title = titlePrefix + "🏁 final";
         await db.SaveChangesAsync();
         await fixture.ExpectAsync(HttpStatusCode.NotFound, HttpMethod.Post, "/activities/90/complete");
         await fixture.ExpectAsync(HttpStatusCode.NotFound, HttpMethod.Post, "/activities/90/work-records", new { hours = 1m, note = "Ajena" });
@@ -296,6 +299,8 @@ public sealed class DotMyWeekApiTests
         Assert.Equal(1, continuation.FromActivityId);
         Assert.Equal(1, continuation.ToActivity.PersonId);
         Assert.Equal(5m, continuation.ToActivity.CurrentEstimateHours);
+        Assert.Equal(titlePrefix + " (continuación)", continuation.ToActivity.Title);
+        Assert.Equal(titlePrefix + "🏁 final", (await db.Activities.AsNoTracking().SingleAsync(activity => activity.Id == 1)).Title);
         var draft = await db.WeeklyDistributionDrafts.Include(item => item.Activity).SingleAsync();
         Assert.Equal(1, draft.PersonId);
         Assert.Equal("Preparar equipo — Carrera ficticia 2026", draft.Activity.Title);

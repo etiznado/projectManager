@@ -1048,6 +1048,10 @@ public sealed class JarvisPlanningApiTests
         photo.Headers.ContentType = new("image/png");
         using var upload = await fixture.Client.PostAsync(activity + "/photos", photo);
         Assert.Equal(HttpStatusCode.NoContent, upload.StatusCode);
+        using var oversizedPhoto = new ByteArrayContent(new byte[(12 * 1024 * 1024) + 1]);
+        oversizedPhoto.Headers.ContentType = new("application/octet-stream");
+        using var oversized = await fixture.Client.PostAsync(activity + "/photos", oversizedPhoto);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
 
         var interactive = new WorkAccess(new InteractiveAuthentication(), fixture.Factory);
         var service = new ActivityCollaborationService(fixture.Factory, interactive);
@@ -1063,6 +1067,9 @@ public sealed class JarvisPlanningApiTests
         await db.SaveChangesAsync();
         using var forbidden = await fixture.Client.PostAsJsonAsync(activity + "/comments", new { body = "Rechazado" });
         Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        using var forbiddenUpload = await fixture.Client.PostAsync(activity + "/photos", photo);
+        Assert.Equal(HttpStatusCode.NotFound, forbiddenUpload.StatusCode);
+        Assert.Single(await db.ActivityPhotos.ToListAsync());
         using var actorOverride = await fixture.Client.PostAsJsonAsync("/api/jarvis/v1/planning/activities/1/comments",
             new { body = "Rechazado", personId = 2 });
         Assert.Equal(HttpStatusCode.BadRequest, actorOverride.StatusCode);
@@ -1104,8 +1111,10 @@ public sealed class JarvisPlanningApiTests
         await Expect(HttpMethod.Put, admin + "/default-week", new { personId = 2 });
 
         await Expect(HttpMethod.Post, admin + "/people/2/leave-days", new { type = LeaveDayType.Vacation, direction = LeaveDayDirection.Used, days = 2m });
-        await Expect(HttpMethod.Post, admin + "/people/2/worked-races",
-            new { raceReference = "Edición de QA", workDate = new DateOnly(2027, 1, 9) });
+        await Expect(HttpMethod.Post, admin + "/people/2/leave-days", new { type = LeaveDayType.Vacation, direction = LeaveDayDirection.Credit, days = 1m });
+        var race = new { raceReference = "Edición de QA", workDate = new DateOnly(2027, 1, 9) };
+        await Expect(HttpMethod.Post, admin + "/people/2/worked-races", race);
+        await Expect(HttpMethod.Post, admin + "/people/2/worked-races", race, HttpStatusCode.BadRequest);
         await Expect(HttpMethod.Post, admin + "/templates", new
         {
             name = "Plantilla sintética", category = TemplateCategory.Before,
@@ -1130,7 +1139,7 @@ public sealed class JarvisPlanningApiTests
         Assert.Equal(1m, (await db.WorkRecords.SingleAsync()).Hours);
         Assert.Equal(2, (await db.People.SingleAsync(person => person.Id == 1)).DefaultWeekPersonId);
         Assert.Equal(37.5m, (await db.People.SingleAsync(person => person.Id == 2)).WeeklyCapacityHours);
-        Assert.Equal(2, await db.LeaveDayMovements.CountAsync());
+        Assert.Equal(3, await db.LeaveDayMovements.CountAsync());
         Assert.Equal("Plantilla actualizada", (await db.Templates.SingleAsync(item => item.Id == template.Id)).Name);
 
         (await db.People.SingleAsync(person => person.Id == 1)).Role = PersonRole.User;
