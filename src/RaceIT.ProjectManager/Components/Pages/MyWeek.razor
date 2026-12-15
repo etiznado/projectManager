@@ -50,12 +50,12 @@
             <div class="metric-completed"><span>Completadas</span><strong>@Format(registeredTotal + view.PermitCompletedHours(WeeklyAbsenceService.ColoradoToday))</strong></div>
         }
     </div>
-    @foreach (var warning in view.Layout.Warnings) { <p class="planning-warning" role="status">⚠ @warning</p> }
 }
 </div>
 
 @if (view is not null)
 {
+    @foreach (var warning in view.Layout.Warnings) { <p class="planning-warning" role="status">⚠ @warning</p> }
     <div class="week-layout @(IsReadOnly ? "week-read-only" : "")">
         @if (!IsReadOnly && PoolCollapsed)
         {
@@ -113,22 +113,13 @@
         }
 
         <section class="panel plan">
-            @if (dragged?.Origin == DragOrigin.CalendarBlock)
-            {
-                <div class="week-day-targets" aria-label="Mover bloque al día">
-                    @foreach (var day in view.Layout.Days)
-                    {
-                        <div @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)">@day.Date.ToString("ddd d", SpanishCulture)</div>
-                    }
-                </div>
-            }
             <div class="week-schedule" style="@ScheduleRows">
                 <div class="schedule-heading @(dropBeforeId == -1 && appendAtHeading ? "drop-active" : "")"
                      @ref="headingDropElement" @ondragover:preventDefault="@CanEditWeek" @ondragenter="() => EnterDropTarget(-1, true)" @ondragleave="e => LeaveDropTargetAsync(-1, headingDropElement, e, true)" @ondrop="() => DropAsync(null)">Actividad</div>
                 <div class="schedule-days">
                     @foreach (var day in workingDays)
                     {
-                        <div class="schedule-day" @ondragover:preventDefault="@(dragged?.Origin == DragOrigin.CalendarBlock)" @ondrop="() => DropOnDayAsync(day.Date)" style="width:@Pct(1, workingDays.Count)%"><strong>@day.Date.ToString("ddd d", SpanishCulture)</strong><span>@Format(day.WorkingHours)</span></div>
+                        <div class="schedule-day" @ondragenter:preventDefault="@CanEditWeek" @ondragover:preventDefault="@CanEditWeek" @ondrop="() => DropOnDayAsync(day.Date)" style="width:@Pct(1, workingDays.Count)%"><strong>@day.Date.ToString("ddd d", SpanishCulture)</strong><span>@Format(day.WorkingHours)</span></div>
                     }
                 </div>
                 @foreach (var activityRow in activityRows)
@@ -222,6 +213,15 @@
                 </div>
                 <div class="schedule-track schedule-tail-track" @ondragenter="ClearDropTarget">
                     @DayDropTargets
+                    @if (dragged?.Origin == DragOrigin.CalendarBlock)
+                    {
+                        <div class="week-day-targets all-day-targets" aria-label="Mover bloque al día">
+                            @foreach (var day in view.Layout.Days)
+                            {
+                                <div @ondragenter:preventDefault @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)">@day.Date.ToString("ddd d", SpanishCulture)</div>
+                            }
+                        </div>
+                    }
                     @for (var i = 1; i < workingDays.Count; i++)
                     {
                         <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
@@ -652,7 +652,7 @@ else if (!IsReadOnly && detail is not null)
             <div class="week-day-targets track-targets">
                 @foreach (var day in workingDays)
                 {
-                    <div @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)" @ondrop:stopPropagation></div>
+                    <div @ondragenter:preventDefault @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)" @ondrop:stopPropagation></div>
                 }
             </div>
         }
