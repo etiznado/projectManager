@@ -122,4 +122,23 @@ public sealed class PersonalActivityTests
         await Assert.ThrowsAsync<ArgumentException>(() => service.CreateAsync(TuesdayTen, TuesdayTen.AddHours(1), null, new string('a', 2001)));
         Assert.Empty((await f.Plan(2).GetWeekAsync(Monday)).PersonalActivities);
     }
+
+    [Theory]
+    [InlineData(1, 17)]
+    [InlineData(7, 16)]
+    public async Task First_personal_save_checks_an_existing_session_using_the_dates_Colorado_offset(int month, int utcHour)
+    {
+        await using var f = await Fixture.CreateAsync();
+        await using var db = await f.Factory.CreateDbContextAsync();
+        var sessionStart = new DateTimeOffset(2026, month, 13, utcHour, 0, 0, TimeSpan.Zero);
+        db.WorkRecords.Add(new WorkRecord { PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Session,
+            Start = sessionStart, End = sessionStart.AddHours(1), Hours = 1 });
+        await db.SaveChangesAsync();
+        var ten = new DateTime(2026, month, 13, 10, 0, 0);
+        var service = f.Personal(2);
+        Assert.False(await service.HasOverlapAsync(ten.AddHours(-1), ten));
+        Assert.False(await service.HasOverlapAsync(ten.AddHours(1), ten.AddHours(2)));
+        Assert.True(await service.CreateAsync(ten.AddMinutes(30), ten.AddHours(2), null, null));
+        Assert.Single(await db.PersonalActivities.AsNoTracking().ToListAsync());
+    }
 }

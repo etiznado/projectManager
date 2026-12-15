@@ -62,17 +62,22 @@ public sealed class PersonalActivityService(IDbContextFactory<ProjectManagerDbCo
             return true;
 
         // Only timer sessions have an observed clock interval. An open session occupies elapsed time.
-        var sessions = db.WorkRecords.Where(r => r.PersonId == owner && r.Kind == WorkRecordKind.Session && r.Start.HasValue);
         var now = DateTimeOffset.UtcNow;
         if (db.Database.IsSqlServer())
         {
-            const string zone = "Mountain Standard Time";
-            return await sessions.AnyAsync(r => (r.End ?? now) > r.Start &&
-                EF.Functions.AtTimeZone(r.Start!.Value, zone).DateTime < end &&
-                EF.Functions.AtTimeZone(r.End ?? now, zone).DateTime > start);
+            // Compare civil clock readings after SQL Server has applied Colorado's offset for each instant.
+            return await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS [Value]
+                FROM [WorkRecords]
+                WHERE [PersonId] = {owner} AND [Kind] = {(int)WorkRecordKind.Session}
+                  AND COALESCE([End], {now}) > [Start]
+                  AND CAST([Start] AT TIME ZONE 'Mountain Standard Time' AS datetime2) < {end}
+                  AND CAST(COALESCE([End], {now}) AT TIME ZONE 'Mountain Standard Time' AS datetime2) > {start}
+                """).AnyAsync();
         }
 
         // SQLite does not implement AT TIME ZONE or offset-preserving timestamp comparisons.
+        var sessions = db.WorkRecords.Where(r => r.PersonId == owner && r.Kind == WorkRecordKind.Session && r.Start.HasValue);
         var intervals = await sessions.Select(r => new { Start = r.Start!.Value, End = r.End ?? now }).ToListAsync();
         return intervals.Any(r => r.End > r.Start && TimeZoneInfo.ConvertTime(r.Start, Colorado).DateTime < end &&
             TimeZoneInfo.ConvertTime(r.End, Colorado).DateTime > start);

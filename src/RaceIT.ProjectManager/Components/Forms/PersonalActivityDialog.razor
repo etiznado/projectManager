@@ -1,5 +1,6 @@
 @using System.Globalization
 @inject PersonalActivityService PersonalActivities
+@inject ILogger<PersonalActivityDialog> Logger
 
 <WorkDialog Open="@IsOpen" Title="@(item is null ? PersonalActivity.DefaultTitle : item.Title)"
             TriggerId="@triggerId" FallbackId="week-this-week" OnCancel="CloseAsync">
@@ -92,7 +93,11 @@
             var overlaps = await PersonalActivities.HasOverlapAsync(start!.Value, end!.Value);
             if (revision == periodRevision) hasOverlap = overlaps;
         }
-        catch (Exception ex) { if (revision == periodRevision) error = ex.Message; }
+        catch (Exception ex)
+        {
+            if (revision == periodRevision)
+                error = ErrorMessage(ex, "No se pudo comprobar el horario. Vuelve a intentarlo.");
+        }
         finally { if (revision == periodRevision) checking = false; }
     }
 
@@ -104,10 +109,29 @@
         periodRevision++;
         bool overlapAtSave;
         try { overlapAtSave = await PersonalActivities.CreateAsync(start!.Value, end!.Value, title, description); }
-        catch (Exception ex) { error = ex.Message; return; }
+        catch (Exception ex)
+        {
+            error = ErrorMessage(ex, "No se pudo guardar la actividad personal. Vuelve a intentarlo.");
+            return;
+        }
         finally { saving = false; }
         IsOpen = false;
         await OnSaved.InvokeAsync(overlapAtSave);
+    }
+
+    private string ErrorMessage(Exception exception, string fallback)
+    {
+        if (exception is UnauthorizedAccessException)
+            return "Comprueba que tu sesión siga activa y que tengas acceso a esta semana.";
+        if (exception is ArgumentException && exception.Message is
+            "Selecciona un inicio y un fin posterior con precisión de minutos." or
+            "El título o la descripción exceden la longitud permitida." or
+            "Selecciona un usuario activo.")
+            return exception.Message;
+
+        Logger.LogWarning("Error en el formulario de actividad personal. {OperationMessage} ({ErrorType})",
+            fallback, exception.GetType().Name);
+        return fallback;
     }
 
     private async Task CloseAsync()
