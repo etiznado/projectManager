@@ -212,6 +212,14 @@ Se propuso un responsable por proyecto y por actividad, inicialmente quien los c
 
 La autenticación Google, las invitaciones y el selector exclusivo de prueba se describen en [arquitectura](architecture.md#identidad-y-permisos). La definición de roles no acredita que una instancia tenga credenciales configuradas o autorización de producción.
 
+## Actividad personal en Mi semana
+
+En su propia semana, la persona puede reservar un periodo con fecha y hora de inicio y fin. El título propuesto es «Actividad personal» y la descripción es opcional. El calendario muestra el periodo como ocupado. El titular puede consultar el detalle. Al consultar esa semana, un administrador autorizado ve la ocupación y su horario. El título personalizado y la descripción quedan en la vista del titular.
+
+Si el periodo coincide total o parcialmente con otra actividad que tiene horario registrado, el formulario avisa y permite guardar. Ambas actividades conservan sus horarios. Un periodo que empieza justo cuando termina el otro queda libre de ese empalme. Las actividades planificadas únicamente por día y duración carecen de una hora exacta para esta comparación.
+
+Registrar una actividad personal conserva los totales de Planeadas, Trabajadas y Completadas y los tres saldos de días libres.
+
 ## Saldo de días libres
 
 En **Administración → Personas → Días libres**, el administrador consulta por persona el saldo y el historial de Enfermedad, Vacaciones y Días pendientes. Cada abono o uso admite hasta dos decimales y afecta el saldo de su propio tipo. Los usos se restan aunque dejen el saldo por debajo de cero. Las cantidades se muestran con punto decimal y sin ceros finales. El historial muestra la fecha de registro en Colorado.

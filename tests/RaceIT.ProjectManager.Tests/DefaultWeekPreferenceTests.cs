@@ -14,7 +14,7 @@ namespace RaceIT.ProjectManager.Tests;
 
 public sealed class DefaultWeekPreferenceTests
 {
-    private static readonly DateOnly Monday = new(2026, 12, 7);
+    internal static readonly DateOnly Monday = new(2026, 12, 7);
 
     [Fact]
     public async Task Preference_belongs_to_the_signed_in_admin_and_survives_a_new_service_context()
@@ -165,12 +165,13 @@ public sealed class DefaultWeekPreferenceTests
         Assert.False(db.Database.HasPendingModelChanges());
     }
 
-    private sealed class Fixture(SqliteConnection connection, ServiceProvider provider) : IAsyncDisposable
+    internal sealed class Fixture(SqliteConnection connection, ServiceProvider provider) : IAsyncDisposable
     {
         public IDbContextFactory<ProjectManagerDbContext> Factory =>
             provider.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
 
         public WeeklyPlanService Plan(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
+        public PersonalActivityService Personal(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public UserPreferencesService Preferences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
 
         public static async Task<Fixture> CreateAsync()

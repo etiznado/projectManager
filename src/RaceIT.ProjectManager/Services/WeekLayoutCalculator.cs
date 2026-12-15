@@ -11,6 +11,7 @@ public sealed record WeekBarSegment(int DayIndex, decimal FromFraction, decimal 
 public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHours, IReadOnlyList<WeekDayInfo> Days, IReadOnlyList<WeekBlockInfo> Blocks)
 {
     public IReadOnlyDictionary<DateOnly, decimal> AbsenceHours { get; init; } = new Dictionary<DateOnly, decimal>();
+    internal IReadOnlySet<DateOnly> PersonalDates { get; init; } = new HashSet<DateOnly>();
     internal IReadOnlySet<int>? AutomaticSlots { get; init; }
 
     public IReadOnlyList<string> DistributionWarnings(int activityId, int? replacedBlockId, IReadOnlyDictionary<DateOnly, decimal> dailyHours)
@@ -33,7 +34,8 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
 
     // Días con horas de jornada: cada uno recibe un carril de igual ancho en el timeline.
     public IReadOnlyList<WeekDayInfo> WorkingDays => WeekLayoutCalculator.WorkingDays(Days);
-    public IReadOnlyList<WeekDayInfo> VisibleDays => Days.Where(d => d.WorkingHours > 0 || AbsenceHours.ContainsKey(d.Date) || Blocks.Any(b => b.ScheduledDate == d.Date)).ToList();
+    public IReadOnlyList<WeekDayInfo> VisibleDays => Days.Where(d => d.WorkingHours > 0 || AbsenceHours.ContainsKey(d.Date) ||
+        PersonalDates.Contains(d.Date) || Blocks.Any(b => b.ScheduledDate == d.Date)).ToList();
 
     // Horas que caben en los carriles; lo planeado por encima queda fuera de jornada.
     public decimal TrackHours => WorkingDays.Sum(d => d.WorkingHours);

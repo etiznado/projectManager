@@ -908,6 +908,44 @@ namespace RaceIT.ProjectManager.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.PersonalActivity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTime>("End")
+                        .HasPrecision(0)
+                        .HasColumnType("datetime2(0)");
+
+                    b.Property<int>("PersonId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Start")
+                        .HasPrecision(0)
+                        .HasColumnType("datetime2(0)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PersonId", "Start");
+
+                    b.ToTable("PersonalActivities", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalActivity_Period", "[End] > [Start]");
+                        });
+                });
+
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.PlanBlock", b =>
                 {
                     b.Property<int>("Id")
@@ -1465,6 +1503,15 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsRequired();
 
                     b.Navigation("Person");
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.PersonalActivity", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.PlanBlock", b =>

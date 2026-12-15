@@ -11,6 +11,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     public DbSet<Person> People => Set<Person>();
     public DbSet<LeaveDayMovement> LeaveDayMovements => Set<LeaveDayMovement>();
     public DbSet<WeekAbsence> WeekAbsences => Set<WeekAbsence>();
+    public DbSet<PersonalActivity> PersonalActivities => Set<PersonalActivity>();
     public DbSet<AbsenceReturn> AbsenceReturns => Set<AbsenceReturn>();
     public DbSet<PersonWorkday> PersonWorkdays => Set<PersonWorkday>();
     public DbSet<Initiative> Initiatives => Set<Initiative>();
@@ -95,6 +96,14 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             absence.HasIndex(x => new { x.PersonId, x.Date }).IsUnique().HasFilter("[Status] IN (0, 1)");
             absence.Property(x => x.Status).IsConcurrencyToken();
             absence.Property(x => x.RemainingHours).IsConcurrencyToken();
+        });
+        model.Entity<PersonalActivity>(activity =>
+        {
+            activity.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);
+            activity.HasIndex(x => new { x.PersonId, x.Start });
+            activity.Property(x => x.Start).HasPrecision(0);
+            activity.Property(x => x.End).HasPrecision(0);
+            activity.ToTable(t => t.HasCheckConstraint("CK_PersonalActivity_Period", "[End] > [Start]"));
         });
         model.Entity<AbsenceReturn>(request =>
         {

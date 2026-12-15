@@ -58,6 +58,8 @@ El perfil independiente [de revisión móvil](local-test.md#revisión-móvil-sin
 
 ## Planificación e interacción
 
+`PersonalActivityService` guarda los intervalos de actividad personal en `PersonalActivities` para el titular autenticado. El inicio y el fin representan la hora civil de Colorado. Los empalmes se comprueban contra otros periodos personales y contra el tiempo efectivo de las sesiones de trabajo del titular. La comprobación usa intervalos abiertos en el extremo final y se repite al guardar. `WeeklyPlanService` limita la lectura a los periodos que intersectan la semana autorizada y devuelve el título personalizado y la descripción únicamente al titular.
+
 `WeeklyAbsenceService` valida titular, administrador y persona seleccionada en transacciones serializables. Una fecha admite una ausencia activa por persona y cada bloque permite una devolución pendiente. Resolver comprueba nuevamente el estado y revalida saldo o remanente. Cada resolución contable tiene como máximo un movimiento asociado. Las solicitudes, retiradas, decisiones y devoluciones se conservan con sus fechas.
 
 `LeaveDayMovement` conserva la cantidad decimal de los movimientos manuales. Los movimientos automáticos guardan numerador y denominador enteros y la ausencia conserva el divisor aplicado al aprobarla. El servicio suma y compara fracciones exactamente; Administración muestra el decimal exacto o la fracción reducida cuando su expansión decimal es periódica. Permiso usa las horas efectivas del bloque para calcular capacidad y totales y carece de asientos de saldo.

@@ -1,0 +1,80 @@
+using System.Data;
+using Microsoft.EntityFrameworkCore;
+using RaceIT.ProjectManager.Data;
+using RaceIT.ProjectManager.Domain;
+
+namespace RaceIT.ProjectManager.Services;
+
+public sealed record PersonalCalendarItem(int Id, DateTime Start, DateTime End, string Title, string? Description);
+
+public sealed class PersonalActivityService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
+    MobileReviewProfile? mobileProfile = null)
+{
+    private static readonly TimeZoneInfo Colorado = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+
+    public async Task<bool> HasOverlapAsync(DateTime start, DateTime end)
+    {
+        ValidatePeriod(start, end);
+        await using var db = await factory.CreateDbContextAsync();
+        var owner = await RequireOwnerAsync(db);
+        return await HasOverlapAsync(db, owner, start, end);
+    }
+
+    public async Task<bool> CreateAsync(DateTime start, DateTime end, string? title, string? description)
+    {
+        ValidatePeriod(start, end);
+        title = string.IsNullOrWhiteSpace(title) ? PersonalActivity.DefaultTitle : title.Trim();
+        description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        if (title.Length > PersonalActivity.MaxTitleLength || description?.Length > PersonalActivity.MaxDescriptionLength)
+            throw new ArgumentException("El título o la descripción exceden la longitud permitida.");
+        await using var db = await factory.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var owner = await RequireOwnerAsync(db);
+        // Two saves by this person must take turns reading the calendar before either inserts.
+        if (db.Database.IsSqlServer())
+            await db.Database.SqlQuery<int>($"SELECT [Id] AS [Value] FROM [People] WITH (UPDLOCK) WHERE [Id] = {owner}").SingleAsync();
+        var overlap = await HasOverlapAsync(db, owner, start, end);
+        db.PersonalActivities.Add(new PersonalActivity
+        {
+            PersonId = owner, Start = start, End = end, Title = title, Description = description
+        });
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return overlap;
+    }
+
+    private async Task<int> RequireOwnerAsync(ProjectManagerDbContext db)
+    {
+        var owner = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        await UserPreferencesService.RequireEligibleWeekTargetAsync(db, owner, owner, mobileProfile);
+        return owner;
+    }
+
+    private static void ValidatePeriod(DateTime start, DateTime end)
+    {
+        if (end <= start || start.Ticks % TimeSpan.TicksPerMinute != 0 || end.Ticks % TimeSpan.TicksPerMinute != 0)
+            throw new ArgumentException("Selecciona un inicio y un fin posterior con precisión de minutos.");
+    }
+
+    private static async Task<bool> HasOverlapAsync(ProjectManagerDbContext db, int owner, DateTime start, DateTime end)
+    {
+        if (await db.PersonalActivities.AnyAsync(p => p.PersonId == owner && p.Start < end && p.End > start))
+            return true;
+
+        // Only timer sessions have an observed clock interval. An open session occupies elapsed time.
+        var sessions = db.WorkRecords.Where(r => r.PersonId == owner && r.Kind == WorkRecordKind.Session && r.Start.HasValue);
+        var now = DateTimeOffset.UtcNow;
+        if (db.Database.IsSqlServer())
+        {
+            const string zone = "Mountain Standard Time";
+            return await sessions.AnyAsync(r => (r.End ?? now) > r.Start &&
+                EF.Functions.AtTimeZone(r.Start!.Value, zone).DateTime < end &&
+                EF.Functions.AtTimeZone(r.End ?? now, zone).DateTime > start);
+        }
+
+        // SQLite does not implement AT TIME ZONE or offset-preserving timestamp comparisons.
+        var intervals = await sessions.Select(r => new { Start = r.Start!.Value, End = r.End ?? now }).ToListAsync();
+        return intervals.Any(r => r.End > r.Start && TimeZoneInfo.ConvertTime(r.Start, Colorado).DateTime < end &&
+            TimeZoneInfo.ConvertTime(r.End, Colorado).DateTime > start);
+    }
+}

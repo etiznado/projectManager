@@ -25,6 +25,7 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         IReadOnlyDictionary<int, ActivityStatus> ActivityStatuses)
     {
         public IReadOnlyList<WeekAbsence> Absences { get; init; } = [];
+        public IReadOnlyList<PersonalCalendarItem> PersonalActivities { get; init; } = [];
         public decimal ReservedHours => Absences.Sum(x => x.RemainingHours);
         public decimal PermitPlannedHours => Absences.Where(x => x.Type == AbsenceType.Unpaid).Sum(x => x.RemainingHours);
         public decimal PermitCompletedHours(DateOnly today) => Absences.Where(x => x.Type == AbsenceType.Unpaid &&
@@ -62,12 +63,25 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
             plan?.Blocks.Where(b => b.KeepsAutomaticSlot).Select(b => b.Id).ToHashSet());
         var statuses = (plan?.Blocks.AsEnumerable() ?? [])
             .GroupBy(block => block.ActivityId).ToDictionary(group => group.Key, group => group.First().Activity.Status);
-        layout = layout with { AbsenceHours = absences.ToDictionary(x => x.Date, x => x.RemainingHours) };
-        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, [], statuses) { Absences = absences };
+        var weekBegin = weekStart.ToDateTime(TimeOnly.MinValue);
+        var weekEnd = weekBegin.AddDays(7);
+        var ownWeek = personId == ownId;
+        var personal = await db.PersonalActivities.AsNoTracking()
+            .Where(x => x.PersonId == personId && x.Start < weekEnd && x.End > weekBegin)
+            .OrderBy(x => x.Start).ThenBy(x => x.Id)
+            .Select(x => new PersonalCalendarItem(x.Id, x.Start, x.End, ownWeek ? x.Title : "Ocupado", ownWeek ? x.Description : null))
+            .ToListAsync();
+        layout = layout with
+        {
+            AbsenceHours = absences.ToDictionary(x => x.Date, x => x.RemainingHours),
+            PersonalDates = layout.Days.Where(d => personal.Any(p => DateOnly.FromDateTime(p.Start) <= d.Date &&
+                p.End > d.Date.ToDateTime(TimeOnly.MinValue))).Select(d => d.Date).ToHashSet()
+        };
+        if (!ownWeek) return new WeekView(plan?.Id ?? 0, layout, [], statuses) { Absences = absences, PersonalActivities = personal };
         var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
             .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId && d.Activity.Status != ActivityStatus.Completed)
             .Select(d => new DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision, d.DailyHoursJson)).ToListAsync();
-        return new WeekView(plan?.Id ?? 0, layout, preparations, statuses) { Absences = absences };
+        return new WeekView(plan?.Id ?? 0, layout, preparations, statuses) { Absences = absences, PersonalActivities = personal };
     }
 
     public async Task<PlannedBlockDetail> GetPlannedBlockDetailAsync(DateOnly weekStart, int targetId, int blockId)

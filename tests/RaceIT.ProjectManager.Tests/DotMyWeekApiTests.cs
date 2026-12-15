@@ -59,6 +59,8 @@ public sealed class DotMyWeekApiTests
         await using (var db = await fixture.Factory.CreateDbContextAsync())
         {
             db.PlanBlocks.Add(new() { Id = 90, WeeklyPlanId = 1, ActivityId = 90, PlannedHours = 10, Position = 2 });
+            db.PersonalActivities.Add(new() { PersonId = 1, Title = "Calendario privado", Description = "Detalle privado",
+                Start = new DateTime(2026, 12, 8, 10, 0, 0), End = new DateTime(2026, 12, 8, 11, 0, 0) });
             (await db.Activities.SingleAsync(a => a.Id == 2)).ProjectId = 90;
             db.WorkRecords.Add(new() { PersonId = 2, ActivityId = 1, Kind = WorkRecordKind.Manual, Hours = 5 });
             db.WorkRecords.Add(new() { PersonId = 2, ActivityId = 1, Kind = WorkRecordKind.Session, Start = DateTimeOffset.UtcNow });
@@ -75,6 +77,8 @@ public sealed class DotMyWeekApiTests
         Assert.Equal([1], Ids(week, "projects"));
         Assert.Empty(week.GetProperty("preparations").EnumerateArray());
         Assert.DoesNotContain("Ajeno", week.GetRawText());
+        Assert.False(week.TryGetProperty("personalActivities", out _));
+        Assert.DoesNotContain("privado", week.GetRawText());
         var detail = await ReadAsync(await fixture.SendAsync(HttpMethod.Get, "/activities/1"));
         Assert.Equal(1m, detail.GetProperty("recordedHours").GetDecimal());
         Assert.False(detail.GetProperty("hasOpenSession").GetBoolean());

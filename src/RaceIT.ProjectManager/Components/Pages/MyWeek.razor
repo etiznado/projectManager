@@ -37,6 +37,7 @@
     @if (CanEditWeek)
     {
         <button id="week-request-absence" disabled="@ContextBusy" @onclick="OpenAbsenceRequest">Solicitar ausencia</button>
+        <button class="secondary" id="week-new-personal" disabled="@ContextBusy" @onclick="OpenPersonalActivityAsync">Actividad personal</button>
     }
 </div>
 @if (view is not null)
@@ -55,6 +56,7 @@
 
 @if (view is not null)
 {
+    @if (personalFeedback is not null) { <p role="status">@personalFeedback</p> }
     @foreach (var warning in view.Layout.Warnings) { <p class="planning-warning" role="status">⚠ @warning</p> }
     <div class="week-layout @(IsReadOnly ? "week-read-only" : "")">
         @if (!IsReadOnly && PoolCollapsed)
@@ -178,6 +180,42 @@
                         </div>
                     </div>
                 }
+                @foreach (var personal in view.PersonalActivities)
+                {
+                    var rowVersion = weekContextVersion;
+                    <div class="schedule-row personal-row" @key="@($"personal-{personal.Id}")">
+                        <div class="schedule-context">
+                            <strong>@personal.Title</strong>
+                            @if (!IsReadOnly && personal.Title != PersonalActivity.DefaultTitle)
+                            {
+                                <span class="muted">@PersonalActivity.DefaultTitle</span>
+                            }
+                        </div>
+                        <div class="schedule-track personal-track" style="grid-template-columns:repeat(@workingDays.Count, minmax(0,1fr))">
+                            @DayDropTargets
+                            @foreach (var day in workingDays)
+                            {
+                                var midnight = day.Date.ToDateTime(TimeOnly.MinValue);
+                                var nextDay = midnight.AddDays(1);
+                                <div class="personal-day">
+                                    @if (personal.Start < nextDay && personal.End > midnight)
+                                    {
+                                        var from = personal.Start > midnight ? personal.Start : midnight;
+                                        var until = personal.End < nextDay ? personal.End : nextDay;
+                                        var times = from.ToString("HH:mm") + "–" + (until == nextDay ? "24:00" : until.ToString("HH:mm"));
+                                        var trigger = $"week-personal-{personal.Id}-{day.Date.DayOfWeek}";
+                                        <button id="@trigger" type="button" class="personal-period" disabled="@ContextBusy"
+                                                aria-label="@($"{personal.Title} · {day.Date.ToString("dddd d MMMM", SpanishCulture)} · {times} · Ocupado")"
+                                                style="--start:@Pct((decimal)(from - midnight).TotalMinutes, 1440)%;--duration:@Pct((decimal)(until - from).TotalMinutes, 1440)%"
+                                                @onclick="() => OpenPersonalDetail(personal, trigger, rowVersion)">
+                                            <span>Ocupado</span><span class="period-times">@times</span>
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
                 @foreach (var absence in view.Absences)
                 {
                     var dayIndex = workingDays.ToList().FindIndex(d => d.Date == absence.Date);
@@ -235,6 +273,7 @@
 
 </div>
 <WeekAbsenceDialog @ref="absenceDialog" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)" OnClose="RefreshWeekAsync" />
+<PersonalActivityDialog @ref="personalDialog" IsOwner="@(!IsReadOnly)" OnClose="RefreshWeekAsync" OnSaved="OnPersonalSavedAsync" />
 @if (!IsReadOnly && view is not null)
 {
 <section class="panel">
@@ -437,6 +476,28 @@ else if (!IsReadOnly && detail is not null)
 
     private WeeklyPlanService.WeekView? view;
     private WeekAbsenceDialog? absenceDialog;
+    private PersonalActivityDialog? personalDialog;
+    private string? personalFeedback;
+
+    private async Task OpenPersonalActivityAsync()
+    {
+        if (!CanEditWeek || ContextBusy || personalDialog is null) return;
+        personalFeedback = null;
+        await personalDialog.OpenNewAsync(weekStart, "week-new-personal");
+    }
+
+    private void OpenPersonalDetail(PersonalCalendarItem item, string trigger, long contextVersion)
+    {
+        if (!ContextBusy && contextVersion == weekContextVersion) personalDialog?.OpenDetail(item, trigger);
+    }
+
+    private async Task OnPersonalSavedAsync(bool hadOverlap)
+    {
+        personalFeedback = hadOverlap
+            ? "Actividad personal guardada. El horario se empalma con otra actividad."
+            : "Actividad personal guardada.";
+        await RefreshWeekAsync();
+    }
     private readonly CancellationTokenSource dayRefresh = new();
     private void OpenAbsenceRequest() => absenceDialog?.Open(null, "week-request-absence");
     private static string AbsenceIcon(AbsenceType kind) => kind switch
@@ -452,7 +513,7 @@ else if (!IsReadOnly && detail is not null)
     private bool savingBlockHours;
     private bool IsReadOnly => weekPreference is not null && selectedPersonId != weekPreference.OwnPersonId;
     private bool CanEditWeek => !IsReadOnly && !changingContext && view is not null;
-    private bool ContextBusy => absenceDialog?.IsOpen == true || changingContext || loadingDetail || savingDrop || removingDetailBlock
+    private bool ContextBusy => personalDialog?.IsOpen == true || absenceDialog?.IsOpen == true || changingContext || loadingDetail || savingDrop || removingDetailBlock
         || savingDistribution || savingBlockHours || generatingTemplate || showCreateActivity;
     private WorkRecordService.ActivityDetail? detail;
     private int? selectedId;
@@ -658,7 +719,7 @@ else if (!IsReadOnly && detail is not null)
         }
     </text>;
 
-    private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count + (view?.Absences.Count ?? 0))) + " minmax(44px, 1fr);";
+    private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count + (view?.Absences.Count ?? 0) + (view?.PersonalActivities.Count ?? 0))) + " minmax(44px, 1fr);";
 
     private static string LaneTop(BlockVm block) => $"calc(5px + {Num(block.Lane + .5m)} * 2.4rem)";
     private string BlockDescription(BlockVm block) => block.ScheduledDate is DateOnly date ? date.ToString("ddd d", SpanishCulture)
@@ -813,6 +874,7 @@ else if (!IsReadOnly && detail is not null)
         CloseDetail();
         focusWeekViewer = false;
         error = null;
+        personalFeedback = null;
         weekStart = start;
         selectedPersonId = personId;
         view = null;
