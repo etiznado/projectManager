@@ -1,5 +1,6 @@
 @inject WorkRecordService Time
 @inject ActivityService Activities
+@inject WeeklyPlanService Plan
 
 @if (Detail.Activity.Status != ActivityStatus.Completed)
 {
@@ -31,9 +32,37 @@
     {
         <EditForm Model="manualInput" OnValidSubmit="RecordManualAsync" FormName="manual-time">
             <DataAnnotationsValidator /><ValidationSummary />
+            @if (ManualDays is not null)
+            {
+                @if (ManualDays.Count > 1)
+                {
+                    <label>Bloque y día planeado
+                        <select @bind="manualDayIndex" disabled="@Blocked">
+                            <option value="-1">Elige un bloque y día</option>
+                            @for (var index = 0; index < ManualDays.Count; index++)
+                            {
+                                var option = ManualDays[index];
+                                <option value="@index">Bloque @option.BlockId · @DayLabel(option)</option>
+                            }
+                        </select>
+                    </label>
+                }
+                else if (SelectedDay is { } single)
+                {
+                    <p>Día planeado · @DayLabel(single)</p>
+                }
+                @if (SelectedDay is { Date: null })
+                {
+                    <p>El tiempo se guardará sin fecha y quedará fuera del total semanal.</p>
+                }
+                @if (DeadlinePassed)
+                {
+                    <p role="status">@WeeklyPlanService.ManualWeekClosedMessage</p>
+                }
+            }
             <label>Horas<InputNumber @bind-Value="manualInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" disabled="@Blocked" /></label>
             <label>Nota (opcional)<InputText @bind-Value="manualInput.Note" disabled="@Blocked" /></label>
-            <button type="submit" disabled="@Blocked">Guardar tiempo</button>
+            <button type="submit" disabled="@(Blocked || (ManualDays is not null && SelectedDay is null) || DeadlinePassed)">Guardar tiempo</button>
         </EditForm>
     }
 }
@@ -43,6 +72,14 @@
     [Parameter] public bool ShowAdditionalActions { get; set; } = true;
     [Parameter] public EventCallback<int?> OnChanged { get; set; }
     [Parameter] public Func<bool>? OtherWriteInProgress { get; set; }
+    [Parameter] public IReadOnlyList<PlannedWorkDay>? ManualDays { get; set; }
+    [Parameter] public DateOnly WeekStart { get; set; }
+    private int manualDayIndex = -1;
+    private PlannedWorkDay? SelectedDay => ManualDays?.Count == 1 ? ManualDays[0]
+        : manualDayIndex >= 0 && manualDayIndex < ManualDays?.Count ? ManualDays[manualDayIndex] : null;
+    private bool DeadlinePassed => SelectedDay?.Date != null && Plan.ManualWeekClosed(WeekStart);
+    private static string DayLabel(PlannedWorkDay day) =>
+        day.Date?.ToString("dddd d MMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("es-MX")) ?? "Sin día planeado";
 
     private ManualTimeInput manualInput = new();
     private bool showManual;
@@ -50,7 +87,12 @@
     public bool IsBusy { get; private set; }
     private bool Blocked => IsBusy || OtherWriteInProgress?.Invoke() == true;
 
-    public void CloseManual() => showManual = false;
+    public void CloseManual()
+    {
+        showManual = false;
+        manualDayIndex = -1;
+        error = null;
+    }
 
     private Task StartAsync() => RunAsync(() => Time.StartSessionAsync(Detail.Activity.Id));
     private Task PauseAsync() => RunAsync(() => Time.PauseSessionAsync(Detail.Activity.Id));
@@ -58,8 +100,12 @@
 
     private Task RecordManualAsync() => RunAsync(async () =>
     {
-        await Time.RecordManualAsync(Detail.Activity.Id, manualInput.Hours, manualInput.Note);
-        showManual = false;
+        if (ManualDays is null)
+            await Time.RecordManualAsync(Detail.Activity.Id, manualInput.Hours, manualInput.Note);
+        else
+            await Plan.RecordBlockTimeAsync(Detail.Activity.Id, WeekStart,
+                SelectedDay ?? throw new ArgumentException("Elige un bloque y día."), manualInput.Hours, manualInput.Note);
+        CloseManual();
     });
 
     private Task ContinueAsync() => RunAsync(async () =>

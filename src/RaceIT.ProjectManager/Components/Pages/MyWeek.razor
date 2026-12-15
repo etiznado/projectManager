@@ -134,7 +134,7 @@
                             {
                                 <span class="drag-grip activity-return-grip" draggable="true" title="Arrastrar actividad a disponibles" @ondragstart="() => BeginActivityDrag(activityRow.ActivityId)" @ondragend="EndDrag">⠿</span>
                             }
-                            <button class="activity-select" disabled="@ContextBusy" @onclick="() => SelectCalendarBlockAsync(firstBlock, rowContextVersion)"><strong>@firstBlock.Title</strong><span class="muted">@(firstBlock.ProjectName ?? "Sin proyecto")</span></button>
+                            <button class="activity-select" disabled="@ContextBusy" @onclick="() => SelectCalendarBlockAsync(firstBlock, rowContextVersion, wholeRow: true)"><strong>@firstBlock.Title</strong><span class="muted">@(firstBlock.ProjectName ?? "Sin proyecto")</span></button>
                             @if (overflowHours > 0) { <span class="badge risk overflow-badge" title="@($"{Format(overflowHours)} fuera de jornada")">⚠ @Format(overflowHours) fuera de jornada</span> }
                             @if (!IsReadOnly)
                             {
@@ -158,11 +158,12 @@
                                 @for (var i = 0; i < segments.Count; i++)
                                 {
                                     var segment = segments[i];
+                                    var segmentDate = workingDays[segment.DayIndex].Date;
                                     var isFirst = i == 0;
                                     var isLast = i == segments.Count - 1;
                                     <button class="schedule-bar @SegmentClass(isFirst, isLast) @BarClass(block)" draggable="@(CanEditWeek ? "true" : "false")" @ondragstart="() => BeginDrag(null, block.BlockId)" @ondragend="EndDrag"
                                             style="left:@Pct(segment.DayIndex + segment.FromFraction, workingDays.Count)%;width:@Pct(segment.ToFraction - segment.FromFraction, workingDays.Count)%;top:@LaneTop(block)"
-                                            @onclick="() => SelectCalendarBlockAsync(block, rowContextVersion)" title="@BlockLabel(block)" aria-label="@(isFirst ? BlockLabel(block) : null)"
+                                            @onclick="() => SelectCalendarBlockAsync(block, rowContextVersion, segmentDate)" title="@BlockLabel(block)" aria-label="@(isFirst ? BlockLabel(block) : null)"
                                             aria-hidden="@(isFirst ? null : "true")" tabindex="@(isFirst ? null : "-1")">
                                         <span class="schedule-progress" style="width:@Pct(WeekLayoutCalculator.SegmentFillFraction(block.Progress * block.Hours, segment), 1m)%" aria-hidden="true"></span>
                                     </button>
@@ -269,6 +270,7 @@ else if (!IsReadOnly && detail is not null)
                 <ActivityCollaborationPanel @key="detail.Activity.Id" ActivityId="detail.Activity.Id" Context="collaboration"
                                     ChecklistContext="@(new ActivityChecklistContext.OwnWeek())">
                     <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
+                                       ManualDays="manualDays" WeekStart="weekStart"
                                        OtherWriteInProgress="() => !CanEditWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
                     @collaboration.PhotoActions
                     @collaboration.PhotosAndChecklist
@@ -401,6 +403,7 @@ else if (!IsReadOnly && detail is not null)
     private WorkRecordService.ActivityDetail? detail;
     private int? selectedId;
     private int? selectedBlockId;
+    private IReadOnlyList<PlannedWorkDay>? manualDays;
     private readonly HashSet<DateOnly> distributionDates = [];
     private DistributionInput distributionInput = new();
     private bool savingDistribution;
@@ -729,12 +732,12 @@ else if (!IsReadOnly && detail is not null)
         finally { changingContext = false; }
     }
 
-    private async Task SelectCalendarBlockAsync(BlockVm block, long renderedContextVersion)
+    private async Task SelectCalendarBlockAsync(BlockVm block, long renderedContextVersion, DateOnly? day = null, bool wholeRow = false)
     {
         if (renderedContextVersion != weekContextVersion || changingContext || loadingDetail || view is null) return;
         if (!IsReadOnly)
         {
-            await SelectAsync(block.ActivityId, block.BlockId);
+            await SelectAsync(block.ActivityId, block.BlockId, day, wholeRow);
             return;
         }
 
@@ -750,7 +753,7 @@ else if (!IsReadOnly && detail is not null)
         finally { loadingDetail = false; }
     }
 
-    private async Task SelectAsync(int id, int? blockId = null)
+    private async Task SelectAsync(int id, int? blockId = null, DateOnly? day = null, bool wholeRow = false)
     {
         if (!CanEditWeek || loadingDetail) return;
         loadingDetail = true;
@@ -759,6 +762,8 @@ else if (!IsReadOnly && detail is not null)
         {
             selectedId = id;
             selectedBlockId = blockId;
+            manualDays = blockId is null ? null : view!.Layout.ManualWorkDays(id)
+                .Where(option => (wholeRow || option.BlockId == blockId) && (day == null || option.Date == day)).ToArray();
             distributionFeedback = null;
             statusActions?.CloseManual();
             showBlockHours = false;
