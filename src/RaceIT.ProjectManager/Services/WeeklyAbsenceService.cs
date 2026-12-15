@@ -19,7 +19,7 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
         {
             var absence = new WeekAbsence { PersonId = actor.Id, Type = type, Date = date, Hours = hours,
                 RemainingHours = hours, RequestedAtUtc = DateTime.UtcNow };
-            await ValidateAvailableAsync(db, absence);
+            await ValidateAvailableAsync(db, absence, requesting: true);
             db.WeekAbsences.Add(absence);
         });
     }
@@ -39,7 +39,7 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
         RequirePending(block);
         if (approve)
         {
-            await ValidateAvailableAsync(db, block);
+            await ValidateAvailableAsync(db, block, requesting: false);
             if (block.Type != AbsenceType.Unpaid)
                 AddMovement(db, block, block.Hours, null);
         }
@@ -112,15 +112,16 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
         }
     }
 
-    private static async Task ValidateAvailableAsync(ProjectManagerDbContext db, WeekAbsence block)
+    private static async Task ValidateAvailableAsync(ProjectManagerDbContext db, WeekAbsence block, bool requesting)
     {
         if (await db.WeekAbsences.AnyAsync(x => x.Id != block.Id && x.PersonId == block.PersonId && x.Date == block.Date &&
             (x.Status == AbsenceStatus.Pending || x.Status == AbsenceStatus.Approved)))
             throw new ArgumentException("Ya existe una ausencia para esa fecha.");
-        if (block.Type == AbsenceType.Unpaid) return;
+        if (!requesting && block.Type == AbsenceType.Unpaid) return;
         var jornada = await db.PersonWorkdays.Where(x => x.PersonId == block.PersonId && x.DayOfWeek == block.Date.DayOfWeek)
             .Select(x => x.WorkingHours).SingleOrDefaultAsync();
         if (jornada <= 0) throw new ArgumentException("La fecha seleccionada no tiene jornada programada.");
+        if (block.Type == AbsenceType.Unpaid) return;
         var divisor = (long)(100m * jornada) * (block.Date.DayOfWeek == DayOfWeek.Saturday && jornada == 5m ? 2 : 1);
         var movements = await db.LeaveDayMovements.AsNoTracking()
             .Where(x => x.PersonId == block.PersonId && x.Type == (LeaveDayType)block.Type).ToListAsync();

@@ -222,6 +222,8 @@ En **Registrar movimiento**, se elige entre días a favor y días usados. Al abo
 
 En la semana elegida, «Solicitar ausencia» abre un formulario para indicar el tipo, la fecha y las horas. Vacaciones, Enfermedad y Descanso compensatorio admiten horas enteras positivas y usan el saldo correspondiente de Días libres. Permiso (sin goce de sueldo) admite fracciones de hora. Al solicitar se comprueban la disponibilidad de saldo aplicable y el empalme con otra ausencia de la persona en esa fecha.
 
+El selector ofrece las fechas de esa semana en las que la persona tiene horas de jornada programadas, incluidos los domingos que cumplan esa condición. Propone hoy cuando está entre esas fechas o el primer día disponible. Si la semana carece de jornadas, el formulario lo explica. Para los cuatro tipos, el servidor vuelve a comprobar la jornada al recibir la solicitud. Una devolución sigue disponible aunque la jornada del bloque aprobado haya cambiado a cero.
+
 La solicitud aparece como barra con borde punteado y reduce las horas disponibles de la semana. La persona puede retirarla mientras esté pendiente. El administrador selecciona la semana de la persona y abre la barra para aprobar o rechazar. Al aprobar se comprueban de nuevo las condiciones, se registra el uso de saldo aplicable una sola vez y la barra pasa a borde sólido. El rechazo o la retirada libera las horas reservadas.
 
 El descuento usa la jornada programada de la persona en la fecha de la ausencia. Una hora sobre una jornada ordinaria de ocho horas consume 0.125 días. Un sábado con jornada de cinco horas completa consume medio día y ocupa cinco horas en la semana. Las devoluciones usan la equivalencia original aunque después cambie la jornada.

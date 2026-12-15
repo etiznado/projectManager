@@ -3,7 +3,11 @@
 <WorkDialog Open="@IsOpen" Title="@(block is null ? "Solicitar ausencia" : "Detalle de ausencia")"
             TriggerId="@triggerId" FallbackId="week-this-week" OnCancel="CloseAsync">
     @if (error is not null) { <p role="alert">@error</p> }
-    @if (block is null)
+    @if (block is null && WorkingDays.Count == 0)
+    {
+        <p>Esta semana no tienes días con jornada programada para solicitar una ausencia.</p>
+    }
+    else if (block is null)
     {
         <form @onsubmit="SubmitRequestAsync" @onsubmit:preventDefault>
             <label>Tipo
@@ -11,7 +15,14 @@
                     @foreach (var kind in Kinds) { <option value="@kind">@TypeName(kind)</option> }
                 </select>
             </label>
-            <label>Fecha <input type="date" required min="@Iso(WeekStart)" max="@Iso(WeekStart.AddDays(6))" @bind="date" disabled="@busy" /></label>
+            <label>Fecha
+                <select @bind="date" @bind:format="yyyy-MM-dd" @bind:culture="System.Globalization.CultureInfo.InvariantCulture" disabled="@busy">
+                    @foreach (var day in WorkingDays)
+                    {
+                        <option value="@Iso(day.Date)">@day.Date.ToString("dddd d MMMM yyyy", Spanish)</option>
+                    }
+                </select>
+            </label>
             <label>Horas <input type="number" required min="@Step(type)" step="@Step(type)" @bind="hours" disabled="@busy" /></label>
             <div class="form-actions"><button type="submit" disabled="@busy">Enviar solicitud</button></div>
         </form>
@@ -85,7 +96,7 @@
 </WorkDialog>
 
 @code {
-    [Parameter] public DateOnly WeekStart { get; set; }
+    [Parameter] public IReadOnlyList<WeekDayInfo> WorkingDays { get; set; } = [];
     [Parameter] public bool IsOwner { get; set; }
     [Parameter] public bool IsAdmin { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
@@ -107,7 +118,7 @@
         triggerId = trigger;
         type = selected?.Type ?? AbsenceType.Vacation;
         var today = WeeklyAbsenceService.ColoradoToday;
-        date = selected?.Date ?? (today >= WeekStart && today <= WeekStart.AddDays(6) ? today : WeekStart);
+        date = selected?.Date ?? (WorkingDays.Any(day => day.Date == today) ? today : WorkingDays.FirstOrDefault()?.Date ?? default);
         hours = null;
         error = null;
         askingReturn = false;
@@ -139,7 +150,9 @@
     private void BeginReturn() { hours = block!.RemainingHours; askingReturn = true; error = null; }
     private void CancelReturn() { askingReturn = false; error = null; }
 
-    private Task SubmitRequestAsync() => SaveAsync(() => AbsenceService.RequestAsync(date, type, hours ?? 0));
+    private Task SubmitRequestAsync() => WorkingDays.Any(day => day.Date == date)
+        ? SaveAsync(() => AbsenceService.RequestAsync(date, type, hours ?? 0))
+        : Task.CompletedTask;
     private Task WithdrawAsync() => SaveAsync(() => AbsenceService.WithdrawAsync(block!.Id));
     private Task DecideAsync(bool approve) => SaveAsync(() => AbsenceService.DecideAsync(block!.Id, approve));
     private Task SubmitReturnAsync() => SaveAsync(() => AbsenceService.RequestReturnAsync(block!.Id, hours ?? 0));

@@ -234,7 +234,7 @@
 }
 
 </div>
-<WeekAbsenceDialog @ref="absenceDialog" WeekStart="weekStart" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)" OnClose="RefreshWeekAsync" />
+<WeekAbsenceDialog @ref="absenceDialog" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)" OnClose="RefreshWeekAsync" />
 @if (!IsReadOnly && view is not null)
 {
 <section class="panel">
