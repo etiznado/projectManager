@@ -8,7 +8,7 @@ public static class LeaveDayDisplay
         ? zone
         : TimeZoneInfo.FindSystemTimeZoneById("Mountain Standard Time");
 
-    public static string FormatDays(decimal days) => days.ToString("0.##", CultureInfo.InvariantCulture);
+    public static string FormatDays(decimal days) => days.ToString("0.############################", CultureInfo.InvariantCulture);
 
     public static bool TryParseDays(string? value, out decimal days)
     {

@@ -12,11 +12,13 @@ internal sealed class DotMyWeekReadService(IDbContextFactory<ProjectManagerDbCon
         decimal CurrentEstimateHours, ActivityStatus Status, decimal RecordedHours, bool HasOpenSession);
     internal sealed record BlockDto(int Id, int ActivityId, decimal PlannedHours, DateOnly? ScheduledDate);
     internal sealed record ProjectDto(int Id, string Name);
-    internal sealed record PreparationDto(int ActivityId, IReadOnlyList<DateOnly> Dates, decimal HoursPerDay,
-        [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long Revision)
+    internal sealed record PreparationDto(int ActivityId, IReadOnlyList<DateOnly> Dates, decimal? HoursPerDay,
+        [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long Revision,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<DateOnly, decimal>? HoursByDate)
     {
         public static PreparationDto From(WeeklyPlanService.DistributionPreparation draft) =>
-            new(draft.ActivityId, draft.Dates, draft.HoursPerDay, draft.Revision);
+            new(draft.ActivityId, draft.Dates, draft.DailyHoursJson is null ? draft.HoursPerDay : null, draft.Revision,
+                draft.DailyHoursJson is null ? null : draft.HoursByDate);
     }
 
     internal sealed record WeekDto(DateOnly WeekStart, IReadOnlyList<BlockDto> Blocks, IReadOnlyList<ActivityDto> PlannedActivities,
@@ -42,7 +44,7 @@ internal sealed class DotMyWeekReadService(IDbContextFactory<ProjectManagerDbCon
         var drafts = await db.WeeklyDistributionDrafts.AsNoTracking()
             .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId)
             .OrderBy(d => d.ActivityId)
-            .Select(d => new WeeklyPlanService.DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision))
+            .Select(d => new WeeklyPlanService.DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision, d.DailyHoursJson))
             .ToListAsync();
         var projects = await db.Projects.AsNoTracking().Where(p => p.PersonId == personId)
             .OrderBy(p => p.Name).ThenBy(p => p.Id).Select(p => new ProjectDto(p.Id, p.Name)).ToListAsync();

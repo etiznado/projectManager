@@ -143,16 +143,14 @@ public sealed class WeeklyActivityRemovalTests
         Assert.True(after.Revision > 100);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Unrepresentable_distribution_rolls_back_without_removing_blocks(bool outsideWeek)
+    [Fact]
+    public async Task Date_outside_week_rolls_back_without_removing_blocks()
     {
         await using var f = await Fixture.CreateAsync();
         await using (var db = await f.Factory.CreateDbContextAsync())
         {
             var block = await db.PlanBlocks.SingleAsync(b => b.Id == 2);
-            if (outsideWeek) block.ScheduledDate = Monday.AddDays(7); else block.PlannedHours = .5m;
+            block.ScheduledDate = Monday.AddDays(7);
             await db.SaveChangesAsync();
         }
         await using var check = await f.Factory.CreateDbContextAsync();
@@ -175,6 +173,44 @@ public sealed class WeeklyActivityRemovalTests
         Assert.Equal(before.Layout.Blocks, after.Layout.Blocks);
         Assert.Equal(before.Preparations, after.Preparations);
         await AssertActivityUnchangedAsync(f);
+    }
+
+    [Fact]
+    public async Task Moving_a_whole_ordinary_block_keeps_other_blocks_in_place_across_moves()
+    {
+        await using var f = await Fixture.CreateAsync(ordinaryOnly: true);
+        var before = (await f.Service.GetWeekAsync(Monday)).Layout;
+        var initial = Assert.Single(Snapshot(before));
+        foreach (var date in new[] { Monday.AddDays(2), Monday.AddDays(5) })
+        {
+            var current = (await f.Service.GetWeekAsync(Monday)).Layout;
+            await f.Service.MoveBlockToDayAsync(Monday, Assert.Single(Snapshot(current)), date);
+            var after = (await f.Service.GetWeekAsync(Monday)).Layout;
+            var moved = Assert.Single(Snapshot(after));
+            Assert.Equal(initial with { ScheduledDate = date }, moved);
+            Assert.Equal(before.Blocks.Single(b => b.ActivityId == 3), after.Blocks.Single(b => b.ActivityId == 3));
+        }
+        await Assert.ThrowsAsync<ArgumentException>(() => f.Service.MoveBlockToDayAsync(Monday, initial, Monday));
+    }
+
+    [Fact]
+    public async Task Selected_ordinary_block_becomes_unequal_daily_blocks_and_survives_the_pool()
+    {
+        await using var f = await Fixture.CreateAsync(ordinaryOnly: true);
+        var initial = Assert.Single(Snapshot((await f.Service.GetWeekAsync(Monday)).Layout));
+        var values = new Dictionary<DateOnly, decimal> { [Monday] = 4, [Monday.AddDays(2)] = 3 };
+        await f.Service.SaveDistributionAsync(1, Monday, values, initial);
+        var plan = (await f.Service.GetWeekAsync(Monday)).Layout;
+        Assert.Equal(2, Snapshot(plan).Count);
+        var invalid = values.ToDictionary();
+        invalid[Monday] = 5;
+        await Assert.ThrowsAsync<ArgumentException>(() => f.Service.SaveDistributionAsync(1, Monday, invalid));
+        await f.Service.RemoveActivityFromWeekAsync(1, Monday, Snapshot(plan));
+        var draft = Assert.Single((await f.Service.GetWeekAsync(Monday)).Preparations);
+        Assert.Equal(values, draft.HoursByDate);
+        await f.Service.AddFromPoolAsync(1, Monday, draft.Revision);
+        var restored = (await f.Service.GetWeekAsync(Monday)).Layout;
+        Assert.Equal(values, Snapshot(restored).ToDictionary(b => b.ScheduledDate!.Value, b => b.PlannedHours));
     }
 
     private static IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> Snapshot(WeekLayout layout) => layout.Blocks.Where(b => b.ActivityId == 1)

@@ -26,24 +26,28 @@
                 <option value="@person.Id">@(person.Id == weekPreference.OwnPersonId ? "Mi semana" : person.Name)</option>
             }
         </select>
-        @if (IsReadOnly) { <span class="badge">Solo lectura</span> }
+        @if (IsReadOnly) { <span class="badge">Actividades en solo lectura</span> }
     </div>
 }
 <div class="week-nav">
     <button class="secondary" disabled="@ContextBusy" @onclick="PrevWeek">← Anterior</button>
     <strong>@weekStart.ToString("ddd d MMM", SpanishCulture) – @weekStart.AddDays(6).ToString("ddd d MMM yyyy", SpanishCulture)</strong>
     <button class="secondary" disabled="@ContextBusy" @onclick="NextWeek">Siguiente →</button>
-    <button class="secondary" disabled="@ContextBusy" @onclick="ThisWeek">Esta semana</button>
+    <button id="week-this-week" class="secondary" disabled="@ContextBusy" @onclick="ThisWeek">Esta semana</button>
+    @if (CanEditWeek)
+    {
+        <button id="week-request-absence" disabled="@ContextBusy" @onclick="OpenAbsenceRequest">Solicitar ausencia</button>
+    }
 </div>
 @if (view is not null)
 {
     <div class="metrics">
-        <div><span>Disponibles</span><strong>@Format(view.Layout.WeeklyCapacityHours)</strong></div>
-        <div class="metric-planned"><span>Planeadas</span><strong>@Format(view.Layout.PlannedHours)</strong></div>
+        <div><span>Disponibles</span><strong>@Format(view.Layout.WeeklyCapacityHours - view.ReservedHours)</strong></div>
+        <div class="metric-planned"><span>Planeadas</span><strong>@Format(view.Layout.PlannedHours + view.PermitPlannedHours)</strong></div>
         <div class="metric-unassigned"><span>Sin asignar</span><strong>@Format(view.Layout.FreeHours)</strong></div>
         @if (!IsReadOnly)
         {
-            <div class="metric-completed"><span>Completadas</span><strong>@Format(registeredTotal)</strong></div>
+            <div class="metric-completed"><span>Completadas</span><strong>@Format(registeredTotal + view.PermitCompletedHours(WeeklyAbsenceService.ColoradoToday))</strong></div>
         }
     </div>
     @foreach (var warning in view.Layout.Warnings) { <p class="planning-warning" role="status">⚠ @warning</p> }
@@ -97,7 +101,7 @@
                                     <div class="muted">@Format(row.Activity.CurrentEstimateHours) · quedan @Format(row.RemainingHours)</div>
                                     @if (preparations.TryGetValue(row.Activity.Id, out var prepared))
                                     {
-                                        <div class="pool-preparation">Preparado: @prepared.Dates.Count días · @Format(prepared.Dates.Count * prepared.HoursPerDay)</div>
+                                        <div class="pool-preparation">Preparado: @prepared.Dates.Count días · @Format(prepared.HoursByDate.Values.Sum())</div>
                                     }
                                 </div>
                             }
@@ -109,13 +113,22 @@
         }
 
         <section class="panel plan">
+            @if (dragged?.Origin == DragOrigin.CalendarBlock)
+            {
+                <div class="week-day-targets" aria-label="Mover bloque al día">
+                    @foreach (var day in view.Layout.Days)
+                    {
+                        <div @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)">@day.Date.ToString("ddd d", SpanishCulture)</div>
+                    }
+                </div>
+            }
             <div class="week-schedule" style="@ScheduleRows">
                 <div class="schedule-heading @(dropBeforeId == -1 && appendAtHeading ? "drop-active" : "")"
                      @ref="headingDropElement" @ondragover:preventDefault="@CanEditWeek" @ondragenter="() => EnterDropTarget(-1, true)" @ondragleave="e => LeaveDropTargetAsync(-1, headingDropElement, e, true)" @ondrop="() => DropAsync(null)">Actividad</div>
                 <div class="schedule-days">
                     @foreach (var day in workingDays)
                     {
-                        <div class="schedule-day" style="width:@Pct(1, workingDays.Count)%"><strong>@day.Date.ToString("ddd d", SpanishCulture)</strong><span>@Format(day.WorkingHours)</span></div>
+                        <div class="schedule-day" @ondragover:preventDefault="@(dragged?.Origin == DragOrigin.CalendarBlock)" @ondrop="() => DropOnDayAsync(day.Date)" style="width:@Pct(1, workingDays.Count)%"><strong>@day.Date.ToString("ddd d", SpanishCulture)</strong><span>@Format(day.WorkingHours)</span></div>
                     }
                 </div>
                 @foreach (var activityRow in activityRows)
@@ -140,6 +153,15 @@
                             }
                         </div>
                         <div class="schedule-track grouped-track">
+                            @if (dragged?.Origin == DragOrigin.CalendarBlock)
+                            {
+                                <div class="week-day-targets track-targets">
+                                    @foreach (var day in workingDays)
+                                    {
+                                        <div @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)" @ondrop:stopPropagation></div>
+                                    }
+                                </div>
+                            }
                             @for (var i = 1; i < workingDays.Count; i++)
                             {
                                 <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
@@ -173,6 +195,31 @@
                         </div>
                     </div>
                 }
+                @foreach (var absence in view.Absences)
+                {
+                    var dayIndex = workingDays.ToList().FindIndex(d => d.Date == absence.Date);
+                    var dayHours = workingDays[dayIndex].WorkingHours;
+                    var dayFraction = dayHours > 0m ? Math.Min(1m, absence.RemainingHours / dayHours) : 1m;
+                    var trigger = $"week-absence-{absence.Id}";
+                    var kind = WeekAbsenceDialog.TypeName(absence.Type);
+                    var status = WeekAbsenceDialog.StatusName(absence.Status);
+                    <div class="schedule-row absence-row" @key="trigger">
+                        <div class="schedule-context"><strong>@kind</strong><span class="muted">@Format(absence.RemainingHours) · @status</span></div>
+                        <div class="schedule-track">
+                            @for (var i = 1; i < workingDays.Count; i++)
+                            {
+                                <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
+                            }
+                            <button id="@trigger" type="button" class="absence-bar @absence.Type.ToString().ToLowerInvariant() @(absence.Status == AbsenceStatus.Pending ? "pending" : "")"
+                                    style="left:@Pct(dayIndex, workingDays.Count)%;width:@Pct(1, workingDays.Count)%;--absence-duration:@Pct(dayFraction, 1)%"
+                                    title="@($"{kind} · {Format(absence.RemainingHours)} · {status}")" disabled="@ContextBusy"
+                                    @onclick="() => absenceDialog?.Open(absence, trigger)">
+                                <span aria-hidden="true">@AbsenceIcon(absence.Type)</span><span class="absence-name">@kind</span>
+                                @if (absence.PendingReturn is not null) { <span class="return-mark" aria-label="Devolución pendiente">↶</span> }
+                            </button>
+                        </div>
+                    </div>
+                }
                 <div class="schedule-context schedule-drop-tail @(dropBeforeId == -1 && !appendAtHeading ? "drop-active" : "")"
                      @ref="tailDropElement" @ondragover:preventDefault="@CanEditWeek" @ondragenter="() => EnterDropTarget(-1)" @ondragleave="e => LeaveDropTargetAsync(-1, tailDropElement, e)" @ondrop="() => DropAsync(null)">
                     @if (blocks.Count == 0)
@@ -193,6 +240,7 @@
 }
 
 </div>
+<WeekAbsenceDialog @ref="absenceDialog" WeekStart="weekStart" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)" OnClose="RefreshWeekAsync" />
 @if (!IsReadOnly && view is not null)
 {
 <section class="panel">
@@ -321,8 +369,8 @@ else if (!IsReadOnly && detail is not null)
 
                     <div class="block-hours distribution-editor">
                         <h3>@(distributionIsPreparation ? "Preparar reparto para esta semana" : "Repartir en días de esta semana")</h3>
-                        <p class="muted">@(distributionIsPreparation ? "La misma duración en cada día elegido. Guardar conserva la actividad en el pool; arrástrala para incorporarla al plan." : "La misma duración en cada día elegido. Solo cambia el plan; no registra trabajo.")</p>
-                        <EditForm @key="distributionInput" Model="distributionInput" OnValidSubmit="SaveDistributionAsync" FormName="weekly-distribution">
+                        <p class="muted">Disponible para repartir: @Format(DistributionLimit).</p>
+                        <EditForm @key="distributionDays" Model="distributionDays" OnValidSubmit="SaveDistributionAsync" FormName="weekly-distribution">
                         <ValidationSummary />
                         <fieldset disabled="@savingDistribution">
                             <legend>Días</legend>
@@ -330,13 +378,22 @@ else if (!IsReadOnly && detail is not null)
                                 @for (var i = 0; i < 7; i++)
                                 {
                                     var date = weekStart.AddDays(i);
-                                    <label><input type="checkbox" checked="@distributionDates.Contains(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d", SpanishCulture)</label>
+                                    <label><input type="checkbox" checked="@distributionDays.ContainsKey(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d", SpanishCulture)</label>
                                 }
                             </div>
-                            <label>Horas por día (0.25 h = 15 min)<InputNumber @bind-Value="distributionInput.Hours" step="0.01" min="0.01" ParsingErrorMessage="La duración debe ser un número válido." /></label>
-                            <p><strong>Total del reparto: @(ValidDistributionDuration ? Format(distributionInput.Hours * distributionDates.Count) : "Duración inválida")</strong></p>
+                            @foreach (var (date, input) in distributionDays.OrderBy(pair => pair.Key))
+                            {
+                                <label @key="date">Horas del @date.ToString("dddd d", SpanishCulture)
+                                    <InputNumber @bind-Value="input.Hours" step="0.01" min="0.01" max="99999999.99" ParsingErrorMessage="Captura una duración válida." />
+                                </label>
+                            }
+                            <p><strong>Total del reparto: @(DistributionTotal is decimal total ? Format(total) : "Duración inválida")</strong></p>
+                            @if (DistributionTotal > DistributionLimit)
+                            {
+                                <p class="planning-warning" role="alert">El total supera las horas disponibles para repartir.</p>
+                            }
                             @foreach (var warning in DistributionWarnings) { <p class="planning-warning" role="status">⚠ @warning Puedes guardar.</p> }
-                            <button type="submit" disabled="@savingDistribution">@(distributionIsPreparation ? "Guardar preparación" : "Guardar reparto")</button>
+                            <button type="submit" disabled="@(savingDistribution || !ValidDistributionDuration || DistributionTotal > DistributionLimit)">@(distributionIsPreparation ? "Guardar preparación" : "Guardar reparto")</button>
                         </fieldset>
                         </EditForm>
                         @if (distributionFeedback is not null) { <p role="status">@distributionFeedback</p> }
@@ -373,7 +430,7 @@ else if (!IsReadOnly && detail is not null)
     private static readonly System.Globalization.CultureInfo SpanishCulture = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
     private sealed class BlockVm { public int BlockId; public int ActivityId; public string Title = ""; public string? ProjectName; public decimal Hours; public decimal Progress; public decimal StartOffset; public decimal EndOffset; public decimal LeftPercent; public decimal SpanPercent; public decimal OverflowHours; public DateOnly? ScheduledDate; public IReadOnlyList<WeekBarSegment> Segments = []; public ActivityStatus Status; public bool HasOpenSession; public ElementReference DropElement; public int Lane; }
     private sealed record ActivityRowVm(int ActivityId, IReadOnlyList<BlockVm> Blocks, int LaneCount);
-    private sealed class DistributionInput { public decimal Hours { get; set; } = 0.25m; }
+
 
     private List<ActivityService.ActivityRow> pool = [];
     private IReadOnlyList<ActivityPoolGroup> poolGroups = [];
@@ -385,6 +442,13 @@ else if (!IsReadOnly && detail is not null)
     private IReadOnlyList<BlockVm> DetailBlocks => detail is null ? [] : blocks.Where(b => b.ActivityId == detail.Activity.Id).ToList();
 
     private WeeklyPlanService.WeekView? view;
+    private WeekAbsenceDialog? absenceDialog;
+    private readonly CancellationTokenSource dayRefresh = new();
+    private void OpenAbsenceRequest() => absenceDialog?.Open(null, "week-request-absence");
+    private static string AbsenceIcon(AbsenceType kind) => kind switch
+    {
+        AbsenceType.Sick => "🌡", AbsenceType.Vacation => "☀", AbsenceType.Compensatory => "◷", AbsenceType.Unpaid => "🗓", _ => ""
+    };
     private UserPreferencesService.WeekPreference? weekPreference;
     private WeeklyPlanService.PlannedBlockDetail? readOnlyDetail;
     private int? selectedPersonId;
@@ -394,13 +458,13 @@ else if (!IsReadOnly && detail is not null)
     private bool savingBlockHours;
     private bool IsReadOnly => weekPreference is not null && selectedPersonId != weekPreference.OwnPersonId;
     private bool CanEditWeek => !IsReadOnly && !changingContext && view is not null;
-    private bool ContextBusy => changingContext || loadingDetail || savingDrop || removingDetailBlock
+    private bool ContextBusy => absenceDialog?.IsOpen == true || changingContext || loadingDetail || savingDrop || removingDetailBlock
         || savingDistribution || savingBlockHours || generatingTemplate || showCreateActivity;
     private WorkRecordService.ActivityDetail? detail;
     private int? selectedId;
     private int? selectedBlockId;
-    private readonly HashSet<DateOnly> distributionDates = [];
-    private DistributionInput distributionInput = new();
+    private sealed class DayHoursInput { public decimal Hours { get; set; } }
+    private Dictionary<DateOnly, DayHoursInput> distributionDays = [];
     private bool savingDistribution;
     private bool distributionIsPreparation;
     private long expectedPreparationRevision;
@@ -491,6 +555,8 @@ else if (!IsReadOnly && detail is not null)
 
     public async ValueTask DisposeAsync()
     {
+        await dayRefresh.CancelAsync();
+        dayRefresh.Dispose();
         if (dropModule is not null) { try { await dropModule.DisposeAsync(); } catch (JSDisconnectedException) { } }
     }
 
@@ -537,6 +603,25 @@ else if (!IsReadOnly && detail is not null)
 
     private void OnWorkspaceKeyDown(KeyboardEventArgs e) { if (e.Key == "Escape") EndDrag(); }
 
+    private async Task DropOnDayAsync(DateOnly date)
+    {
+        var payload = dragged;
+        EndDrag();
+        if (!CanEditWeek || savingDrop || payload?.BlockId is not int id || payload.SourceWeek != weekStart) return;
+        savingDrop = true;
+        error = null;
+        try
+        {
+            await Plan.MoveBlockToDayAsync(weekStart, payload.Snapshot.Single(b => b.BlockId == id), date);
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally
+        {
+            try { await RefreshWeekAsync(); }
+            finally { savingDrop = false; }
+        }
+    }
+
     private async Task DropAsync(int? beforeBlockId)
     {
         var payload = dragged;
@@ -567,7 +652,7 @@ else if (!IsReadOnly && detail is not null)
         finally { savingDrop = false; EndDrag(); }
     }
 
-    private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count)) + " minmax(44px, 1fr);";
+    private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count + (view?.Absences.Count ?? 0))) + " minmax(44px, 1fr);";
 
     private static string LaneTop(BlockVm block) => $"calc(5px + {Num(block.Lane + .5m)} * 2.4rem)";
     private string BlockDescription(BlockVm block) => block.ScheduledDate is DateOnly date ? date.ToString("ddd d", SpanishCulture)
@@ -775,6 +860,7 @@ else if (!IsReadOnly && detail is not null)
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender) _ = RefreshAtMidnightAsync(dayRefresh.Token);
         if (focusCreateActivityModal)
         {
             focusCreateActivityModal = false;
@@ -793,6 +879,23 @@ else if (!IsReadOnly && detail is not null)
             try { await detailModal.FocusAsync(); }
             catch { /* el modal aún no está en el DOM */ }
         }
+    }
+
+    private async Task RefreshAtMidnightAsync(CancellationToken cancellationToken)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var now = DateTime.UtcNow;
+                var nextDate = TimeZoneInfo.ConvertTimeFromUtc(now, zone).Date.AddDays(1);
+                var midnightUtc = TimeZoneInfo.ConvertTimeToUtc(nextDate, zone);
+                await Task.Delay(midnightUtc - now, cancellationToken);
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
     private void OpenCreateActivity()
@@ -865,18 +968,16 @@ else if (!IsReadOnly && detail is not null)
                 : blocks.FirstOrDefault(b => b.ActivityId == id && b.ScheduledDate is null);
             detailBlockId = block?.ScheduledDate is null ? block?.BlockId : null;
             var distribution = blocks.Where(b => b.ActivityId == id && b.ScheduledDate is not null).ToList();
-            distributionDates.Clear();
             if (distributionIsPreparation)
             {
                 var prepared = preparations.GetValueOrDefault(id);
                 expectedPreparationRevision = prepared?.Revision ?? 0;
-                if (prepared is not null) foreach (var date in prepared.Dates) distributionDates.Add(date);
-                distributionInput = new() { Hours = prepared?.HoursPerDay ?? 0.25m };
+                distributionDays = prepared?.HoursByDate.ToDictionary(pair => pair.Key, pair => new DayHoursInput { Hours = pair.Value }) ?? [];
             }
             else
             {
-                foreach (var dated in distribution) distributionDates.Add(dated.ScheduledDate!.Value);
-                distributionInput = new() { Hours = distribution.FirstOrDefault()?.Hours ?? 0.25m };
+                distributionDays = distribution.GroupBy(b => b.ScheduledDate!.Value)
+                    .ToDictionary(group => group.Key, group => new DayHoursInput { Hours = group.Sum(b => b.Hours) });
             }
             if (block is not null && detail is not null)
             {
@@ -903,7 +1004,15 @@ else if (!IsReadOnly && detail is not null)
 
     private void ToggleDistributionDay(DateOnly date, bool selected)
     {
-        if (selected) distributionDates.Add(date); else distributionDates.Remove(date);
+        if (selected) distributionDays.TryAdd(date, new()); else distributionDays.Remove(date);
+        if (distributionDays.Count > 0)
+        {
+            var cents = decimal.Floor(DistributionLimit * 100m);
+            var baseCents = decimal.Floor(cents / distributionDays.Count);
+            var remainder = cents % distributionDays.Count;
+            foreach (var (day, input) in distributionDays.OrderBy(pair => pair.Key))
+                input.Hours = (baseCents + (remainder-- > 0 ? 1m : 0m)) / 100m;
+        }
         distributionFeedback = null;
     }
 
@@ -912,19 +1021,41 @@ else if (!IsReadOnly && detail is not null)
         get
         {
             if (view is null || detail is null || !ValidDistributionDuration) return [];
-            var source = view.Layout.Blocks.Where(b => b.ActivityId != detail.Activity.Id || b.ScheduledDate is null)
-                .Select(b => (b.BlockId, b.ActivityId, b.Title, b.ProjectName, b.PlannedHours, b.ScheduledDate)).ToList();
-            source.AddRange(distributionDates.Order().Select(date => (0, detail.Activity.Id, detail.Activity.Title, detail.Activity.Project?.Name, distributionInput.Hours, (DateOnly?)date)));
-            return WeekLayoutCalculator.CalculateScheduled(weekStart, view.Layout.WeeklyCapacityHours,
-                view.Layout.Days.ToDictionary(d => d.DayOfWeek, d => d.WorkingHours), source).Warnings;
+            var warnings = new List<string>();
+            foreach (var (date, input) in distributionDays)
+            {
+                var day = view.Layout.Days.Single(d => d.Date == date);
+                var others = view.Layout.Blocks.Where(b => b.BlockId != detailBlockId &&
+                    (b.ActivityId != detail.Activity.Id || b.ScheduledDate is null));
+                var used = others.Sum(b => b.ScheduledDate is null
+                    ? Math.Max(0m, Math.Min(b.EndOffset, day.CumulativeStart + day.WorkingHours) - Math.Max(b.StartOffset, day.CumulativeStart))
+                    : b.ScheduledDate == date ? b.PlannedHours : 0m);
+                used += view.Absences.Where(a => a.Date == date).Sum(a => a.RemainingHours);
+                if (used + input.Hours > day.WorkingHours)
+                    warnings.Add($"{date:ddd d}: exceso de jornada de {Format(used + input.Hours - day.WorkingHours)}.");
+            }
+            var replacedHours = view.Layout.Blocks.Where(b => b.BlockId == detailBlockId ||
+                (b.ActivityId == detail.Activity.Id && b.ScheduledDate is not null)).Sum(b => b.PlannedHours);
+            var extra = distributionDays.Values.Sum(input => input.Hours) - replacedHours;
+            if (extra > view.Layout.FreeHours)
+                warnings.Add($"Exceso de capacidad semanal de {Format(extra - view.Layout.FreeHours)}.");
+            return warnings;
         }
     }
 
-    private bool ValidDistributionDuration => distributionInput.Hours > 0 && distributionInput.Hours <= 99999999.99m && decimal.Round(distributionInput.Hours, 2) == distributionInput.Hours;
+    private decimal DistributionLimit => Math.Max(0m, (detail?.RemainingHours ?? 0m) -
+        blocks.Where(b => b.ActivityId == detail?.Activity.Id && b.ScheduledDate is null && b.BlockId != detailBlockId).Sum(b => b.Hours));
+
+    private bool ValidDistributionDuration => distributionDays.Count > 0 && distributionDays.Values.All(input =>
+        input.Hours > 0m && input.Hours <= 99999999.99m && decimal.Round(input.Hours, 2) == input.Hours);
+
+    private decimal? DistributionTotal => distributionDays.Values.All(input => Math.Abs(input.Hours) <= 99999999.99m)
+        ? distributionDays.Values.Sum(input => input.Hours) : null;
 
     private async Task SaveDistributionAsync()
     {
-        if (!CanEditWeek || detail is null || savingDistribution) return;
+        if (!CanEditWeek || detail is null || savingDistribution || !ValidDistributionDuration) return;
+        var dailyHours = distributionDays.ToDictionary(pair => pair.Key, pair => pair.Value.Hours);
         savingDistribution = true;
         error = null;
         distributionFeedback = null;
@@ -932,10 +1063,11 @@ else if (!IsReadOnly && detail is not null)
         {
             if (distributionIsPreparation)
             {
-                var prepared = await Plan.PrepareDistributionAsync(detail.Activity.Id, weekStart, distributionDates.ToArray(), distributionInput.Hours, expectedPreparationRevision);
+                var prepared = await Plan.PrepareDistributionAsync(detail.Activity.Id, weekStart, dailyHours, expectedPreparationRevision);
                 expectedPreparationRevision = prepared.Revision;
             }
-            else await Plan.SaveDistributionAsync(detail.Activity.Id, weekStart, distributionDates.ToArray(), distributionInput.Hours);
+            else await Plan.SaveDistributionAsync(detail.Activity.Id, weekStart, dailyHours,
+                detailBlockId is int id ? CaptureActivityBlocks(detail.Activity.Id).Single(b => b.BlockId == id) : null);
             await RefreshAfterDetailAsync();
             distributionFeedback = distributionIsPreparation ? "Preparación guardada. Arrastra la actividad a esta semana." : "Reparto guardado.";
         }

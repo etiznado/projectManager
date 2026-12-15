@@ -29,6 +29,30 @@ public sealed class DotMyWeekApiTests
     private const string Week = "/2026-12-07";
 
     [Fact]
+    public async Task Unequal_preparation_exposes_each_date_amount_to_Dot_and_consumes_it_once()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            db.WeeklyDistributionDrafts.Add(new()
+            {
+                PersonId = 1, ActivityId = 3, WeekStart = new(2026, 12, 7), DaysMask = 5,
+                HoursPerDay = 1, DailyHoursJson = "[1,2.75]", Revision = 42
+            });
+            await db.SaveChangesAsync();
+        }
+        var draft = (await fixture.GetWeekAsync()).GetProperty("preparations")[0];
+        Assert.Equal(JsonValueKind.Null, draft.GetProperty("hoursPerDay").ValueKind);
+        Assert.Equal(1m, draft.GetProperty("hoursByDate").GetProperty("2026-12-07").GetDecimal());
+        Assert.Equal(2.75m, draft.GetProperty("hoursByDate").GetProperty("2026-12-09").GetDecimal());
+        await fixture.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Post, Week + "/pool/3", new { expectedPreparationRevision = "42" });
+        var week = await fixture.GetWeekAsync();
+        Assert.Empty(week.GetProperty("preparations").EnumerateArray());
+        var blocks = week.GetProperty("blocks").EnumerateArray().Where(b => b.GetProperty("activityId").GetInt32() == 3);
+        Assert.Equal(new[] { 1m, 2.75m }, blocks.Select(b => b.GetProperty("plannedHours").GetDecimal()));
+    }
+
+    [Fact]
     public async Task AC01_Week_projects_and_activity_details_only_expose_the_current_owners_work()
     {
         await using var fixture = await Fixture.CreateAsync();

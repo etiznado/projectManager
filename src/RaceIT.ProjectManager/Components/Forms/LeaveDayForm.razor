@@ -24,7 +24,7 @@ else
     <ul aria-live="polite">
         @foreach (var balance in ledger.Balances)
         {
-            <li>@TypeLabel(balance.Key) <strong>@LeaveDayDisplay.FormatDays(balance.Value)</strong></li>
+            <li>@TypeLabel(balance.Key) <strong>@ledger.DisplayBalance(balance.Key)</strong></li>
         }
     </ul>
 
@@ -98,7 +98,7 @@ else
                         <td class="leave-day-date">@LeaveDayDisplay.FormatRecordedDate(row.RecordedAtUtc)</td>
                         <td>@TypeLabel(row.Type)</td>
                         <td>@(row.Direction == LeaveDayDirection.Credit ? "Días a favor" : "Días usados")</td>
-                        <td class="leave-day-number">@LeaveDayDisplay.FormatDays(row.Days)</td>
+                        <td class="leave-day-number">@LeaveDayLedger.DisplayMovement(row)</td>
                         <td>
                             @if (row.RaceWorkDate is { } workDate)
                             {

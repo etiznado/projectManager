@@ -16,6 +16,13 @@ public sealed class LeaveDayDisplayTests
         Assert.Equal(expected, LeaveDayDisplay.FormatDays(days));
     }
 
+    [Fact]
+    public void Ledger_displays_an_hour_of_an_eight_hour_workday_exactly()
+    {
+        Assert.Equal("0.125", LeaveDayDisplay.FormatDays(0.125m));
+        Assert.False(LeaveDayDisplay.TryParseDays("0.125", out _));
+    }
+
     [Theory]
     [InlineData("0,50")]
     [InlineData("0.501")]

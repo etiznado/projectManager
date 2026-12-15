@@ -8,7 +8,14 @@ namespace RaceIT.ProjectManager.Services;
 
 public sealed record LeaveDayLedger(
     IReadOnlyDictionary<LeaveDayType, decimal> Balances,
-    IReadOnlyList<LeaveDayMovement> Movements);
+    IReadOnlyList<LeaveDayMovement> Movements)
+{
+    public string DisplayBalance(LeaveDayType type) => LeaveDayFraction.Balance(Movements.Where(x => x.Type == type)).Format();
+
+    public static string DisplayMovement(LeaveDayMovement movement) => movement.FractionDenominator is long denominator
+        ? new LeaveDayFraction(movement.FractionNumerator!.Value, denominator).Format()
+        : movement.Days.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+}
 
 public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
 {
@@ -23,9 +30,8 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
         var movements = await db.LeaveDayMovements.AsNoTracking().Where(x => x.PersonId == personId)
             .OrderByDescending(x => x.RecordedAtUtc).ThenByDescending(x => x.Id).ToListAsync();
 
-        var balances = Enum.GetValues<LeaveDayType>().ToDictionary(type => type, _ => 0m);
-        foreach (var movement in movements)
-            balances[movement.Type] += movement.Direction == LeaveDayDirection.Credit ? movement.Days : -movement.Days;
+        var balances = Enum.GetValues<LeaveDayType>().ToDictionary(type => type,
+            type => LeaveDayFraction.Balance(movements.Where(m => m.Type == type)).ToDecimal());
         return new(balances, movements);
     }
 

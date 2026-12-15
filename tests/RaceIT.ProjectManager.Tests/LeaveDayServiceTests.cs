@@ -140,6 +140,113 @@ public sealed class LeaveDayServiceTests
         Assert.Empty((await fixture.Service.ReadAsync(2)).Movements);
     }
 
+    [Theory]
+    [InlineData(5, 5, 0.5, 0.1)]
+    [InlineData(8, 1, 0.125, 0.125)]
+    public async Task Approval_and_returns_use_original_workday_once(int schedule, int hours, double debit, double refund)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var date = schedule == 5 ? Saturday : Saturday.AddDays(-1);
+        await fixture.SetHoursAsync(date, schedule);
+        await fixture.Service.RecordMovementAsync(2, LeaveDayType.Vacation, LeaveDayDirection.Credit, 1m);
+        var owner = fixture.Absences(2);
+        var admin = fixture.Absences(1);
+        await Assert.ThrowsAsync<ArgumentException>(() => owner.RequestAsync(date, AbsenceType.Vacation, 1.5m));
+        await owner.RequestAsync(date, AbsenceType.Vacation, hours);
+        var block = Assert.Single((await fixture.WeekAsync(date)).Absences);
+        Assert.Equal(hours, block.RemainingHours);
+        await Assert.ThrowsAsync<ArgumentException>(() => owner.RequestAsync(date, AbsenceType.Unpaid, 1m));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => owner.DecideAsync(block.Id, true));
+        await admin.DecideAsync(block.Id, true);
+        await admin.DecideAsync(block.Id, true);
+        var ledger = await fixture.Service.ReadAsync(2);
+        Assert.Equal(1m - (decimal)debit, ledger.Balances[LeaveDayType.Vacation]);
+        Assert.Equal((decimal)debit, ledger.Movements.First().Days);
+        await fixture.SetHoursAsync(date, 6);
+        await owner.RequestReturnAsync(block.Id, 1);
+        var request = Assert.Single((await fixture.WeekAsync(date)).Absences).PendingReturn!;
+        await admin.DecideReturnAsync(block.Id, request.Id, true);
+        await admin.DecideReturnAsync(block.Id, request.Id, true);
+        ledger = await fixture.Service.ReadAsync(2);
+        Assert.Equal(1m - (decimal)debit + (decimal)refund, ledger.Balances[LeaveDayType.Vacation]);
+        Assert.Equal(3, ledger.Movements.Count);
+    }
+
+    [Fact]
+    public async Task Partial_returns_of_sevenths_restore_exact_balance_across_transactions()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.SetHoursAsync(Saturday, 7);
+        await fixture.Service.RecordMovementAsync(2, LeaveDayType.Sick, LeaveDayDirection.Credit, 1m);
+        var owner = fixture.Absences(2);
+        var admin = fixture.Absences(1);
+        await owner.RequestAsync(Saturday, AbsenceType.Sick, 7);
+        var block = Assert.Single((await fixture.WeekAsync(Saturday)).Absences);
+        await admin.DecideAsync(block.Id, true);
+        for (var hour = 0; hour < 7; hour++)
+        {
+            await owner.RequestReturnAsync(block.Id, 1);
+            var request = Assert.Single((await fixture.WeekAsync(Saturday)).Absences).PendingReturn!;
+            await admin.DecideReturnAsync(block.Id, request.Id, true);
+            var interim = await fixture.Service.ReadAsync(2);
+            Assert.Equal("1/7", LeaveDayLedger.DisplayMovement(interim.Movements.First()));
+            Assert.Equal(hour == 6 ? "1" : $"{hour + 1}/7", interim.DisplayBalance(LeaveDayType.Sick));
+        }
+        Assert.Empty((await fixture.WeekAsync(Saturday)).Absences);
+        var ledger = await fixture.Service.ReadAsync(2);
+        Assert.Equal(1m, ledger.Balances[LeaveDayType.Sick]);
+        Assert.Equal(9, ledger.Movements.Count);
+    }
+
+    [Fact]
+    public async Task Permit_reserves_hours_and_completes_after_scheduled_day_once()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var owner = fixture.Absences(2);
+        var admin = fixture.Absences(1);
+        await owner.RequestAsync(Saturday, AbsenceType.Unpaid, 4);
+        var view = await fixture.WeekAsync(Saturday);
+        Assert.Equal(4m, view.ReservedHours);
+        Assert.Equal(4m, view.PermitPlannedHours);
+        Assert.Equal(0m, view.PermitCompletedHours(Sunday));
+        var block = Assert.Single(view.Absences);
+        await admin.DecideAsync(block.Id, true);
+        view = await fixture.WeekAsync(Saturday);
+        Assert.Equal(0m, view.PermitCompletedHours(Saturday));
+        Assert.Equal(4m, view.PermitCompletedHours(Sunday));
+        await Assert.ThrowsAsync<ArgumentException>(() => owner.RequestReturnAsync(block.Id, 5));
+        await owner.RequestReturnAsync(block.Id, 1.5m);
+        var request = Assert.Single((await fixture.WeekAsync(Saturday)).Absences).PendingReturn!;
+        await admin.DecideReturnAsync(block.Id, request.Id, true);
+        view = await fixture.WeekAsync(Saturday);
+        Assert.Equal(2.5m, view.ReservedHours);
+        Assert.Equal(2.5m, view.PermitCompletedHours(Sunday));
+        Assert.Equal(view.Layout.WeeklyCapacityHours - 2.5m, view.Layout.FreeHours);
+        Assert.Empty((await fixture.Service.ReadAsync(2)).Movements);
+    }
+
+    [Fact]
+    public async Task Insufficient_balance_at_approval_keeps_request_pending_and_release_keeps_history()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.SetHoursAsync(Saturday, 5);
+        var owner = fixture.Absences(2);
+        var admin = fixture.Absences(1);
+        await Assert.ThrowsAsync<ArgumentException>(() => owner.RequestAsync(Saturday, AbsenceType.Sick, 5));
+        await fixture.Service.RecordMovementAsync(2, LeaveDayType.Sick, LeaveDayDirection.Credit, 1m);
+        await owner.RequestAsync(Saturday, AbsenceType.Sick, 5);
+        var block = Assert.Single((await fixture.WeekAsync(Saturday)).Absences);
+        await fixture.Service.RecordMovementAsync(2, LeaveDayType.Sick, LeaveDayDirection.Used, 1m);
+        await Assert.ThrowsAsync<ArgumentException>(() => admin.DecideAsync(block.Id, true));
+        Assert.Equal(AbsenceStatus.Pending, Assert.Single((await fixture.WeekAsync(Saturday)).Absences).Status);
+        await admin.DecideAsync(block.Id, false);
+        Assert.Empty((await fixture.WeekAsync(Saturday)).Absences);
+        await owner.RequestAsync(Saturday, AbsenceType.Unpaid, 1);
+        await owner.WithdrawAsync(Assert.Single((await fixture.WeekAsync(Saturday)).Absences).Id);
+        Assert.Empty((await fixture.WeekAsync(Saturday)).Absences);
+        Assert.Equal(2, (await fixture.Service.ReadAsync(2)).Movements.Count);
+    }
+
     private static void AssertMovement(LeaveDayMovement movement, LeaveDayType type, LeaveDayDirection direction, decimal days)
     {
         Assert.Equal(type, movement.Type);
@@ -150,6 +257,18 @@ public sealed class LeaveDayServiceTests
     private sealed class Fixture(SqliteConnection connection, DbFactory factory) : IAsyncDisposable
     {
         public LeaveDayService Service => ForPerson(1);
+
+        public WeeklyAbsenceService Absences(int id) => new(factory, new(new FixedAuthentication(id), factory));
+        public Task<WeeklyPlanService.WeekView> WeekAsync(DateOnly date) =>
+            new WeeklyPlanService(factory, new(new FixedAuthentication(2), factory)).GetWeekAsync(date.AddDays(-5));
+        public async Task SetHoursAsync(DateOnly date, decimal hours)
+        {
+            await using var db = factory.CreateDbContext();
+            // SQLite stores EF decimals as text; use a sortable encoding for its workday range check.
+            var value = hours.ToString("00.00", System.Globalization.CultureInfo.InvariantCulture);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT OR REPLACE INTO PersonWorkdays (PersonId,DayOfWeek,WorkingHours) VALUES (2,{(int)date.DayOfWeek},{value})");
+        }
 
         public LeaveDayService ForPerson(int personId) =>
             new(factory, new(new FixedAuthentication(personId), factory));

@@ -10,6 +10,8 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
 
     public DbSet<Person> People => Set<Person>();
     public DbSet<LeaveDayMovement> LeaveDayMovements => Set<LeaveDayMovement>();
+    public DbSet<WeekAbsence> WeekAbsences => Set<WeekAbsence>();
+    public DbSet<AbsenceReturn> AbsenceReturns => Set<AbsenceReturn>();
     public DbSet<PersonWorkday> PersonWorkdays => Set<PersonWorkday>();
     public DbSet<Initiative> Initiatives => Set<Initiative>();
     public DbSet<InitiativeExpansion> InitiativeExpansions => Set<InitiativeExpansion>();
@@ -55,6 +57,10 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         });
         model.Entity<LeaveDayMovement>(movement =>
         {
+            movement.HasOne<WeekAbsence>().WithMany().HasForeignKey(x => x.WeekAbsenceId).OnDelete(DeleteBehavior.NoAction);
+            movement.HasOne<AbsenceReturn>().WithMany().HasForeignKey(x => x.AbsenceReturnId).OnDelete(DeleteBehavior.NoAction);
+            movement.HasIndex(x => x.WeekAbsenceId).IsUnique().HasFilter("[WeekAbsenceId] IS NOT NULL");
+            movement.HasIndex(x => x.AbsenceReturnId).IsUnique().HasFilter("[AbsenceReturnId] IS NOT NULL");
             movement.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);
             movement.HasIndex(x => new { x.PersonId, x.RecordedAtUtc, x.Id }).IsDescending(false, true, true);
             movement.HasIndex(x => new { x.PersonId, x.RaceReferenceKey })
@@ -66,7 +72,11 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             {
                 table.HasCheckConstraint("CK_LeaveDayMovement_Type", "[Type] IN (1, 2, 3)");
                 table.HasCheckConstraint("CK_LeaveDayMovement_Direction", "[Direction] IN (1, 2)");
-                table.HasCheckConstraint("CK_LeaveDayMovement_Days", "[Days] > 0");
+                var days = Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite" ? "CAST([Days] AS NUMERIC)" : "[Days]";
+                table.HasCheckConstraint("CK_LeaveDayMovement_Days",
+                    $"({days} > 0 AND [FractionNumerator] IS NULL AND [FractionDenominator] IS NULL) OR " +
+                    $"({days} = 0 AND [FractionNumerator] IS NOT NULL AND [FractionNumerator] > 0 AND " +
+                    "[FractionDenominator] IS NOT NULL AND [FractionDenominator] > 0)");
                 table.HasCheckConstraint("CK_LeaveDayMovement_Race",
                     "([RaceReference] IS NULL AND [RaceReferenceKey] IS NULL AND [RaceWorkDate] IS NULL) OR " +
                     "([RaceReference] IS NOT NULL AND [RaceReference] <> '' AND [RaceReferenceKey] IS NOT NULL AND " +
@@ -78,6 +88,19 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             });
         });
         model.Entity<JarvisPlanningState>().HasKey(x => new { x.EntityKind, x.EntityId });
+        model.Entity<WeekAbsence>(absence =>
+        {
+            absence.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);
+            absence.HasMany(x => x.Returns).WithOne().HasForeignKey(x => x.WeekAbsenceId);
+            absence.HasIndex(x => new { x.PersonId, x.Date }).IsUnique().HasFilter("[Status] IN (0, 1)");
+            absence.Property(x => x.Status).IsConcurrencyToken();
+            absence.Property(x => x.RemainingHours).IsConcurrencyToken();
+        });
+        model.Entity<AbsenceReturn>(request =>
+        {
+            request.HasIndex(x => x.WeekAbsenceId).IsUnique().HasFilter("[Status] = 0");
+            request.Property(x => x.Status).IsConcurrencyToken();
+        });
         model.Entity<JarvisPlanningState>().Property(x => x.Revision).IsConcurrencyToken();
         model.Entity<JarvisPlanningChange>().HasIndex(x => new { x.EntityKind, x.EntityId, x.Revision }).IsUnique();
         model.Entity<JarvisPlanningChange>().HasIndex(x => x.ApprovalId).IsUnique().HasFilter("[ApprovalId] IS NOT NULL");
@@ -126,6 +149,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             "([DistributionDaysMask] IS NULL AND [DistributionHoursPerDay] IS NULL) OR ([DistributionDaysMask] IS NOT NULL AND [DistributionHoursPerDay] IS NOT NULL AND [DistributionDaysMask] >= 1 AND [DistributionDaysMask] <= 127 AND [DistributionHoursPerDay] > 0)"));
         model.Entity<WeeklyDistributionDraft>().HasKey(x => new { x.PersonId, x.ActivityId, x.WeekStart });
         model.Entity<WeeklyDistributionDraft>().Property(x => x.HoursPerDay).HasPrecision(10, 2);
+        model.Entity<WeeklyDistributionDraft>().Property(x => x.DailyHoursJson).HasMaxLength(160);
         model.Entity<WeeklyDistributionDraft>().Property(x => x.Revision).IsConcurrencyToken();
         model.Entity<WeeklyDistributionDraft>().HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.NoAction);
         model.Entity<WeeklyDistributionDraft>().HasOne(x => x.Activity).WithMany().HasForeignKey(x => x.ActivityId).OnDelete(DeleteBehavior.NoAction);
@@ -137,7 +161,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         });
         model.Entity<PlanBlock>().HasIndex(x => x.WeeklyPlanId);
         model.Entity<PlanBlock>().HasIndex(x => new { x.WeeklyPlanId, x.ActivityId, x.ScheduledDate })
-            .IsUnique().HasFilter("[ScheduledDate] IS NOT NULL");
+            .HasFilter("[ScheduledDate] IS NOT NULL");
         model.Entity<GoogleIdentityLink>().HasIndex(x => new { x.Issuer, x.Subject }).IsUnique();
         model.Entity<GoogleIdentityLink>().HasIndex(x => x.PersonId).IsUnique();
         model.Entity<GoogleInvitation>().HasIndex(x => x.TokenHash).IsUnique();

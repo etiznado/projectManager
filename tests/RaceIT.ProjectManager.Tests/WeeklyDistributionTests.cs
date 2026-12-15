@@ -125,7 +125,7 @@ public sealed class WeeklyDistributionTests
     }
 
     [Fact]
-    public async Task Database_failure_after_writes_rolls_back_replacement_and_duplicate_dates_are_rejected()
+    public async Task Database_failure_after_writes_rolls_back_replacement_and_whole_blocks_can_share_a_date()
     {
         await using var f = await Fixture.CreateAsync();
         await f.Service.SaveDistributionAsync(1, Monday, [Monday, Monday.AddDays(1)], .25m);
@@ -136,8 +136,8 @@ public sealed class WeeklyDistributionTests
         await using var check = await f.Factory.CreateDbContextAsync();
         Assert.Equal(new[] { Monday, Monday.AddDays(1) }, await check.PlanBlocks.Where(b => b.ScheduledDate != null).OrderBy(b => b.ScheduledDate).Select(b => b.ScheduledDate!.Value).ToArrayAsync());
         await check.Database.ExecuteSqlRawAsync("DROP TRIGGER reject_distribution;");
-        check.PlanBlocks.Add(new PlanBlock { WeeklyPlanId = 1, ActivityId = 1, Position = 10, PlannedHours = .25m, ScheduledDate = Monday });
-        await Assert.ThrowsAsync<DbUpdateException>(() => check.SaveChangesAsync());
+        await f.Service.MoveBlockToDayAsync(Monday, new(1, null, 1m), Monday);
+        Assert.Equal(2, await check.PlanBlocks.CountAsync(b => b.ScheduledDate == Monday));
     }
 
     [Fact]
