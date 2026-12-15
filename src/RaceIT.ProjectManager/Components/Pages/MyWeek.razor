@@ -649,7 +649,7 @@ else if (!IsReadOnly && detail is not null)
     private RenderFragment DayDropTargets => @<text>
         @if (dragged?.Origin == DragOrigin.CalendarBlock)
         {
-            <div class="week-day-targets track-targets">
+            <div class="week-day-targets track-targets" @ondragenter="ClearDropTarget" @ondragenter:stopPropagation>
                 @foreach (var day in workingDays)
                 {
                     <div @ondragenter:preventDefault @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)" @ondrop:stopPropagation></div>
