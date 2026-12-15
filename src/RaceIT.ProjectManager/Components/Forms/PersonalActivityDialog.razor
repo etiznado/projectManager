@@ -9,9 +9,9 @@
         <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
             <label>Título <input @bind="title" maxlength="@PersonalActivity.MaxTitleLength" disabled="@saving" /></label>
             <label>Inicio <input type="datetime-local" step="60" required
-                @bind="start" @bind:format="yyyy-MM-ddTHH:mm" @bind:after="CheckPeriodAsync" disabled="@saving" /></label>
+                value="@FormatInput(start)" @onchange="ChangeStartAsync" disabled="@saving" /></label>
             <label>Fin <input type="datetime-local" step="60" required
-                @bind="end" @bind:format="yyyy-MM-ddTHH:mm" @bind:after="CheckPeriodAsync" disabled="@saving" /></label>
+                value="@FormatInput(end)" @onchange="ChangeEndAsync" disabled="@saving" /></label>
             <label>Descripción (opcional)
                 <textarea rows="3" maxlength="@PersonalActivity.MaxDescriptionLength" @bind="description" disabled="@saving"></textarea>
             </label>
@@ -48,6 +48,25 @@
     private bool ValidPeriod => start.HasValue && end.HasValue && end > start;
     private static string FormatLocal(DateTime value) =>
         value.ToString("ddd d MMM yyyy, HH:mm", CultureInfo.GetCultureInfo("es-MX"));
+    private const string MinuteFormat = "yyyy-MM-dd'T'HH:mm";
+    private static readonly string[] LocalInputFormats = [MinuteFormat, MinuteFormat + ":ss", MinuteFormat + ":ss.FFFFFFF"];
+    private static string? FormatInput(DateTime? value) => value?.ToString(MinuteFormat, CultureInfo.InvariantCulture);
+
+    private static DateTime? ReadMinute(ChangeEventArgs change) =>
+        DateTime.TryParseExact(change.Value as string, LocalInputFormats, CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var value) && value.Ticks % TimeSpan.TicksPerMinute == 0 ? value : null;
+
+    private Task ChangeStartAsync(ChangeEventArgs change)
+    {
+        start = ReadMinute(change);
+        return CheckPeriodAsync();
+    }
+
+    private Task ChangeEndAsync(ChangeEventArgs change)
+    {
+        end = ReadMinute(change);
+        return CheckPeriodAsync();
+    }
 
     public async Task OpenNewAsync(DateOnly weekStart, string trigger)
     {
