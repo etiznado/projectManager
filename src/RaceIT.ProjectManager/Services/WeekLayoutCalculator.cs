@@ -11,6 +11,24 @@ public sealed record WeekBarSegment(int DayIndex, decimal FromFraction, decimal 
 public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHours, IReadOnlyList<WeekDayInfo> Days, IReadOnlyList<WeekBlockInfo> Blocks)
 {
     public IReadOnlyDictionary<DateOnly, decimal> AbsenceHours { get; init; } = new Dictionary<DateOnly, decimal>();
+    internal IReadOnlySet<int>? AutomaticSlots { get; init; }
+
+    public IReadOnlyList<string> DistributionWarnings(int activityId, int? replacedBlockId, IReadOnlyDictionary<DateOnly, decimal> dailyHours)
+    {
+        var existing = Blocks.Where(b => b.ActivityId == activityId && b.ScheduledDate.HasValue)
+            .Select(b => new WeeklyPlanService.ActivityBlockSnapshot(b.BlockId, b.ScheduledDate, b.PlannedHours));
+        var desired = WeeklyPlanService.ProjectDatedBlocks(existing, dailyHours);
+        var retained = desired.Where(b => b.BlockId != 0).ToDictionary(b => b.BlockId);
+        var projection = Blocks.Where(b => b.BlockId != replacedBlockId &&
+            (b.ActivityId != activityId || !b.ScheduledDate.HasValue || retained.ContainsKey(b.BlockId)))
+            .Select(b => (b.BlockId, b.ActivityId, b.Title, b.ProjectName, retained.GetValueOrDefault(b.BlockId)?.PlannedHours ?? b.PlannedHours, b.ScheduledDate))
+            .ToList();
+        projection.AddRange(desired.Where(b => b.BlockId == 0).Select(b => (0, activityId, "", (string?)null, b.PlannedHours, b.ScheduledDate)));
+        var preview = WeekLayoutCalculator.CalculateScheduled(Days[0].Date, WeeklyCapacityHours,
+            Days.ToDictionary(d => d.DayOfWeek, d => d.WorkingHours), projection, AutomaticSlots) with { AbsenceHours = AbsenceHours };
+        return preview.Warnings;
+    }
+
     public decimal FreeHours => WeeklyCapacityHours - PlannedHours - AbsenceHours.Values.Sum();
 
     // Días con horas de jornada: cada uno recibe un carril de igual ancho en el timeline.
@@ -113,7 +131,7 @@ public static class WeekLayoutCalculator
             result.Add(new WeekBlockInfo(block.BlockId, block.ActivityId, block.Title, block.ProjectName, block.PlannedHours, start, end, block.ScheduledDate));
             if (block.ScheduledDate is null || automaticSlots?.Contains(block.BlockId) == true) cursor += block.PlannedHours;
         }
-        return new WeekLayout(weeklyCapacityHours, blocks.Sum(b => b.PlannedHours), days, result);
+        return new WeekLayout(weeklyCapacityHours, blocks.Sum(b => b.PlannedHours), days, result) { AutomaticSlots = automaticSlots };
     }
 
     // Carriles: solo los días con jornada mayor a cero, en orden cronológico.

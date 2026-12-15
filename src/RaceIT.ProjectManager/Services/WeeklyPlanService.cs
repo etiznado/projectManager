@@ -305,19 +305,33 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         if (otherHours + dailyHours.Values.Sum() > pending)
             throw new ArgumentException($"El plan de esta actividad no puede superar las horas pendientes ({pending:0.##} h).");
         var nextPosition = plan.Blocks.Select(x => x.Position).DefaultIfEmpty(0).Max();
-        foreach (var old in previous.Where(x => !dailyHours.ContainsKey(x.ScheduledDate!.Value))) db.PlanBlocks.Remove(old);
-        foreach (var (date, hoursPerDay) in dailyHours.OrderBy(pair => pair.Key))
+        var desired = ProjectDatedBlocks(previous.OrderBy(b => b.Position).ThenBy(b => b.Id)
+            .Select(b => new ActivityBlockSnapshot(b.Id, b.ScheduledDate, b.PlannedHours)), dailyHours);
+        var retained = desired.Where(b => b.BlockId != 0).ToDictionary(b => b.BlockId);
+        foreach (var block in previous)
         {
-            var sameDay = previous.Where(x => x.ScheduledDate == date).OrderBy(x => x.Position).ThenBy(x => x.Id).ToList();
-            if (sameDay.Count > 0 && sameDay.Sum(x => x.PlannedHours) == hoursPerDay) continue;
-            var block = sameDay.FirstOrDefault();
-            db.PlanBlocks.RemoveRange(sameDay.Skip(1));
-            if (block is null)
-                db.PlanBlocks.Add(new PlanBlock { WeeklyPlan = plan, ActivityId = activityId, ScheduledDate = date, PlannedHours = hoursPerDay, Position = ++nextPosition });
-            else block.PlannedHours = hoursPerDay;
+            if (retained.TryGetValue(block.Id, out var target)) block.PlannedHours = target.PlannedHours;
+            else db.PlanBlocks.Remove(block);
         }
+        foreach (var target in desired.Where(b => b.BlockId == 0))
+            db.PlanBlocks.Add(new PlanBlock { WeeklyPlan = plan, ActivityId = activityId, ScheduledDate = target.ScheduledDate,
+                PlannedHours = target.PlannedHours, Position = ++nextPosition });
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
+    }
+
+    internal static IReadOnlyList<ActivityBlockSnapshot> ProjectDatedBlocks(IEnumerable<ActivityBlockSnapshot> existing,
+        IReadOnlyDictionary<DateOnly, decimal> dailyHours)
+    {
+        var byDate = existing.ToLookup(b => b.ScheduledDate);
+        var result = new List<ActivityBlockSnapshot>();
+        foreach (var (date, hours) in dailyHours.OrderBy(pair => pair.Key))
+        {
+            var blocks = byDate[date];
+            if (blocks.Sum(b => b.PlannedHours) == hours) result.AddRange(blocks);
+            else result.Add(new ActivityBlockSnapshot(blocks.FirstOrDefault()?.BlockId ?? 0, date, hours));
+        }
+        return result;
     }
 
     public Task ReorderAsync(int planId, IReadOnlyList<int> orderedBlockIds) =>

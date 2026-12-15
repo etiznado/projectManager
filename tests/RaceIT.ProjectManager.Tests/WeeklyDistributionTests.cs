@@ -154,6 +154,24 @@ public sealed class WeeklyDistributionTests
         Assert.Equal(5m, layout.PlannedHours);
     }
 
+    [Fact]
+    public async Task Distribution_preview_matches_saved_overload_when_replacing_an_ordinary_block()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            db.Activities.Add(new Activity { Id = 3, PersonId = 1, Title = "Next", CurrentEstimateHours = 2 });
+            db.PlanBlocks.Add(new PlanBlock { WeeklyPlanId = 1, ActivityId = 3, Position = 2, PlannedHours = 2 });
+            await db.SaveChangesAsync();
+        }
+        var daily = new Dictionary<DateOnly, decimal> { [Monday] = 1m };
+        var before = (await f.Service.GetWeekAsync(Monday)).Layout;
+        var preview = before.DistributionWarnings(1, 1, daily);
+        await f.Service.SaveDistributionAsync(1, Monday, daily, new(1, null, 1m));
+        Assert.Contains(preview, w => w.Contains("exceso de jornada del día de 1 h"));
+        Assert.Equal((await f.Service.GetWeekAsync(Monday)).Layout.Warnings, preview);
+    }
+
     private sealed class Authentication : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(

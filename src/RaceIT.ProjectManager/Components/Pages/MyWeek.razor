@@ -153,15 +153,7 @@
                             }
                         </div>
                         <div class="schedule-track grouped-track">
-                            @if (dragged?.Origin == DragOrigin.CalendarBlock)
-                            {
-                                <div class="week-day-targets track-targets">
-                                    @foreach (var day in workingDays)
-                                    {
-                                        <div @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)" @ondrop:stopPropagation></div>
-                                    }
-                                </div>
-                            }
+                            @DayDropTargets
                             @for (var i = 1; i < workingDays.Count; i++)
                             {
                                 <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
@@ -206,6 +198,7 @@
                     <div class="schedule-row absence-row" @key="trigger">
                         <div class="schedule-context"><strong>@kind</strong><span class="muted">@Format(absence.RemainingHours) · @status</span></div>
                         <div class="schedule-track">
+                            @DayDropTargets
                             @for (var i = 1; i < workingDays.Count; i++)
                             {
                                 <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
@@ -228,6 +221,7 @@
                     }
                 </div>
                 <div class="schedule-track schedule-tail-track" @ondragenter="ClearDropTarget">
+                    @DayDropTargets
                     @for (var i = 1; i < workingDays.Count; i++)
                     {
                         <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
@@ -652,6 +646,18 @@ else if (!IsReadOnly && detail is not null)
         finally { savingDrop = false; EndDrag(); }
     }
 
+    private RenderFragment DayDropTargets => @<text>
+        @if (dragged?.Origin == DragOrigin.CalendarBlock)
+        {
+            <div class="week-day-targets track-targets">
+                @foreach (var day in workingDays)
+                {
+                    <div @ondragover:preventDefault @ondrop="() => DropOnDayAsync(day.Date)" @ondrop:stopPropagation></div>
+                }
+            </div>
+        }
+    </text>;
+
     private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count + (view?.Absences.Count ?? 0))) + " minmax(44px, 1fr);";
 
     private static string LaneTop(BlockVm block) => $"calc(5px + {Num(block.Lane + .5m)} * 2.4rem)";
@@ -1016,32 +1022,9 @@ else if (!IsReadOnly && detail is not null)
         distributionFeedback = null;
     }
 
-    private IReadOnlyList<string> DistributionWarnings
-    {
-        get
-        {
-            if (view is null || detail is null || !ValidDistributionDuration) return [];
-            var warnings = new List<string>();
-            foreach (var (date, input) in distributionDays)
-            {
-                var day = view.Layout.Days.Single(d => d.Date == date);
-                var others = view.Layout.Blocks.Where(b => b.BlockId != detailBlockId &&
-                    (b.ActivityId != detail.Activity.Id || b.ScheduledDate is null));
-                var used = others.Sum(b => b.ScheduledDate is null
-                    ? Math.Max(0m, Math.Min(b.EndOffset, day.CumulativeStart + day.WorkingHours) - Math.Max(b.StartOffset, day.CumulativeStart))
-                    : b.ScheduledDate == date ? b.PlannedHours : 0m);
-                used += view.Absences.Where(a => a.Date == date).Sum(a => a.RemainingHours);
-                if (used + input.Hours > day.WorkingHours)
-                    warnings.Add($"{date:ddd d}: exceso de jornada de {Format(used + input.Hours - day.WorkingHours)}.");
-            }
-            var replacedHours = view.Layout.Blocks.Where(b => b.BlockId == detailBlockId ||
-                (b.ActivityId == detail.Activity.Id && b.ScheduledDate is not null)).Sum(b => b.PlannedHours);
-            var extra = distributionDays.Values.Sum(input => input.Hours) - replacedHours;
-            if (extra > view.Layout.FreeHours)
-                warnings.Add($"Exceso de capacidad semanal de {Format(extra - view.Layout.FreeHours)}.");
-            return warnings;
-        }
-    }
+    private IReadOnlyList<string> DistributionWarnings => view is not null && detail is not null && ValidDistributionDuration
+        ? view.Layout.DistributionWarnings(detail.Activity.Id, detailBlockId, distributionDays.ToDictionary(p => p.Key, p => p.Value.Hours))
+        : [];
 
     private decimal DistributionLimit => Math.Max(0m, (detail?.RemainingHours ?? 0m) -
         blocks.Where(b => b.ActivityId == detail?.Activity.Id && b.ScheduledDate is null && b.BlockId != detailBlockId).Sum(b => b.Hours));
