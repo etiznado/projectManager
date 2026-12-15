@@ -34,7 +34,11 @@
             <DataAnnotationsValidator /><ValidationSummary />
             @if (ManualDays is not null)
             {
-                @if (ManualDays.Count > 1)
+                @if (ManualDays.Count == 0)
+                {
+                    <p role="status">El bloque o su día cambió. Vuelve a abrir el detalle.</p>
+                }
+                else if (ManualDays.Count > 1)
                 {
                     <label>Bloque y día planeado
                         <select @bind="manualDayIndex" disabled="@Blocked">

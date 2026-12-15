@@ -679,6 +679,8 @@ else if (!IsReadOnly && detail is not null)
             if (selectedId == activityId)
             {
                 selectedBlockId = null;
+                manualDays = null;
+                statusActions?.CloseManual();
                 detailBlockId = null;
                 showBlockHours = false;
                 distributionIsPreparation = true;
@@ -701,7 +703,7 @@ else if (!IsReadOnly && detail is not null)
             await Plan.RemoveBlockAsync(block.BlockId);
             if (selectedBlockId == block.BlockId) selectedBlockId = null;
             showBlockHours = false;
-            await RefreshAfterDetailAsync();
+            await RefreshAfterDetailAsync(planChanged: true);
         }
         catch (Exception ex) { error = ex.Message; }
         finally { removingDetailBlock = false; }
@@ -762,13 +764,13 @@ else if (!IsReadOnly && detail is not null)
         {
             selectedId = id;
             selectedBlockId = blockId;
-            manualDays = blockId is null ? null : view!.Layout.ManualWorkDays(id)
-                .Where(option => (wholeRow || option.BlockId == blockId) && (day == null || option.Date == day)).ToArray();
             distributionFeedback = null;
             statusActions?.CloseManual();
             showBlockHours = false;
             // Read the server before capturing the mode and revision for this modal session.
             await RefreshWeekAsync();
+            manualDays = blockId is null ? null : view!.Layout.ManualWorkDays(id)
+                .Where(option => (wholeRow || option.BlockId == blockId) && (day == null || option.Date == day)).ToArray();
             distributionIsPreparation = !blocks.Any(b => b.ActivityId == id);
             expectedPreparationRevision = preparations.TryGetValue(id, out var prepared) ? prepared.Revision : 0;
             await LoadDetailAsync(id);
@@ -900,7 +902,7 @@ else if (!IsReadOnly && detail is not null)
         {
             await Plan.SetBlockHoursAsync(blockId, blockHoursInput.Hours);
             showBlockHours = false;
-            await RefreshAfterDetailAsync();
+            await RefreshAfterDetailAsync(planChanged: true);
         }
         catch (Exception ex) { error = ex.Message; }
         finally { savingBlockHours = false; }
@@ -941,17 +943,23 @@ else if (!IsReadOnly && detail is not null)
                 expectedPreparationRevision = prepared.Revision;
             }
             else await Plan.SaveDistributionAsync(detail.Activity.Id, weekStart, distributionDates.ToArray(), distributionInput.Hours);
-            await RefreshAfterDetailAsync();
+            await RefreshAfterDetailAsync(planChanged: true);
             distributionFeedback = distributionIsPreparation ? "Preparación guardada. Arrastra la actividad a esta semana." : "Reparto guardado.";
         }
         catch (Exception ex) { error = ex.Message; }
         finally { savingDistribution = false; }
     }
 
-    private async Task RefreshAfterDetailAsync()
+    private async Task RefreshAfterDetailAsync(bool planChanged = false)
     {
         await RefreshWeekAsync();
-        if (selectedId is int id) await LoadDetailAsync(id);
+        if (selectedId is not int id) return;
+        if (planChanged && manualDays is not null)
+        {
+            statusActions?.CloseManual();
+            manualDays = view!.Layout.ManualWorkDays(id);
+        }
+        await LoadDetailAsync(id);
     }
 
     private async Task GenerateAsync()
