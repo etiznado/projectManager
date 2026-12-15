@@ -41,14 +41,16 @@
         <div><span>Disponibles</span><strong>@Format(view.Layout.WeeklyCapacityHours)</strong></div>
         <div class="metric-planned"><span>Planeadas</span><strong>@Format(view.Layout.PlannedHours)</strong></div>
         <div class="metric-unassigned"><span>Sin asignar</span><strong>@Format(view.Layout.FreeHours)</strong></div>
-        @if (!IsReadOnly)
-        {
-            <div class="metric-completed"><span>Completadas</span><strong>@Format(registeredTotal)</strong></div>
-        }
+        <div class="metric-completed"><span>Completadas</span><strong>@Format(view.RecordedHours.Completed)</strong></div>
     </div>
     @foreach (var warning in view.Layout.Warnings) { <p class="planning-warning" role="status">⚠ @warning</p> }
 }
 </div>
+
+@if (view?.RecordedHours.HasUndatedHours == true)
+{
+    <p class="muted">Hay horas registradas sin fecha fuera del total semanal.</p>
+}
 
 @if (view is not null)
 {
@@ -419,7 +421,6 @@ else if (!IsReadOnly && detail is not null)
     private bool showCreateActivity;
     private bool focusCreateActivityModal;
     private DateOnly weekStart;
-    private decimal registeredTotal;
     private List<Template> templates = [];
     private int templateId;
     private string raceName = "";
@@ -654,7 +655,6 @@ else if (!IsReadOnly && detail is not null)
             var plannedActivityIds = blocks.Select(b => b.ActivityId).ToHashSet();
             pool = allRows.Where(r => r.Activity.Status != ActivityStatus.Completed && !plannedActivityIds.Contains(r.Activity.Id)).ToList();
             poolGroups = PoolGrouping.Group(pool);
-            registeredTotal = allRows.Sum(r => r.RecordedHours);
             templates = await Templates.ListAsync();
         }
         catch (Exception ex) { error = ex.Message; }

@@ -10,8 +10,9 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
     {
         public IReadOnlyList<DateOnly> Dates => Enumerable.Range(0, 7).Where(day => (DaysMask & (1 << day)) != 0).Select(WeekStart.AddDays).ToArray();
     }
+    public sealed record RecordedWeekHours(decimal Completed, bool HasUndatedHours);
     public sealed record WeekView(int PlanId, WeekLayout Layout, IReadOnlyList<DistributionPreparation> Preparations,
-        IReadOnlyDictionary<int, ActivityStatus> ActivityStatuses);
+        IReadOnlyDictionary<int, ActivityStatus> ActivityStatuses, RecordedWeekHours RecordedHours);
     public sealed record ActivityBlockSnapshot(int BlockId, DateOnly? ScheduledDate, decimal PlannedHours);
 
     public sealed record PlannedBlockDetail(int BlockId, int ActivityId, string Title, string? Description,
@@ -38,11 +39,42 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         var layout = WeekLayoutCalculator.CalculateScheduled(weekStart, person.WeeklyCapacityHours, workdays, blocks);
         var statuses = (plan?.Blocks.AsEnumerable() ?? [])
             .GroupBy(block => block.ActivityId).ToDictionary(group => group.Key, group => group.First().Activity.Status);
-        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, [], statuses);
+        var hours = await ReadRecordedWeekHoursAsync(db, personId, weekStart);
+        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, [], statuses, hours);
         var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
             .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId && d.Activity.Status != ActivityStatus.Completed)
             .Select(d => new DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision)).ToListAsync();
-        return new WeekView(plan?.Id ?? 0, layout, preparations, statuses);
+        return new WeekView(plan?.Id ?? 0, layout, preparations, statuses, hours);
+    }
+
+    private static readonly TimeZoneInfo WeekTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+
+    private static DateTimeOffset LocalMidnight(DateOnly day) =>
+        TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), WeekTimeZone);
+
+    private static async Task<RecordedWeekHours> ReadRecordedWeekHoursAsync(
+        ProjectManagerDbContext db, int personId, DateOnly weekStart)
+    {
+        var from = LocalMidnight(weekStart);
+        var until = LocalMidnight(weekStart.AddDays(7));
+        var records = db.WorkRecords.Where(record => record.PersonId == personId && record.Hours > 0);
+        var hasUndatedHours = await records.AnyAsync(record => record.Start == null && record.End == null);
+        var sessions = await records
+            .Where(record => record.Kind == WorkRecordKind.Session && record.Start < until && record.End > from)
+            .Select(record => new { Start = record.Start!.Value, End = record.End!.Value, record.Hours })
+            .ToListAsync();
+        var completed = sessions.Sum(session =>
+            HoursThrough(until, session.Start, session.End, session.Hours)
+            - HoursThrough(from, session.Start, session.End, session.Hours));
+        return new RecordedWeekHours(completed, hasUndatedHours);
+    }
+
+    // Subtract cumulative rounded amounts so adjacent weeks retain every recorded hundredth.
+    private static decimal HoursThrough(DateTimeOffset boundary, DateTimeOffset start, DateTimeOffset end, decimal hours)
+    {
+        if (boundary <= start) return 0;
+        if (boundary >= end) return hours;
+        return decimal.Round(hours * (boundary - start).Ticks / (end - start).Ticks, 2);
     }
 
     public async Task<PlannedBlockDetail> GetPlannedBlockDetailAsync(DateOnly weekStart, int targetId, int blockId)

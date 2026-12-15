@@ -71,6 +71,72 @@ public sealed class DefaultWeekPreferenceTests
     }
 
     [Fact]
+    public async Task Completed_hours_follow_the_author_across_reassignment_and_exclude_undated_work()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var start = new DateTimeOffset(2026, 12, 8, 8, 0, 0, TimeSpan.FromHours(-7));
+        db.People.Add(new Person { Id = 5, Name = "Nueva responsable" });
+        (await db.Activities.FindAsync(2))!.PersonId = 5;
+        db.WorkRecords.AddRange(
+            new WorkRecord { PersonId = 2, ActivityId = 2, Start = start, End = start.AddHours(2), Hours = 2 },
+            new WorkRecord { PersonId = 5, ActivityId = 2, Start = start, End = start.AddHours(1), Hours = 1 },
+            new WorkRecord { PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Manual, Hours = 4 },
+            new WorkRecord { PersonId = 2, ActivityId = 3, Start = start.AddDays(7) });
+        await db.SaveChangesAsync();
+
+        var plan = fixture.Plan(1);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(2, true), (await plan.GetWeekAsync(Monday, 2)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(1, false), (await plan.GetWeekAsync(Monday, 5)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(0, true), (await plan.GetWeekAsync(Monday.AddDays(7), 2)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(2, true), (await fixture.Plan(2).GetWeekAsync(Monday)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(1, false), (await fixture.Plan(5).GetWeekAsync(Monday)).RecordedHours);
+    }
+
+    [Fact]
+    public async Task Own_and_foreign_views_show_uncapped_weekly_hours_and_flag_undated_manuals()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var first = new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.FromHours(-7));
+        var second = first.AddDays(7);
+        (await db.PlanBlocks.FindAsync(3))!.PlannedHours = 8;
+        db.WorkRecords.AddRange(
+            new WorkRecord { PersonId = 2, ActivityId = 2, Start = first, End = first.AddHours(5), Hours = 5 },
+            new WorkRecord { PersonId = 2, ActivityId = 3, Start = second, End = second.AddHours(1), Hours = 1 },
+            new WorkRecord { PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Manual, Hours = 4 });
+        await db.SaveChangesAsync();
+
+        foreach (var viewer in new[] { fixture.Plan(1), fixture.Plan(2) })
+        {
+            var week = await viewer.GetWeekAsync(Monday, 2);
+            Assert.Equal(2, week.Layout.PlannedHours);
+            Assert.Equal(new WeeklyPlanService.RecordedWeekHours(5, true), week.RecordedHours);
+            var nextWeek = await viewer.GetWeekAsync(Monday.AddDays(7), 2);
+            Assert.Equal(8, nextWeek.Layout.PlannedHours);
+            Assert.Equal(new WeeklyPlanService.RecordedWeekHours(1, true), nextWeek.RecordedHours);
+        }
+    }
+
+    [Fact]
+    public async Task Crossing_spring_clock_change_splits_persisted_hours_at_local_Monday_midnight()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var start = new DateTimeOffset(2026, 3, 8, 0, 0, 0, TimeSpan.FromHours(-7));
+        var midnight = new DateTimeOffset(2026, 3, 9, 0, 0, 0, TimeSpan.FromHours(-6));
+        db.WorkRecords.AddRange(
+            new WorkRecord { PersonId = 2, ActivityId = 4, Start = start, End = midnight.AddHours(1), Hours = 2.53m },
+            new WorkRecord { PersonId = 2, ActivityId = 4, Start = midnight, End = midnight.AddHours(1), Hours = 1 });
+        await db.SaveChangesAsync();
+
+        var plan = fixture.Plan(1);
+        var monday = new DateOnly(2026, 3, 2);
+        Assert.Equal(2.42m, (await plan.GetWeekAsync(monday, 2)).RecordedHours.Completed);
+        Assert.Equal(1.11m, (await plan.GetWeekAsync(monday.AddDays(7), 2)).RecordedHours.Completed);
+    }
+
+    [Fact]
     public async Task Role_is_revalidated_and_unavailable_targets_fall_back_without_writing()
     {
         await using var fixture = await Fixture.CreateAsync();

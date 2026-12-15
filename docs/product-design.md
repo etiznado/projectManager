@@ -63,6 +63,8 @@ Un administrador puede elegir su propia cuenta o consultar la planificación sem
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
 
+En la vista propia y al consultar otra cuenta, «Disponibles» muestra la capacidad semanal de la persona y «Planeadas» suma los bloques de la semana seleccionada. «Sin asignar» muestra la diferencia entre disponibles y planeadas. «Completadas» suma las horas registradas por esa persona en sesiones cerradas, incluso si superan las planeadas o la actividad cambió de responsable. La semana empieza el lunes a medianoche en Denver. Si una sesión cruza ese límite, sus horas se reparten en proporción al tiempo transcurrido en cada semana. Un aviso identifica el trabajo registrado sin fecha, que queda fuera de los totales semanales.
+
 ### Pool de actividades disponibles
 
 - Incluye actividades de proyectos, sueltas y generadas por plantillas.
