@@ -1,11 +1,15 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using RaceIT.ProjectManager.Components.Forms;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
@@ -207,10 +211,89 @@ public sealed class DefaultWeekPreferenceTests
         Assert.Equal(2, await db.WorkRecords.CountAsync());
     }
 
-    private sealed class ManualClock : TimeProvider
+    [Theory]
+    [InlineData("Iniciar", false)]
+    [InlineData("Reanudar", false)]
+    [InlineData("Pausar", false)]
+    [InlineData("Iniciar", true)]
+    [InlineData("Reanudar", true)]
+    [InlineData("Pausar", true)]
+    public async Task Week_timer_validates_the_deadline_before_any_write(string action, bool closed)
     {
-        public DateTimeOffset Now { get; set; }
-        public override DateTimeOffset GetUtcNow() => Now;
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var sunday = new DateTimeOffset(2026, 12, 13, 23, 59, 0, TimeSpan.FromHours(-7));
+        var clock = new ManualClock { Now = closed ? sunday.AddMinutes(1) : sunday };
+        var timer = fixture.Timer(2, clock);
+        var target = (await db.Activities.FindAsync(4))!; // Activity in the pool, with no plan block.
+        var initialStatus = action == "Iniciar" ? ActivityStatus.Pending : ActivityStatus.InProgress;
+        target.Status = initialStatus;
+        var originalStart = sunday.AddHours(-2);
+        var running = new WorkRecord { ActivityId = action == "Pausar" ? 4 : 2, PersonId = 2, Start = originalStart };
+        db.WorkRecords.Add(running);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Task Act() => action == "Pausar" ? timer.PauseWeekSessionAsync(4, Monday) : timer.StartWeekSessionAsync(4, Monday);
+        if (closed)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(Act);
+            Assert.Equal("Semana cerrada. Ya no puedes registrar horas en esta semana.", error.Message);
+            var kept = Assert.Single(await db.WorkRecords.ToListAsync());
+            Assert.Equal((originalStart, null, 0m), (kept.Start, kept.End, kept.Hours));
+            Assert.Equal(initialStatus, (await db.Activities.FindAsync(4))!.Status);
+        }
+        else
+        {
+            await Act();
+            var saved = (await db.WorkRecords.FindAsync(running.Id))!;
+            Assert.Equal((originalStart, sunday, 2m), (saved.Start, saved.End, saved.Hours));
+            Assert.Equal(ActivityStatus.InProgress, (await db.Activities.FindAsync(4))!.Status);
+            var open = await db.WorkRecords.Where(record => record.End == null).ToListAsync();
+            if (action == "Pausar") Assert.Empty(open);
+            else Assert.Equal((4, sunday), (Assert.Single(open).ActivityId, open[0].Start));
+        }
+    }
+
+    [Fact]
+    public async Task Week_timer_rejects_an_admin_acting_on_another_person_even_in_an_open_week()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var timer = fixture.Timer(1, new ManualClock());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => timer.StartWeekSessionAsync(2, Monday));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => timer.PauseWeekSessionAsync(2, Monday));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Empty(await db.WorkRecords.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(ActivityStatus.Pending, false, "Iniciar")]
+    [InlineData(ActivityStatus.InProgress, false, "Reanudar")]
+    [InlineData(ActivityStatus.InProgress, true, "Pausar")]
+    public async Task Open_detail_disables_only_its_week_timer_as_the_clock_crosses_midnight(
+        ActivityStatus status, bool running, string action)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var clock = new ManualClock { Now = new DateTimeOffset(2026, 12, 13, 23, 59, 0, TimeSpan.FromHours(-7)) };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddSingleton(fixture.Timer(2, clock));
+        services.AddSingleton(fixture.Plan(2, clock));
+        services.AddSingleton(new ActivityService(fixture.Factory, new WorkAccess(new Authentication(2), fixture.Factory)));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var detail = new WorkRecordService.ActivityDetail(new Activity { Id = 4, Status = status }, [],
+            running ? new WorkRecord() : null, 0);
+        var component = await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<WorkStatusActions>(
+            ParameterView.FromDictionary(new Dictionary<string, object?> { ["Detail"] = detail, ["WeekStart"] = Monday })));
+        var before = await renderer.Dispatcher.InvokeAsync(component.ToHtmlString);
+        Assert.Contains($"<button type=\"button\">{action}</button>", before);
+        await renderer.Dispatcher.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(1)));
+        var after = await renderer.Dispatcher.InvokeAsync(component.ToHtmlString);
+        Assert.Contains($"<button type=\"button\" disabled>{action}</button>", after);
+        Assert.Contains("Semana cerrada. Ya no puedes registrar horas en esta semana.", after);
+        Assert.Contains("<button type=\"button\" class=\"secondary\">Completar</button>", after);
+        Assert.Equal(0, clock.ActiveTimers);
     }
 
     [Fact]
@@ -314,6 +397,7 @@ public sealed class DefaultWeekPreferenceTests
             provider.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
 
         public WeeklyPlanService Plan(int id, TimeProvider? clock = null) => new(Factory, new WorkAccess(new Authentication(id), Factory), clock: clock);
+        public WorkRecordService Timer(int id, TimeProvider clock) => new(Factory, new WorkAccess(new Authentication(id), Factory), clock);
         public UserPreferencesService Preferences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
 
         public static async Task<Fixture> CreateAsync()

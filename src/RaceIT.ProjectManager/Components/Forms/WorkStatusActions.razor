@@ -1,22 +1,25 @@
 @inject WorkRecordService Time
 @inject ActivityService Activities
 @inject WeeklyPlanService Plan
+@inject TimeProvider Clock
+@implements IDisposable
 
 @if (Detail.Activity.Status != ActivityStatus.Completed)
 {
-    @if (error is not null) { <p role="alert">@error</p> }
+    @if (WeekClosed) { <p role="status">@WeekCalendar.ClosedMessage</p> }
+    @if (error is not null && !(WeekClosed && error == WeekCalendar.ClosedMessage)) { <p role="alert">@error</p> }
     <div class="form-actions work-status-buttons">
         @if (Detail.Activity.Status == ActivityStatus.Pending)
         {
-            <button type="button" disabled="@Blocked" @onclick="StartAsync">Iniciar</button>
+            <button type="button" disabled="@(Blocked || WeekClosed)" @onclick="StartAsync">Iniciar</button>
         }
         else if (Detail.OpenSession is not null)
         {
-            <button type="button" disabled="@Blocked" @onclick="PauseAsync">Pausar</button>
+            <button type="button" disabled="@(Blocked || WeekClosed)" @onclick="PauseAsync">Pausar</button>
         }
         else
         {
-            <button type="button" disabled="@Blocked" @onclick="StartAsync">Reanudar</button>
+            <button type="button" disabled="@(Blocked || WeekClosed)" @onclick="StartAsync">Reanudar</button>
         }
         @if (ShowAdditionalActions)
         {
@@ -59,10 +62,6 @@
                 {
                     <p>El tiempo se guardará sin fecha y quedará fuera del total semanal.</p>
                 }
-                @if (DeadlinePassed)
-                {
-                    <p role="status">@WeeklyPlanService.ManualWeekClosedMessage</p>
-                }
             }
             <label>Horas<InputNumber @bind-Value="manualInput.Hours" ParsingErrorMessage="Captura un número válido." step="0.25" disabled="@Blocked" /></label>
             <label>Nota (opcional)<InputText @bind-Value="manualInput.Note" disabled="@Blocked" /></label>
@@ -77,11 +76,48 @@
     [Parameter] public EventCallback<int?> OnChanged { get; set; }
     [Parameter] public Func<bool>? OtherWriteInProgress { get; set; }
     [Parameter] public IReadOnlyList<PlannedWorkDay>? ManualDays { get; set; }
-    [Parameter] public DateOnly WeekStart { get; set; }
+    [Parameter] public DateOnly? WeekStart { get; set; }
     private int manualDayIndex = -1;
     private PlannedWorkDay? SelectedDay => ManualDays?.Count == 1 ? ManualDays[0]
         : manualDayIndex >= 0 && manualDayIndex < ManualDays?.Count ? ManualDays[manualDayIndex] : null;
-    private bool DeadlinePassed => SelectedDay?.Date != null && Plan.ManualWeekClosed(WeekStart);
+    private bool WeekClosed => WeekStart is DateOnly week && Clock.GetUtcNow() >= WeekCalendar.ClosesAt(week);
+    private bool DeadlinePassed => SelectedDay?.Date != null && WeekClosed;
+    private DateOnly? observedWeek;
+    private CancellationTokenSource? closeNotice;
+
+    protected override void OnParametersSet()
+    {
+        if (WeekStart == observedWeek) return;
+        Dispose();
+        observedWeek = WeekStart;
+        if (WeekStart is not DateOnly week || WeekClosed) return;
+        closeNotice = new();
+        _ = RefreshAtCloseAsync(WeekCalendar.ClosesAt(week), closeNotice.Token);
+    }
+
+    private async Task RefreshAtCloseAsync(DateTimeOffset closesAt, CancellationToken token)
+    {
+        try
+        {
+            // A single timer cannot wait longer than approximately 49 days.
+            var remaining = closesAt - Clock.GetUtcNow();
+            while (remaining > TimeSpan.Zero)
+            {
+                var delay = remaining > TimeSpan.FromDays(48) ? TimeSpan.FromDays(48) : remaining;
+                await Task.Delay(delay < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : delay, Clock, token);
+                remaining = closesAt - Clock.GetUtcNow();
+            }
+            if (!token.IsCancellationRequested) await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        closeNotice?.Cancel();
+        closeNotice?.Dispose();
+        closeNotice = null;
+    }
     private static string DayLabel(PlannedWorkDay day) =>
         day.Date?.ToString("dddd d MMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("es-MX")) ?? "Sin día planeado";
 
@@ -98,8 +134,10 @@
         error = null;
     }
 
-    private Task StartAsync() => RunAsync(() => Time.StartSessionAsync(Detail.Activity.Id));
-    private Task PauseAsync() => RunAsync(() => Time.PauseSessionAsync(Detail.Activity.Id));
+    private Task StartAsync() => RunAsync(() => WeekStart is DateOnly week
+        ? Time.StartWeekSessionAsync(Detail.Activity.Id, week) : Time.StartSessionAsync(Detail.Activity.Id));
+    private Task PauseAsync() => RunAsync(() => WeekStart is DateOnly week
+        ? Time.PauseWeekSessionAsync(Detail.Activity.Id, week) : Time.PauseSessionAsync(Detail.Activity.Id));
     private Task CompleteAsync() => RunAsync(() => Time.CompleteAsync(Detail.Activity.Id));
 
     private Task RecordManualAsync() => RunAsync(async () =>
@@ -107,7 +145,7 @@
         if (ManualDays is null)
             await Time.RecordManualAsync(Detail.Activity.Id, manualInput.Hours, manualInput.Note);
         else
-            await Plan.RecordBlockTimeAsync(Detail.Activity.Id, WeekStart,
+            await Plan.RecordBlockTimeAsync(Detail.Activity.Id, WeekStart!.Value,
                 SelectedDay ?? throw new ArgumentException("Elige un bloque y día."), manualInput.Hours, manualInput.Note);
         CloseManual();
     });

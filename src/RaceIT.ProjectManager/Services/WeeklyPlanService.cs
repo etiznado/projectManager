@@ -56,16 +56,11 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         return (plan, layout);
     }
 
-    private static readonly TimeZoneInfo WeekTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
-
-    private static DateTimeOffset LocalMidnight(DateOnly day) =>
-        TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), WeekTimeZone);
-
     private static async Task<RecordedWeekHours> ReadRecordedWeekHoursAsync(
         ProjectManagerDbContext db, int personId, DateOnly weekStart)
     {
-        var from = LocalMidnight(weekStart);
-        var until = LocalMidnight(weekStart.AddDays(7));
+        var from = WeekCalendar.Midnight(weekStart);
+        var until = WeekCalendar.ClosesAt(weekStart);
         var records = db.WorkRecords.Where(record => record.PersonId == personId && record.Hours > 0);
         var hasUndatedHours = await records.AnyAsync(record => record.ManualWorkDate == null && record.Start == null && record.End == null);
         var nextWeek = weekStart.AddDays(7);
@@ -82,9 +77,7 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
     }
 
     public bool ManualWeekClosed(DateOnly weekStart) =>
-        (clock ?? TimeProvider.System).GetUtcNow() >= LocalMidnight(weekStart.AddDays(7));
-
-    public const string ManualWeekClosedMessage = "Semana cerrada. Ya no puedes registrar horas en esta semana.";
+        (clock ?? TimeProvider.System).GetUtcNow() >= WeekCalendar.ClosesAt(weekStart);
 
     public async Task RecordBlockTimeAsync(int activityId, DateOnly weekStart, PlannedWorkDay choice, decimal hours, string? note)
     {
@@ -100,7 +93,7 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         if (!layout.ManualWorkDays(activityId).Contains(choice))
             throw new InvalidOperationException("El bloque o su día cambió. Vuelve a abrir el detalle.");
         if (choice.Date.HasValue && ManualWeekClosed(weekStart))
-            throw new InvalidOperationException(ManualWeekClosedMessage);
+            throw new InvalidOperationException(WeekCalendar.ClosedMessage);
         db.WorkRecords.Add(new WorkRecord
         {
             PersonId = personId, ActivityId = activityId, Kind = WorkRecordKind.Manual, Hours = hours,
