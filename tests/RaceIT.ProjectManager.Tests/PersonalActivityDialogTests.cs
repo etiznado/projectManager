@@ -51,6 +51,33 @@ public sealed class PersonalActivityDialogTests
         Assert.Equal(monday.ToDateTime(new TimeOnly(11, 0)), saved.End);
     }
 
+    [Fact]
+    public async Task Submitting_immediately_after_typing_persists_the_latest_title_and_description()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var provider = new ServiceCollection().AddLogging().AddSingleton(fixture.Personal(2))
+            .AddSingleton<IJSRuntime, StaticJs>().BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        var monday = DefaultWeekPreferenceTests.Monday;
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var dialog = renderer.CreateDialog();
+            var page = renderer.BeginRenderingComponent(dialog,
+                ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(dialog.IsOwner)] = true }));
+            await dialog.OpenNewAsync(monday, "week-new-personal");
+            await renderer.TypeAsync(dialog, "input", "Cita QA");
+            await renderer.TypeAsync(dialog, "textarea", "Detalle");
+            await renderer.TypeAsync(dialog, "textarea", "Detalle privado QA");
+            await renderer.SubmitAsync(dialog);
+
+            var saved = Assert.Single((await fixture.Plan(2).GetWeekAsync(monday)).PersonalActivities);
+            Assert.Equal("Cita QA", saved.Title);
+            Assert.Equal("Detalle privado QA", saved.Description);
+            dialog.OpenDetail(saved, "week-personal");
+            Assert.Contains("Detalle privado QA", page.ToHtmlString());
+        });
+    }
+
     // Dispatch the actual Razor handlers on the rendered controls, including the form's submit event.
 #pragma warning disable BL0006
     private sealed class DialogRenderer(IServiceProvider services)
@@ -64,7 +91,10 @@ public sealed class PersonalActivityDialogTests
         public Task SubmitAsync(PersonalActivityDialog dialog) =>
             DispatchEventAsync(Events(dialog, "onsubmit", null).Single(), null, EventArgs.Empty);
 
-        private IEnumerable<ulong> Events(PersonalActivityDialog dialog, string eventName, string? inputType)
+        public Task TypeAsync(PersonalActivityDialog dialog, string element, string value) =>
+            DispatchEventAsync(Events(dialog, "oninput", null, element).Single(), null, new ChangeEventArgs { Value = value });
+
+        private IEnumerable<ulong> Events(PersonalActivityDialog dialog, string eventName, string? inputType, string? element = null)
         {
             var root = GetCurrentRenderTreeFrames(GetComponentState(dialog).ComponentId);
             var modal = root.Array.Take(root.Count).Single(f => f.FrameType == RenderTreeFrameType.Component && f.Component is WorkDialog);
@@ -72,6 +102,7 @@ public sealed class PersonalActivityDialogTests
             for (var i = 0; i < tree.Count; i++)
             {
                 if (tree.Array[i].FrameType != RenderTreeFrameType.Element) continue;
+                if (element is not null && tree.Array[i].ElementName != element) continue;
                 var attributes = tree.Array.Skip(i + 1).TakeWhile(f => f.FrameType == RenderTreeFrameType.Attribute);
                 if (inputType is not null && !attributes.Any(a => a.AttributeName == "type" && Equals(a.AttributeValue, inputType))) continue;
                 foreach (var attribute in attributes.Where(a => a.AttributeName == eventName))

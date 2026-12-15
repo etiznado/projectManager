@@ -7,13 +7,13 @@
     @if (item is null)
     {
         <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
-            <label>Título <input @bind="title" maxlength="@PersonalActivity.MaxTitleLength" disabled="@saving" /></label>
+            <label>Título <input @bind="title" @bind:event="oninput" maxlength="@PersonalActivity.MaxTitleLength" disabled="@saving" /></label>
             <label>Inicio <input type="datetime-local" step="60" required
                 value="@FormatInput(start)" @onchange="ChangeStartAsync" disabled="@saving" /></label>
             <label>Fin <input type="datetime-local" step="60" required
                 value="@FormatInput(end)" @onchange="ChangeEndAsync" disabled="@saving" /></label>
             <label>Descripción (opcional)
-                <textarea rows="3" maxlength="@PersonalActivity.MaxDescriptionLength" @bind="description" disabled="@saving"></textarea>
+                <textarea rows="3" maxlength="@PersonalActivity.MaxDescriptionLength" @bind="description" @bind:event="oninput" disabled="@saving"></textarea>
             </label>
             @if (error is not null) { <p role="alert">@error</p> }
             @if (hasOverlap) { <p class="overlap-warning" role="status">El horario se empalma con otra actividad. Puedes guardar.</p> }
