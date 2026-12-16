@@ -1113,6 +1113,11 @@ namespace RaceIT.ProjectManager.Migrations
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
 
+                    b.Property<Guid>("RequestGroupId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("NEWID()");
+
                     b.Property<DateTime>("RequestedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -1132,8 +1137,10 @@ namespace RaceIT.ProjectManager.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PersonId", "Date")
-                        .IsUnique()
                         .HasFilter("[Status] IN (0, 1)");
+
+                    b.HasIndex("RequestGroupId", "Date")
+                        .IsUnique();
 
                     b.ToTable("WeekAbsences");
                 });

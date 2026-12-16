@@ -218,7 +218,7 @@ En su propia semana, la persona puede reservar un periodo con fecha y hora de in
 
 Si el periodo coincide total o parcialmente con otra actividad que tiene horario registrado, el formulario avisa y permite guardar. Ambas actividades conservan sus horarios. Un periodo que empieza justo cuando termina el otro queda libre de ese empalme. Las actividades planificadas únicamente por día y duración carecen de una hora exacta para esta comparación.
 
-Registrar una actividad personal conserva los totales de Planeadas, Trabajadas y Completadas y los tres saldos de días libres.
+Desde el detalle, el titular puede cambiar el título o quitar la actividad personal del calendario. Crear, renombrar y quitar una actividad personal conserva los totales de Planeadas, Trabajadas y Completadas y los tres saldos de días libres.
 
 ## Saldo de días libres
 
@@ -226,13 +226,15 @@ En **Administración → Personas → Días libres**, el administrador consulta 
 
 En **Registrar movimiento**, se elige entre días a favor y días usados. Al abonar Días pendientes, se puede indicar que se trabajó una carrera y capturar su edición y una fecha de trabajo en sábado o domingo. El sistema agrega 1.5 días una vez por persona y edición, aunque la persona haya trabajado los dos días. El historial conserva la referencia y la fecha de trabajo.
 
+Desde el menú de su nombre, **Mis días libres** permite a cada persona consultar sus tres saldos y su propia bitácora. Los movimientos vinculados a una ausencia muestran la fecha de registro y, por separado, las fechas y horas solicitadas originalmente. «A favor» y «Devolución» aparecen en verde con signo positivo. «Usados» aparece en ámbar con signo negativo.
+
 ### Solicitar ausencias desde Mi semana
 
-En la semana elegida, «Solicitar ausencia» abre un formulario para indicar el tipo, la fecha y las horas. Vacaciones, Enfermedad y Descanso compensatorio admiten horas enteras positivas y usan el saldo correspondiente de Días libres. Permiso (sin goce de sueldo) admite fracciones de hora. Al solicitar se comprueban la disponibilidad de saldo aplicable y el empalme con otra ausencia de la persona en esa fecha.
+Desde «Solicitar ausencia» se elige un tipo y una o más fechas, incluso de semanas diferentes. Cada fecha propone la jornada programada de la persona y permite editar las horas. Las solicitudes nuevas admiten horas enteras positivas. Vacaciones, Enfermedad y Descanso compensatorio usan sus saldos respectivos.
 
-El selector ofrece las fechas de esa semana en las que la persona tiene horas de jornada programadas, incluidos los domingos que cumplan esa condición. Propone hoy cuando está entre esas fechas o el primer día disponible. Si la semana carece de jornadas, el formulario lo explica. Para los cuatro tipos, el servidor vuelve a comprobar la jornada al recibir la solicitud. Una devolución sigue disponible aunque la jornada del bloque aprobado haya cambiado a cero.
+El selector ofrece los días con jornada positiva, incluidos los domingos que cumplan esa condición. Las ausencias de distintos tipos pueden compartir una fecha cuando la suma de sus horas cabe en la jornada. El servidor comprueba la capacidad de cada día y el saldo exigido por la solicitud completa al recibirla y al aprobarla.
 
-La solicitud aparece como barra con borde punteado y reduce las horas disponibles de la semana. La persona puede retirarla mientras esté pendiente. El administrador selecciona la semana de la persona y abre la barra para aprobar o rechazar. Al aprobar se comprueban de nuevo las condiciones, se registra el uso de saldo aplicable una sola vez y la barra pasa a borde sólido. El rechazo o la retirada libera las horas reservadas.
+Cada fecha elegida aparece como un bloque pendiente con borde punteado y reserva sus horas en la semana correspondiente. El titular puede retirar la solicitud pendiente. El administrador puede abrir cualquiera de sus bloques, consultar el desglose por fecha y aprobar o rechazar el conjunto en una sola acción. La aprobación registra el uso de saldo aplicable a cada fecha y las barras pasan a borde sólido. El rechazo o la retirada libera las horas reservadas.
 
 El descuento usa la jornada programada de la persona en la fecha de la ausencia. Una hora sobre una jornada ordinaria de ocho horas consume 0.125 días. Un sábado con jornada de cinco horas completa consume medio día y ocupa cinco horas en la semana. Las devoluciones usan la equivalencia original aunque después cambie la jornada.
 

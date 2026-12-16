@@ -31,6 +31,17 @@
                 <dt>Descripción</dt><dd class="work-description">@item.Description</dd>
             }
         </dl>
+        @if (IsOwner)
+        {
+            <form @onsubmit="RenameAsync" @onsubmit:preventDefault>
+                <label>Título <input @bind="title" @bind:event="oninput" maxlength="@PersonalActivity.MaxTitleLength" disabled="@saving" /></label>
+                @if (error is not null) { <p role="alert">@error</p> }
+                <div class="form-actions">
+                    <button type="submit" disabled="@(saving || string.IsNullOrWhiteSpace(title) || title.Trim() == item.Title)">Guardar nombre</button>
+                    <button type="button" class="secondary" disabled="@saving" @onclick="RemoveAsync">Quitar actividad personal</button>
+                </div>
+            </form>
+        }
     }
 </WorkDialog>
 
@@ -89,6 +100,7 @@
     {
         if (IsOpen) return;
         item = activity;
+        title = activity.Title;
         triggerId = trigger;
         error = null;
         IsOpen = true;
@@ -136,6 +148,24 @@
         finally { saving = false; }
         IsOpen = false;
         await OnSaved.InvokeAsync(overlapAtSave);
+    }
+
+    private Task RenameAsync() => ChangeItemAsync(id => PersonalActivities.RenameAsync(id, title));
+    private Task RemoveAsync() => ChangeItemAsync(PersonalActivities.RemoveAsync);
+
+    private async Task ChangeItemAsync(Func<int, Task> operation)
+    {
+        if (!IsOpen || !IsOwner || saving || item is null) return;
+        saving = true;
+        error = null;
+        try
+        {
+            await operation(item.Id);
+            await OnClose.InvokeAsync();
+            IsOpen = false;
+        }
+        catch (Exception ex) { error = ErrorMessage(ex, "No se pudo actualizar la actividad personal. Vuelve a intentarlo."); return; }
+        finally { saving = false; }
     }
 
     private string ErrorMessage(Exception exception, string fallback)

@@ -15,15 +15,18 @@ internal readonly record struct LeaveDayFraction(BigInteger Numerator, BigIntege
             var amount = movement.FractionDenominator is long denominator
                 ? new LeaveDayFraction(movement.FractionNumerator!.Value, denominator)
                 : new LeaveDayFraction((long)(movement.Days * 100m), 100);
-            var n = balance.Numerator * amount.Denominator + sign * amount.Numerator * balance.Denominator;
-            var d = balance.Denominator * amount.Denominator;
-            var gcd = BigInteger.GreatestCommonDivisor(n, d);
-            balance = new(n / gcd, d / gcd);
+            balance = balance.Add(sign * amount.Numerator, amount.Denominator);
         }
         return balance;
     }
 
-    internal bool Covers(long n, long d) => Numerator * d >= n * Denominator;
+    internal LeaveDayFraction Add(BigInteger numerator, BigInteger denominator)
+    {
+        var n = Numerator * denominator + numerator * Denominator;
+        var d = Denominator * denominator;
+        var gcd = BigInteger.GreatestCommonDivisor(n, d);
+        return new(n / gcd, d / gcd);
+    }
 
     internal string Format()
     {

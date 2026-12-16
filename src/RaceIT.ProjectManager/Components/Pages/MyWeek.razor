@@ -36,7 +36,7 @@
     <button id="week-this-week" class="secondary" disabled="@ContextBusy" @onclick="ThisWeek">Esta semana</button>
     @if (CanEditWeek)
     {
-        <button id="week-request-absence" disabled="@ContextBusy" @onclick="OpenAbsenceRequest">Solicitar ausencia</button>
+        <button id="week-request-absence" class="secondary" disabled="@ContextBusy" @onclick="OpenAbsenceRequestAsync">Solicitar ausencia</button>
         <button class="secondary" id="week-new-personal" disabled="@ContextBusy" @onclick="OpenPersonalActivityAsync">Actividad personal</button>
     }
 </div>
@@ -235,7 +235,7 @@
                             <button id="@trigger" type="button" class="absence-bar @absence.Type.ToString().ToLowerInvariant() @(absence.Status == AbsenceStatus.Pending ? "pending" : "")"
                                     style="left:@Pct(dayIndex, workingDays.Count)%;width:@Pct(1, workingDays.Count)%;--absence-duration:@Pct(dayFraction, 1)%"
                                     title="@($"{kind} · {Format(absence.RemainingHours)} · {status}")" disabled="@ContextBusy"
-                                    @onclick="() => absenceDialog?.Open(absence, trigger)">
+                                    @onclick="() => OpenAbsenceAsync(absence, trigger)">
                                 <span aria-hidden="true">@AbsenceIcon(absence.Type)</span><span class="absence-name">@kind</span>
                                 @if (absence.PendingReturn is not null) { <span class="return-mark" aria-label="Devolución pendiente">↶</span> }
                             </button>
@@ -272,7 +272,7 @@
 }
 
 </div>
-<WeekAbsenceDialog @ref="absenceDialog" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)" OnClose="RefreshWeekAsync" />
+<WeekAbsenceDialog @ref="absenceDialog" WeekStart="weekStart" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)" OnClose="RefreshWeekAsync" />
 <PersonalActivityDialog @ref="personalDialog" IsOwner="@(!IsReadOnly)" OnClose="RefreshWeekAsync" OnSaved="OnPersonalSavedAsync" />
 @if (!IsReadOnly && view is not null)
 {
@@ -488,7 +488,9 @@ else if (!IsReadOnly && detail is not null)
 
     private void OpenPersonalDetail(PersonalCalendarItem item, string trigger, long contextVersion)
     {
-        if (!ContextBusy && contextVersion == weekContextVersion) personalDialog?.OpenDetail(item, trigger);
+        if (ContextBusy || contextVersion != weekContextVersion) return;
+        personalFeedback = null;
+        personalDialog?.OpenDetail(item, trigger);
     }
 
     private async Task OnPersonalSavedAsync(bool hadOverlap)
@@ -499,7 +501,9 @@ else if (!IsReadOnly && detail is not null)
         await RefreshWeekAsync();
     }
     private readonly CancellationTokenSource dayRefresh = new();
-    private void OpenAbsenceRequest() => absenceDialog?.Open(null, "week-request-absence");
+    private Task OpenAbsenceRequestAsync() => CanEditWeek ? OpenAbsenceAsync(null, "week-request-absence") : Task.CompletedTask;
+    private Task OpenAbsenceAsync(WeekAbsence? entry, string trigger) =>
+        !ContextBusy && absenceDialog is not null ? absenceDialog.OpenAsync(entry, trigger) : Task.CompletedTask;
     private static string AbsenceIcon(AbsenceType kind) => kind switch
     {
         AbsenceType.Sick => "🌡", AbsenceType.Vacation => "☀", AbsenceType.Compensatory => "◷", AbsenceType.Unpaid => "🗓", _ => ""

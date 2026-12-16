@@ -52,9 +52,10 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
             {
                 var assigned = Blocks.Where(b => b.ScheduledDate == day.Date).Sum(b => b.PlannedHours) + AbsenceHours.GetValueOrDefault(day.Date);
                 if (assigned == 0) continue;
-                if (day.WorkingHours == 0) warnings.Add($"{day.Date:ddd d}: día sin jornada (exceso de {assigned:0.##} h).");
+                var date = day.Date.ToString("dddd d", System.Globalization.CultureInfo.GetCultureInfo("es-MX"));
+                if (day.WorkingHours == 0) warnings.Add($"{date}: día sin jornada (exceso de {assigned:0.##} h).");
                 else if (assigned + ConsecutiveHours(day) > day.WorkingHours)
-                    warnings.Add($"{day.Date:ddd d}: exceso de jornada del día de {assigned + ConsecutiveHours(day) - day.WorkingHours:0.##} h ({assigned + ConsecutiveHours(day):0.##} h / {day.WorkingHours:0.##} h).");
+                    warnings.Add($"{date}: exceso de jornada del día de {assigned + ConsecutiveHours(day) - day.WorkingHours:0.##} h ({assigned + ConsecutiveHours(day):0.##} h / {day.WorkingHours:0.##} h).");
             }
             if (FreeHours < 0) warnings.Add($"Exceso de capacidad semanal de {-FreeHours:0.##} h.");
             return warnings;

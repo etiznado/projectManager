@@ -93,7 +93,9 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         {
             absence.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);
             absence.HasMany(x => x.Returns).WithOne().HasForeignKey(x => x.WeekAbsenceId);
-            absence.HasIndex(x => new { x.PersonId, x.Date }).IsUnique().HasFilter("[Status] IN (0, 1)");
+            absence.Property(x => x.RequestGroupId).HasDefaultValueSql("NEWID()");
+            absence.HasIndex(x => new { x.RequestGroupId, x.Date }).IsUnique();
+            absence.HasIndex(x => new { x.PersonId, x.Date }).HasFilter("[Status] IN (0, 1)");
             absence.Property(x => x.Status).IsConcurrencyToken();
             absence.Property(x => x.RemainingHours).IsConcurrencyToken();
         });

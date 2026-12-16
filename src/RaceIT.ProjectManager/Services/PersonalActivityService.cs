@@ -43,6 +43,29 @@ public sealed class PersonalActivityService(IDbContextFactory<ProjectManagerDbCo
         return overlap;
     }
 
+    public Task RenameAsync(int id, string? title)
+    {
+        var name = title?.Trim();
+        if (string.IsNullOrEmpty(name) || name.Length > PersonalActivity.MaxTitleLength)
+            throw new ArgumentException($"Escribe un título de entre 1 y {PersonalActivity.MaxTitleLength} caracteres.");
+        return ChangeOwnAsync(id, name);
+    }
+
+    public Task RemoveAsync(int id) => ChangeOwnAsync(id, null);
+
+    private async Task ChangeOwnAsync(int id, string? newTitle)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var owner = await RequireOwnerAsync(db);
+        var ownItem = db.PersonalActivities.Where(p => p.Id == id && p.PersonId == owner);
+        var affected = newTitle is null
+            ? await ownItem.ExecuteDeleteAsync()
+            : await ownItem.ExecuteUpdateAsync(set => set.SetProperty(p => p.Title, newTitle));
+        if (affected == 0) throw new UnauthorizedAccessException("La actividad personal no está disponible.");
+        await tx.CommitAsync();
+    }
+
     private async Task<int> RequireOwnerAsync(ProjectManagerDbContext db)
     {
         var owner = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");

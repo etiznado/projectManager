@@ -169,6 +169,7 @@ public sealed class WeeklyDistributionTests
         var preview = before.DistributionWarnings(1, 1, daily);
         await f.Service.SaveDistributionAsync(1, Monday, daily, new(1, null, 1m));
         Assert.Contains(preview, w => w.Contains("exceso de jornada del día de 1 h"));
+        Assert.Contains(preview, w => w.StartsWith("lunes ", StringComparison.Ordinal));
         Assert.Equal((await f.Service.GetWeekAsync(Monday)).Layout.Warnings, preview);
     }
 

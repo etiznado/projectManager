@@ -12,45 +12,70 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
     public static DateOnly ColoradoToday => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone));
 
-    public async Task RequestAsync(DateOnly date, AbsenceType type, decimal hours)
+    public Task RequestAsync(DateOnly date, AbsenceType type, decimal hours) =>
+        RequestAsync(type, new Dictionary<DateOnly, decimal> { [date] = hours });
+
+    public async Task RequestAsync(AbsenceType type, IReadOnlyDictionary<DateOnly, decimal> hoursByDate)
     {
-        ValidateHours(type, hours);
-        await MutateAsync(async (db, actor) =>
+        if (!Enum.IsDefined(type)) throw new ArgumentException("Selecciona un tipo de ausencia válido.");
+        if (hoursByDate.Count == 0) throw new ArgumentException("Selecciona al menos una fecha.");
+        var days = hoursByDate.OrderBy(pair => pair.Key).ToArray();
+        foreach (var day in days) ValidateHours(day.Value, allowFractions: false);
+        await MutateAsync(null, async (db, actor) =>
         {
-            var absence = new WeekAbsence { PersonId = actor.Id, Type = type, Date = date, Hours = hours,
-                RemainingHours = hours, RequestedAtUtc = DateTime.UtcNow };
-            await ValidateAvailableAsync(db, absence, requesting: true);
-            db.WeekAbsences.Add(absence);
+            var groupId = Guid.NewGuid();
+            var now = DateTime.UtcNow;
+            var blocks = days.Select(day => new WeekAbsence
+            {
+                PersonId = actor.Id, RequestGroupId = groupId, Type = type, Date = day.Key,
+                Hours = day.Value, RemainingHours = day.Value, RequestedAtUtc = now
+            }).ToArray();
+            await ValidateAvailableAsync(db, blocks);
+            db.WeekAbsences.AddRange(blocks);
         });
     }
 
-    public Task WithdrawAsync(int absenceId) => ChangeAsync(absenceId, false, (db, block, actor) =>
+    public async Task<IReadOnlyList<WeekAbsence>> ReadRequestDaysAsync(int blockId)
     {
-        if (block.Status == AbsenceStatus.Withdrawn) return Task.CompletedTask;
-        RequirePending(block);
-        Resolve(block, actor, AbsenceStatus.Withdrawn);
-        return Task.CompletedTask;
-    });
+        var user = await access.UserAsync();
+        var actor = WorkAccess.PersonIdOf(user) ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        await using var db = await factory.CreateDbContextAsync();
+        var admin = WorkAccess.IsAdmin(user);
+        var block = await db.WeekAbsences.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == blockId && (admin || x.PersonId == actor))
+            ?? throw new ArgumentException("La ausencia no está disponible en tu semana.");
+        await UserPreferencesService.RequireEligibleWeekTargetAsync(db, actor, block.PersonId, mobileProfile);
+        return await Group(db, block).AsNoTracking().Include(x => x.Returns).OrderBy(x => x.Date).ToListAsync();
+    }
 
-    public Task DecideAsync(int absenceId, bool approve) => ChangeAsync(absenceId, true, async (db, block, actor) =>
-    {
-        var status = approve ? AbsenceStatus.Approved : AbsenceStatus.Rejected;
-        if (block.Status == status) return;
-        RequirePending(block);
-        if (approve)
+    public Task WithdrawAsync(int absenceId) => ResolveRequestAsync(absenceId, AbsenceStatus.Withdrawn);
+
+    public Task DecideAsync(int absenceId, bool approve) =>
+        ResolveRequestAsync(absenceId, approve ? AbsenceStatus.Approved : AbsenceStatus.Rejected);
+
+    private static IQueryable<WeekAbsence> Group(ProjectManagerDbContext db, WeekAbsence block) =>
+        db.WeekAbsences.Where(x => x.PersonId == block.PersonId && x.RequestGroupId == block.RequestGroupId);
+
+    private Task ResolveRequestAsync(int absenceId, AbsenceStatus status) =>
+        ChangeAsync(absenceId, status != AbsenceStatus.Withdrawn, async (db, selected, actor) =>
         {
-            await ValidateAvailableAsync(db, block, requesting: false);
-            if (block.Type != AbsenceType.Unpaid)
-                AddMovement(db, block, block.Hours, null);
-        }
-        Resolve(block, actor, status);
-    });
+            var blocks = await Group(db, selected).OrderBy(x => x.Date).ToListAsync();
+            if (blocks.All(b => b.Status == status || (status == AbsenceStatus.Approved && b.Status == AbsenceStatus.Returned))) return;
+            if (blocks.Any(b => b.Status != AbsenceStatus.Pending)) throw new ArgumentException("La solicitud ya está resuelta.");
+            if (status == AbsenceStatus.Approved) await ValidateAvailableAsync(db, blocks);
+            foreach (var block in blocks)
+            {
+                if (status == AbsenceStatus.Approved && block.Type != AbsenceType.Unpaid)
+                    AddMovement(db, block, block.Hours, null);
+                Resolve(block, actor, status);
+            }
+        });
 
     public Task RequestReturnAsync(int absenceId, decimal hours) => ChangeAsync(absenceId, false, (db, block, actor) =>
     {
-        ValidateHours(block.Type, hours);
+        ValidateHours(hours, allowFractions: block.Type == AbsenceType.Unpaid);
         if (block.Status != AbsenceStatus.Approved || hours > block.RemainingHours)
-            throw new ArgumentException("La cantidad supera las horas aprobadas restantes.");
+            throw ReturnLimit(block);
         if (block.PendingReturn is not null) throw new ArgumentException("Ya hay una devolución pendiente.");
         block.Returns.Add(new AbsenceReturn { Hours = hours, RequestedAtUtc = DateTime.UtcNow });
         return Task.CompletedTask;
@@ -67,7 +92,7 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
                 throw new ArgumentException("La devolución ya está resuelta.");
             if (approve)
             {
-                if (request.Hours > block.RemainingHours) throw new ArgumentException("La devolución supera las horas restantes.");
+                if (request.Hours > block.RemainingHours) throw ReturnLimit(block);
                 if (block.Type != AbsenceType.Unpaid) AddMovement(db, block, request.Hours, request.Id);
                 block.RemainingHours -= request.Hours;
                 if (block.RemainingHours == 0) block.Status = AbsenceStatus.Returned;
@@ -82,7 +107,7 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
         ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
 
     private Task ChangeAsync(int absenceId, bool adminAction, Func<ProjectManagerDbContext, WeekAbsence, int, Task> change) =>
-        MutateAsync(async (db, person) =>
+        MutateAsync(absenceId, async (db, person) =>
         {
             if (adminAction && person.Role != PersonRole.Admin)
                 throw new UnauthorizedAccessException("La resolución requiere permisos de administrador.");
@@ -94,13 +119,19 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
             await change(db, block, person.Id);
         });
 
-    private async Task MutateAsync(Func<ProjectManagerDbContext, Person, Task> change)
+    private async Task MutateAsync(int? absenceId, Func<ProjectManagerDbContext, Person, Task> change)
     {
         var actor = await ActorIdAsync();
         await using var db = await factory.CreateDbContextAsync();
+        // Find the owner before taking the SQL writer lock. Access and block state are checked again inside it.
+        var owner = actor;
+        if (absenceId.HasValue && db.Database.IsSqlServer())
+            owner = await db.WeekAbsences.Where(x => x.Id == absenceId).Select(x => (int?)x.PersonId).SingleOrDefaultAsync() ?? actor;
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         try
         {
+            if (db.Database.IsSqlServer())
+                await db.Database.SqlQuery<int>($"SELECT [Id] AS [Value] FROM [People] WITH (UPDLOCK) WHERE [Id] = {owner}").SingleAsync();
             var person = await UserPreferencesService.RequireEligibleWeekTargetAsync(db, actor, actor, mobileProfile);
             await change(db, person);
             await db.SaveChangesAsync();
@@ -112,22 +143,42 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
         }
     }
 
-    private static async Task ValidateAvailableAsync(ProjectManagerDbContext db, WeekAbsence block, bool requesting)
+    private static async Task ValidateAvailableAsync(ProjectManagerDbContext db, IReadOnlyList<WeekAbsence> blocks)
     {
-        if (await db.WeekAbsences.AnyAsync(x => x.Id != block.Id && x.PersonId == block.PersonId && x.Date == block.Date &&
-            (x.Status == AbsenceStatus.Pending || x.Status == AbsenceStatus.Approved)))
-            throw new ArgumentException("Ya existe una ausencia para esa fecha.");
-        if (!requesting && block.Type == AbsenceType.Unpaid) return;
-        var jornada = await db.PersonWorkdays.Where(x => x.PersonId == block.PersonId && x.DayOfWeek == block.Date.DayOfWeek)
-            .Select(x => x.WorkingHours).SingleOrDefaultAsync();
-        if (jornada <= 0) throw new ArgumentException("La fecha seleccionada no tiene jornada programada.");
-        if (block.Type == AbsenceType.Unpaid) return;
-        var divisor = (long)(100m * jornada) * (block.Date.DayOfWeek == DayOfWeek.Saturday && jornada == 5m ? 2 : 1);
+        var first = blocks[0];
+        var dates = blocks.Select(b => b.Date).ToArray();
+        var workdays = await db.PersonWorkdays.Where(x => x.PersonId == first.PersonId)
+            .ToDictionaryAsync(x => x.DayOfWeek, x => x.WorkingHours);
+        var other = await db.WeekAbsences.AsNoTracking().Where(x => x.PersonId == first.PersonId &&
+            x.RequestGroupId != first.RequestGroupId && dates.Contains(x.Date) &&
+            (x.Status == AbsenceStatus.Pending || x.Status == AbsenceStatus.Approved))
+            .GroupBy(x => x.Date).Select(g => new
+            {
+                Date = g.Key,
+                Hours = g.Sum(x => x.RemainingHours),
+                SameTypeCount = g.Count(x => x.Type == first.Type)
+            }).ToDictionaryAsync(x => x.Date);
+        var required = new LeaveDayFraction(0, 1);
+        foreach (var block in blocks)
+        {
+            var jornada = workdays.GetValueOrDefault(block.Date.DayOfWeek);
+            if (jornada <= 0) throw new ArgumentException($"La fecha {block.Date:dd/MM/yyyy} no tiene jornada programada.");
+            var reserved = other.GetValueOrDefault(block.Date);
+            if (reserved?.SameTypeCount > 0)
+                throw new ArgumentException($"Ya hay una ausencia activa del mismo tipo el {block.Date:dd/MM/yyyy}.");
+            if ((reserved?.Hours ?? 0) + block.Hours > jornada)
+                throw new ArgumentException($"Las horas de ausencia del {block.Date:dd/MM/yyyy} superan la jornada de {jornada:0.##} h.");
+            if (block.Type == AbsenceType.Unpaid) continue;
+            var divisor = (long)(100m * jornada) * (block.Date.DayOfWeek == DayOfWeek.Saturday && jornada == 5m ? 2 : 1);
+            block.DayDivisorHundredths = divisor;
+            required = required.Add((long)(100m * block.Hours), divisor);
+        }
+        if (first.Type == AbsenceType.Unpaid) return;
         var movements = await db.LeaveDayMovements.AsNoTracking()
-            .Where(x => x.PersonId == block.PersonId && x.Type == (LeaveDayType)block.Type).ToListAsync();
-        if (!LeaveDayFraction.Balance(movements).Covers((long)(100m * block.Hours), divisor))
+            .Where(x => x.PersonId == first.PersonId && x.Type == (LeaveDayType)first.Type).ToListAsync();
+        var balance = LeaveDayFraction.Balance(movements);
+        if (balance.Numerator * required.Denominator < required.Numerator * balance.Denominator)
             throw new ArgumentException("El saldo del tipo seleccionado es insuficiente.");
-        block.DayDivisorHundredths = divisor;
     }
 
     private static void AddMovement(ProjectManagerDbContext db, WeekAbsence block, decimal hours, int? returnId)
@@ -150,15 +201,12 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
         if (status != AbsenceStatus.Approved) block.RemainingHours = 0;
     }
 
-    private static void RequirePending(WeekAbsence block)
-    {
-        if (block.Status != AbsenceStatus.Pending) throw new ArgumentException("La solicitud ya está resuelta.");
-    }
+    private static ArgumentException ReturnLimit(WeekAbsence block) =>
+        new($"Puedes devolver como máximo {block.RemainingHours:0.##} h de este bloque.");
 
-    private static void ValidateHours(AbsenceType type, decimal hours)
+    private static void ValidateHours(decimal hours, bool allowFractions)
     {
-        if (!Enum.IsDefined(type)) throw new ArgumentException("Selecciona un tipo de ausencia válido.");
-        if (hours <= 0 || hours > 99999999.99m || decimal.Round(hours, type == AbsenceType.Unpaid ? 2 : 0) != hours)
-            throw new ArgumentException(type == AbsenceType.Unpaid ? "Captura horas positivas con hasta dos decimales." : "Captura horas enteras positivas.");
+        if (hours <= 0 || hours > 99999999.99m || decimal.Round(hours, allowFractions ? 2 : 0) != hours)
+            throw new ArgumentException(allowFractions ? "Captura horas positivas con hasta dos decimales." : "Captura horas enteras positivas.");
     }
 }

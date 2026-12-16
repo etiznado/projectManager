@@ -172,6 +172,7 @@ public sealed class DefaultWeekPreferenceTests
 
         public WeeklyPlanService Plan(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public PersonalActivityService Personal(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
+        public WeeklyAbsenceService Absences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public UserPreferencesService Preferences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
 
         public static async Task<Fixture> CreateAsync()

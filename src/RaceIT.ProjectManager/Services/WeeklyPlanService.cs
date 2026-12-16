@@ -73,7 +73,7 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
             .ToListAsync();
         layout = layout with
         {
-            AbsenceHours = absences.ToDictionary(x => x.Date, x => x.RemainingHours),
+            AbsenceHours = absences.GroupBy(x => x.Date).ToDictionary(g => g.Key, g => g.Sum(x => x.RemainingHours)),
             PersonalDates = layout.Days.Where(d => personal.Any(p => DateOnly.FromDateTime(p.Start) <= d.Date &&
                 p.End > d.Date.ToDateTime(TimeOnly.MinValue))).Select(d => d.Date).ToHashSet()
         };

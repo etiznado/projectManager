@@ -6,3 +6,12 @@
 }
 .absence-detail dt { color: var(--muted); }
 .absence-detail dd { margin: 0; }
+.absence-dates { margin: .5rem 0 1rem; padding: .6rem .8rem; min-width: 0; border: 1px solid var(--panel-border); }
+.absence-navigation, .absence-day-options { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .8rem; }
+.absence-navigation { justify-content: space-between; }
+.absence-navigation button { margin: 0; }
+.absence-day-options { margin-top: .75rem; }
+.absence-day-options label { display: inline-flex; align-items: center; gap: .25rem; margin: 0; }
+.absence-day-options input { width: auto; margin: 0; }
+.absence-day-options label:has(:disabled) { color: var(--muted); }
+.absence-breakdown { margin-bottom: 1rem; }

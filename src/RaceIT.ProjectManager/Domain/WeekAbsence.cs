@@ -9,6 +9,7 @@ public sealed class WeekAbsence
 {
     public int Id { get; set; }
     public int PersonId { get; init; }
+    public Guid RequestGroupId { get; init; } = Guid.NewGuid();
     public AbsenceType Type { get; init; }
     public DateOnly Date { get; init; }
     public decimal Hours { get; init; }

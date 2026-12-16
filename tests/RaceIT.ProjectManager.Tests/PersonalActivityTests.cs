@@ -29,6 +29,32 @@ public sealed class PersonalActivityTests
     }
 
     [Fact]
+    public async Task Only_the_owner_can_rename_or_remove_a_personal_item_and_other_work_is_preserved()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var owner = f.Personal(2);
+        await owner.CreateAsync(TuesdayTen, TuesdayTen.AddHours(1), "Original", "Detalle");
+        var before = await f.Plan(2).GetWeekAsync(Monday);
+        var original = Assert.Single(before.PersonalActivities);
+        Assert.True(await owner.CreateAsync(TuesdayTen, TuesdayTen.AddHours(1), "Empalme", null));
+        var overlap = (await f.Plan(2).GetWeekAsync(Monday)).PersonalActivities.Last();
+        foreach (var actor in new[] { 1, 3, 4 })
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => f.Personal(actor).RenameAsync(overlap.Id, "Cambio"));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => f.Personal(actor).RemoveAsync(overlap.Id));
+        }
+        await owner.RenameAsync(overlap.Id, "Cita");
+        var renamed = await f.Plan(2).GetWeekAsync(Monday);
+        Assert.Equal(new[] { original, overlap with { Title = "Cita" } }, renamed.PersonalActivities);
+        await owner.RemoveAsync(overlap.Id);
+        var after = await f.Plan(2).GetWeekAsync(Monday);
+        Assert.Equal(original, Assert.Single(after.PersonalActivities));
+        Assert.Equal(before.Layout.Blocks, after.Layout.Blocks);
+        Assert.Equal(before.Layout.PlannedHours, after.Layout.PlannedHours);
+        Assert.Equal(before.Layout.FreeHours, after.Layout.FreeHours);
+    }
+
+    [Fact]
     public async Task Saving_after_a_free_preview_reports_a_new_overlap_and_preserves_both_intervals_and_metrics()
     {
         await using var f = await Fixture.CreateAsync();

@@ -60,7 +60,7 @@ El perfil independiente [de revisión móvil](local-test.md#revisión-móvil-sin
 
 `PersonalActivityService` guarda los intervalos de actividad personal en `PersonalActivities` para el titular autenticado. El inicio y el fin representan la hora civil de Colorado. Los empalmes se comprueban contra otros periodos personales y contra el tiempo efectivo de las sesiones de trabajo del titular. La comprobación usa intervalos abiertos en el extremo final y se repite al guardar. `WeeklyPlanService` limita la lectura a los periodos que intersectan la semana autorizada y devuelve el título personalizado y la descripción únicamente al titular.
 
-`WeeklyAbsenceService` valida titular, administrador y persona seleccionada en transacciones serializables. Una fecha admite una ausencia activa por persona y cada bloque permite una devolución pendiente. Resolver comprueba nuevamente el estado y revalida saldo o remanente. Cada resolución contable tiene como máximo un movimiento asociado. Las solicitudes, retiradas, decisiones y devoluciones se conservan con sus fechas.
+`WeeklyAbsenceService` conserva un bloque por fecha y agrupa los bloques de una solicitud mediante `RequestGroupId`. Cada ausencia histórica conserva su ID y forma un grupo individual. El alta y la aprobación validan en una transacción la jornada de cada fecha, la suma de horas activas de la persona y el saldo exigido por el grupo. Aprobar, rechazar o retirar resuelve todos los bloques pendientes del grupo. Las devoluciones se resuelven por bloque y cada bloque permite una devolución pendiente. Cada débito o devolución aprobada admite como máximo un movimiento asociado.
 
 `LeaveDayMovement` conserva la cantidad decimal de los movimientos manuales. Los movimientos automáticos guardan numerador y denominador enteros y la ausencia conserva el divisor aplicado al aprobarla. El servicio suma y compara fracciones exactamente; Administración muestra el decimal exacto o la fracción reducida cuando su expansión decimal es periódica. Permiso usa las horas efectivas del bloque para calcular capacidad y totales y carece de asientos de saldo.
 
@@ -86,7 +86,7 @@ Administración usa formularios compartidos de creación/edición y una sección
 
 ## Días libres
 
-`LeaveDayService` exige una sesión administradora activa para consultar o registrar movimientos de cualquier persona. El saldo por tipo se calcula del mismo conjunto de movimientos que el historial, sumando abonos y restando usos. Cada movimiento se agrega a `LeaveDayMovements` con vínculo requerido a la persona, cantidad `decimal(10,2)` y fecha de registro UTC. La vista convierte esa marca a la fecha local de `America/Denver` y muestra las cantidades con punto decimal y sin ceros finales.
+`LeaveDayService` obtiene el titular de «Mis días libres» de la sesión activa. Consultar el expediente de otra persona o registrar movimientos requiere permisos de administración. La consulta del saldo y la bitácora usa los mismos movimientos. La vista convierte la fecha de registro UTC a la fecha local de `America/Denver`. Para los movimientos vinculados a un bloque o a su devolución, la bitácora recupera las fechas y horas originales de la solicitud.
 
 La migración aditiva `LeaveDayMovements` crea la tabla sin poblarla y restringe el borrado de personas con movimientos. El índice único filtrado por persona y referencia normalizada impide acreditar dos veces la misma edición de una carrera. El rollback se detiene si hay movimientos que perder.
 
