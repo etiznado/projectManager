@@ -161,11 +161,10 @@
         try
         {
             await operation(item.Id);
-            await OnClose.InvokeAsync();
-            IsOpen = false;
         }
         catch (Exception ex) { error = ErrorMessage(ex, "No se pudo actualizar la actividad personal. Vuelve a intentarlo."); return; }
         finally { saving = false; }
+        await CloseAsync();
     }
 
     private string ErrorMessage(Exception exception, string fallback)

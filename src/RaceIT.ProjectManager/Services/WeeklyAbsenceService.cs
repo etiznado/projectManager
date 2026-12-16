@@ -63,11 +63,12 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
             if (blocks.All(b => b.Status == status || (status == AbsenceStatus.Approved && b.Status == AbsenceStatus.Returned))) return;
             if (blocks.Any(b => b.Status != AbsenceStatus.Pending)) throw new ArgumentException("La solicitud ya está resuelta.");
             if (status == AbsenceStatus.Approved) await ValidateAvailableAsync(db, blocks);
+            var resolvedAt = DateTime.UtcNow;
             foreach (var block in blocks)
             {
                 if (status == AbsenceStatus.Approved && block.Type != AbsenceType.Unpaid)
                     AddMovement(db, block, block.Hours, null);
-                Resolve(block, actor, status);
+                Resolve(block, actor, status, resolvedAt);
             }
         });
 
@@ -155,18 +156,15 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
             .GroupBy(x => x.Date).Select(g => new
             {
                 Date = g.Key,
-                Hours = g.Sum(x => x.RemainingHours),
-                SameTypeCount = g.Count(x => x.Type == first.Type)
-            }).ToDictionaryAsync(x => x.Date);
+                Hours = g.Sum(x => x.RemainingHours)
+            }).ToDictionaryAsync(x => x.Date, x => x.Hours);
         var required = new LeaveDayFraction(0, 1);
         foreach (var block in blocks)
         {
             var jornada = workdays.GetValueOrDefault(block.Date.DayOfWeek);
             if (jornada <= 0) throw new ArgumentException($"La fecha {block.Date:dd/MM/yyyy} no tiene jornada programada.");
             var reserved = other.GetValueOrDefault(block.Date);
-            if (reserved?.SameTypeCount > 0)
-                throw new ArgumentException($"Ya hay una ausencia activa del mismo tipo el {block.Date:dd/MM/yyyy}.");
-            if ((reserved?.Hours ?? 0) + block.Hours > jornada)
+            if (reserved + block.Hours > jornada)
                 throw new ArgumentException($"Las horas de ausencia del {block.Date:dd/MM/yyyy} superan la jornada de {jornada:0.##} h.");
             if (block.Type == AbsenceType.Unpaid) continue;
             var divisor = (long)(100m * jornada) * (block.Date.DayOfWeek == DayOfWeek.Saturday && jornada == 5m ? 2 : 1);
@@ -193,10 +191,10 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
         });
     }
 
-    private static void Resolve(WeekAbsence block, int actor, AbsenceStatus status)
+    private static void Resolve(WeekAbsence block, int actor, AbsenceStatus status, DateTime resolvedAt)
     {
         block.Status = status;
-        block.ResolvedAtUtc = DateTime.UtcNow;
+        block.ResolvedAtUtc = resolvedAt;
         block.ResolvedById = actor;
         if (status != AbsenceStatus.Approved) block.RemainingHours = 0;
     }

@@ -380,7 +380,10 @@ public sealed class LeaveDayServiceTests
         await Assert.ThrowsAsync<ArgumentException>(() => f.Absences(3).ReadRequestDaysAsync(days[0].Id));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => owner.DecideAsync(days[1].Id, true));
         await admin.DecideAsync(days[1].Id, true);
-        Assert.All(await owner.ReadRequestDaysAsync(days[0].Id), d => Assert.Equal(AbsenceStatus.Approved, d.Status));
+        var approved = await owner.ReadRequestDaysAsync(days[0].Id);
+        Assert.All(approved, d => Assert.Equal(AbsenceStatus.Approved, d.Status));
+        Assert.Single(approved.Select(d => d.ResolvedAtUtc).Distinct());
+        Assert.All(approved, d => Assert.Equal(1, d.ResolvedById));
         Assert.Equal(1.125m, (await f.Service.ReadAsync(2)).Balances[LeaveDayType.Vacation]);
         await f.SetHoursAsync(Saturday, 0);
         await owner.RequestReturnAsync(days[1].Id, 3);
@@ -411,9 +414,9 @@ public sealed class LeaveDayServiceTests
             await f.Service.RecordMovementAsync(2, type, LeaveDayDirection.Credit, 1m);
         var owner = f.Absences(2);
         var admin = f.Absences(1);
-        await owner.RequestAsync(friday, AbsenceType.Vacation, 3);
-        var conflict = await Assert.ThrowsAsync<ArgumentException>(() => owner.RequestAsync(friday, AbsenceType.Vacation, 1));
-        Assert.Contains("mismo tipo", conflict.Message);
+        await owner.RequestAsync(friday, AbsenceType.Vacation, 2);
+        await owner.RequestAsync(friday, AbsenceType.Vacation, 1);
+        await Assert.ThrowsAsync<ArgumentException>(() => owner.RequestAsync(friday, AbsenceType.Vacation, 6));
         await owner.RequestAsync(AbsenceType.Sick, new Dictionary<DateOnly, decimal> { [friday] = 5, [Saturday] = 2 });
         var week = await f.WeekAsync(Saturday);
         Assert.Equal(8, week.Layout.AbsenceHours[friday]);
@@ -428,7 +431,7 @@ public sealed class LeaveDayServiceTests
         var ledger = await f.Service.ReadAsync(2);
         Assert.Equal(0.175m, ledger.Balances[LeaveDayType.Sick]);
         Assert.Equal(1m, ledger.Balances[LeaveDayType.Vacation]);
-        await owner.WithdrawAsync(week.Absences.Single(d => d.Type == AbsenceType.Vacation).Id);
+        await owner.WithdrawAsync(week.Absences.Single(d => d.Type == AbsenceType.Vacation && d.Hours == 2).Id);
         await owner.RequestAsync(friday, AbsenceType.Vacation, 1);
     }
 
