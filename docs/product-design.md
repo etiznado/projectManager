@@ -236,6 +236,8 @@ El selector ofrece los días con jornada positiva, incluidos los domingos que cu
 
 Cada fecha elegida aparece como un bloque pendiente con borde punteado y reserva sus horas en la semana correspondiente. El titular puede retirar la solicitud pendiente. El administrador puede abrir cualquiera de sus bloques, consultar el desglose por fecha y aprobar o rechazar el conjunto en una sola acción. La aprobación registra el uso de saldo aplicable a cada fecha y las barras pasan a borde sólido. El rechazo o la retirada libera las horas reservadas.
 
+En «Mi semana», cada solicitud de Vacaciones o Descanso compensatorio ocupa una fila. La fila muestra un bloque por cada fecha solicitada de la semana visible y deja vacíos los días intermedios. Dos solicitudes que coinciden el mismo día conservan filas distintas. Cada bloque abre el detalle de su fecha para consultar las horas, el estado o solicitar una devolución. Enfermedad y Permiso conservan una fila por fecha.
+
 El descuento usa la jornada programada de la persona en la fecha de la ausencia. Una hora sobre una jornada ordinaria de ocho horas consume 0.125 días. Un sábado con jornada de cinco horas completa consume medio día y ocupa cinco horas en la semana. Las devoluciones usan la equivalencia original aunque después cambie la jornada.
 
 Desde el bloque aprobado la persona puede solicitar una devolución. El formulario propone las horas que quedan y permite reducirlas. Una flecha curva identifica la devolución pendiente y el detalle muestra la cantidad solicitada. Mientras el administrador decide, el bloque conserva sus horas. Al aprobar la devolución se liberan las horas devueltas y se restituye el saldo aplicable. Una devolución rechazada conserva el bloque y el saldo.

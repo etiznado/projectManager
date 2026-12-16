@@ -56,6 +56,8 @@
 
 @if (view is not null)
 {
+    var absenceRows = view.Absences.GroupBy(a => (a.Type, a.RequestGroupId,
+        BlockId: a.Type is AbsenceType.Vacation or AbsenceType.Compensatory ? (int?)null : a.Id)).ToList();
     @if (personalFeedback is not null) { <p role="status">@personalFeedback</p> }
     @foreach (var warning in view.Layout.Warnings) { <p class="planning-warning" role="status">⚠ @warning</p> }
     <div class="week-layout @(IsReadOnly ? "week-read-only" : "")">
@@ -115,7 +117,7 @@
         }
 
         <section class="panel plan">
-            <div class="week-schedule" style="@ScheduleRows">
+            <div class="week-schedule" style="@ScheduleRows(absenceRows.Count)">
                 <div class="schedule-heading @(dropBeforeId == -1 && appendAtHeading ? "drop-active" : "")"
                      @ref="headingDropElement" @ondragover:preventDefault="@CanEditWeek" @ondragenter="() => EnterDropTarget(-1, true)" @ondragleave="e => LeaveDropTargetAsync(-1, headingDropElement, e, true)" @ondrop="() => DropAsync(null)">Actividad</div>
                 <div class="schedule-days">
@@ -216,29 +218,43 @@
                         </div>
                     </div>
                 }
-                @foreach (var absence in view.Absences)
+                @foreach (var row in absenceRows)
                 {
-                    var dayIndex = workingDays.ToList().FindIndex(d => d.Date == absence.Date);
-                    var dayHours = workingDays[dayIndex].WorkingHours;
-                    var dayFraction = dayHours > 0m ? Math.Min(1m, absence.RemainingHours / dayHours) : 1m;
-                    var trigger = $"week-absence-{absence.Id}";
-                    var kind = WeekAbsenceDialog.TypeName(absence.Type);
-                    var status = WeekAbsenceDialog.StatusName(absence.Status);
-                    <div class="schedule-row absence-row" @key="trigger">
-                        <div class="schedule-context"><strong>@kind</strong><span class="muted">@Format(absence.RemainingHours) · @status</span></div>
-                        <div class="schedule-track">
+                    var grouped = row.Key.BlockId is null;
+                    var kind = WeekAbsenceDialog.TypeName(row.Key.Type);
+                    <div class="schedule-row absence-row @(grouped ? "grouped-absence" : null)" @key="row.Key">
+                        <div class="schedule-context">
+                            <strong>@kind</strong>
+                            @if (!grouped)
+                            {
+                                var entry = row.Single();
+                                <span class="muted">@Format(entry.RemainingHours) · @WeekAbsenceDialog.StatusName(entry.Status)</span>
+                            }
+                        </div>
+                        <div class="schedule-track" style="--days:@workingDays.Count">
                             @DayDropTargets
                             @for (var i = 1; i < workingDays.Count; i++)
                             {
                                 <div class="schedule-gridline" style="left:@Pct(i, workingDays.Count)%"></div>
                             }
-                            <button id="@trigger" type="button" class="absence-bar @absence.Type.ToString().ToLowerInvariant() @(absence.Status == AbsenceStatus.Pending ? "pending" : "")"
-                                    style="left:@Pct(dayIndex, workingDays.Count)%;width:@Pct(1, workingDays.Count)%;--absence-duration:@Pct(dayFraction, 1)%"
-                                    title="@($"{kind} · {Format(absence.RemainingHours)} · {status}")" disabled="@ContextBusy"
-                                    @onclick="() => OpenAbsenceAsync(absence, trigger)">
-                                <span aria-hidden="true">@AbsenceIcon(absence.Type)</span><span class="absence-name">@kind</span>
-                                @if (absence.PendingReturn is not null) { <span class="return-mark" aria-label="Devolución pendiente">↶</span> }
-                            </button>
+                            @foreach (var absence in row)
+                            {
+                                var dayIndex = workingDays.ToList().FindIndex(d => d.Date == absence.Date);
+                                var dayHours = workingDays[dayIndex].WorkingHours;
+                                var dayFraction = dayHours > 0m ? Math.Min(1m, absence.RemainingHours / dayHours) : 1m;
+                                var position = grouped ? $"grid-column:{dayIndex + 1}" : $"left:{Pct(dayIndex, workingDays.Count)}%;width:{Pct(1, workingDays.Count)}%";
+                                var trigger = $"week-absence-{absence.Id}";
+                                var details = $"{Format(absence.RemainingHours)} · {WeekAbsenceDialog.StatusName(absence.Status)}";
+                                var label = $"{kind} · {absence.Date.ToString("dddd d MMMM", SpanishCulture)} · {details}" +
+                                    (absence.PendingReturn is null ? "" : " · Devolución pendiente");
+                                <button @key="absence.Id" id="@trigger" type="button" class="absence-bar @absence.Type.ToString().ToLowerInvariant() @(absence.Status == AbsenceStatus.Pending ? "pending" : "")"
+                                        style="@position;--absence-duration:@Pct(dayFraction, 1)%" title="@label" aria-label="@label" disabled="@ContextBusy"
+                                        @onclick="() => OpenAbsenceAsync(absence, trigger)">
+                                    <span aria-hidden="true">@AbsenceIcon(absence.Type)</span><span class="absence-name">@kind</span>
+                                    @if (absence.PendingReturn is not null) { <span class="return-mark" aria-label="Devolución pendiente">↶</span> }
+                                    @if (grouped) { <span class="absence-details">@details</span> }
+                                </button>
+                            }
                         </div>
                     </div>
                 }
@@ -723,7 +739,7 @@ else if (!IsReadOnly && detail is not null)
         }
     </text>;
 
-    private string ScheduleRows => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count + (view?.Absences.Count ?? 0) + (view?.PersonalActivities.Count ?? 0))) + " minmax(44px, 1fr);";
+    private string ScheduleRows(int absenceRowCount) => "grid-template-rows: max-content " + string.Join(" ", Enumerable.Repeat("max-content", activityRows.Count + absenceRowCount + (view?.PersonalActivities.Count ?? 0))) + " minmax(44px, 1fr);";
 
     private static string LaneTop(BlockVm block) => $"calc(5px + {Num(block.Lane + .5m)} * 2.4rem)";
     private string BlockDescription(BlockVm block) => block.ScheduledDate is DateOnly date ? date.ToString("ddd d", SpanishCulture)
