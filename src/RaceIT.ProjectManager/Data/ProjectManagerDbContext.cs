@@ -182,6 +182,14 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<ActivityDependency>().ToTable(t => t.HasCheckConstraint("CK_Dependency_NotSelf", "[PredecessorId] <> [SuccessorId]"));
         model.Entity<PlanBlock>().ToTable(t => t.HasCheckConstraint("CK_PlanBlock_Hours", "[PlannedHours] > 0"));
         model.Entity<WorkRecord>().ToTable(t => t.HasCheckConstraint("CK_WorkRecord_Hours", "[Hours] >= 0"));
+        // SQLite lacks instant comparisons for DateTimeOffset. Store these instants as UTC ticks there.
+        if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
+        {
+            var instant = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTimeOffset, long>(
+                value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero));
+            model.Entity<WorkRecord>().Property(record => record.Start).HasConversion(instant);
+            model.Entity<WorkRecord>().Property(record => record.End).HasConversion(instant);
+        }
 
         // Cuenta administradora inicial; jornada por defecto repartida de lunes a sábado.
         model.Entity<Person>().HasData(new Person

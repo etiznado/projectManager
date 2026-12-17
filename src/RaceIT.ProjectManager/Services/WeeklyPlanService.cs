@@ -4,14 +4,16 @@ using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
-public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access, MobileReviewProfile? mobileProfile = null)
+public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
+    MobileReviewProfile? mobileProfile = null, TimeProvider? clock = null)
 {
     public sealed record DistributionPreparation(int ActivityId, DateOnly WeekStart, int DaysMask, decimal HoursPerDay, long Revision)
     {
         public IReadOnlyList<DateOnly> Dates => Enumerable.Range(0, 7).Where(day => (DaysMask & (1 << day)) != 0).Select(WeekStart.AddDays).ToArray();
     }
+    public sealed record RecordedWeekHours(decimal Completed, bool HasUndatedHours);
     public sealed record WeekView(int PlanId, WeekLayout Layout, IReadOnlyList<DistributionPreparation> Preparations,
-        IReadOnlyDictionary<int, ActivityStatus> ActivityStatuses);
+        IReadOnlyDictionary<int, ActivityStatus> ActivityStatuses, RecordedWeekHours RecordedHours);
     public sealed record ActivityBlockSnapshot(int BlockId, DateOnly? ScheduledDate, decimal PlannedHours);
 
     public sealed record PlannedBlockDetail(int BlockId, int ActivityId, string Title, string? Description,
@@ -24,6 +26,21 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         var (ownId, personId) = await AuthorizeWeekReadAsync(targetId);
         await using var db = await factory.CreateDbContextAsync();
         var person = await UserPreferencesService.RequireEligibleWeekTargetAsync(db, ownId, personId, mobileProfile);
+        var (plan, layout) = await LoadLayoutAsync(db, person, weekStart);
+        var statuses = (plan?.Blocks.AsEnumerable() ?? [])
+            .GroupBy(block => block.ActivityId).ToDictionary(group => group.Key, group => group.First().Activity.Status);
+        var hours = await ReadRecordedWeekHoursAsync(db, personId, weekStart);
+        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, [], statuses, hours);
+        var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
+            .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId && d.Activity.Status != ActivityStatus.Completed)
+            .Select(d => new DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision)).ToListAsync();
+        return new WeekView(plan?.Id ?? 0, layout, preparations, statuses, hours);
+    }
+
+    private static async Task<(WeeklyPlan? Plan, WeekLayout Layout)> LoadLayoutAsync(
+        ProjectManagerDbContext db, Person person, DateOnly weekStart)
+    {
+        var personId = person.Id;
         var workdays = await LoadWorkdaysAsync(db, personId);
         var plan = await db.WeeklyPlans.AsNoTracking()
             .Include(x => x.Blocks).ThenInclude(x => x.Activity).ThenInclude(x => x.Project)
@@ -36,13 +53,62 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
                 .ToList();
         }
         var layout = WeekLayoutCalculator.CalculateScheduled(weekStart, person.WeeklyCapacityHours, workdays, blocks);
-        var statuses = (plan?.Blocks.AsEnumerable() ?? [])
-            .GroupBy(block => block.ActivityId).ToDictionary(group => group.Key, group => group.First().Activity.Status);
-        if (personId != ownId) return new WeekView(plan?.Id ?? 0, layout, [], statuses);
-        var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
-            .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId && d.Activity.Status != ActivityStatus.Completed)
-            .Select(d => new DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision)).ToListAsync();
-        return new WeekView(plan?.Id ?? 0, layout, preparations, statuses);
+        return (plan, layout);
+    }
+
+    private static async Task<RecordedWeekHours> ReadRecordedWeekHoursAsync(
+        ProjectManagerDbContext db, int personId, DateOnly weekStart)
+    {
+        var from = WeekCalendar.Midnight(weekStart);
+        var until = WeekCalendar.ClosesAt(weekStart);
+        var records = db.WorkRecords.Where(record => record.PersonId == personId && record.Hours > 0);
+        var hasUndatedHours = await records.AnyAsync(record => record.ManualWorkDate == null && record.Start == null && record.End == null);
+        var nextWeek = weekStart.AddDays(7);
+        var manual = await records.Where(record => record.Kind == WorkRecordKind.Manual &&
+            record.ManualWorkDate >= weekStart && record.ManualWorkDate < nextWeek).SumAsync(record => record.Hours);
+        var sessions = await records
+            .Where(record => record.Kind == WorkRecordKind.Session && record.Start < until && record.End > from)
+            .Select(record => new { Start = record.Start!.Value, End = record.End!.Value, record.Hours })
+            .ToListAsync();
+        var completed = sessions.Sum(session =>
+            HoursThrough(until, session.Start, session.End, session.Hours)
+            - HoursThrough(from, session.Start, session.End, session.Hours));
+        return new RecordedWeekHours(completed + manual, hasUndatedHours);
+    }
+
+    public bool ManualWeekClosed(DateOnly weekStart) =>
+        (clock ?? TimeProvider.System).GetUtcNow() >= WeekCalendar.ClosesAt(weekStart);
+
+    public async Task RecordBlockTimeAsync(int activityId, DateOnly weekStart, PlannedWorkDay choice, decimal hours, string? note)
+    {
+        if (hours <= 0) throw new ArgumentException("Registra una cantidad mayor a cero.");
+        if (weekStart.DayOfWeek != DayOfWeek.Monday) throw new ArgumentException("Semana no válida.");
+        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        await using var db = await factory.CreateDbContextAsync();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var person = await UserPreferencesService.RequireEligibleWeekTargetAsync(db, personId, personId, mobileProfile);
+        var activity = await OwnedActivityAsync(db, activityId, personId);
+        if (activity.Status == ActivityStatus.Completed) throw new InvalidOperationException("La actividad ya está completada.");
+        var (_, layout) = await LoadLayoutAsync(db, person, weekStart);
+        if (!layout.ManualWorkDays(activityId).Contains(choice))
+            throw new InvalidOperationException("El bloque o su día cambió. Vuelve a abrir el detalle.");
+        if (choice.Date.HasValue && ManualWeekClosed(weekStart))
+            throw new InvalidOperationException(WeekCalendar.ClosedMessage);
+        db.WorkRecords.Add(new WorkRecord
+        {
+            PersonId = personId, ActivityId = activityId, Kind = WorkRecordKind.Manual, Hours = hours,
+            ManualWorkDate = choice.Date, Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim()
+        });
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+
+    // Subtract cumulative rounded amounts so adjacent weeks retain every recorded hundredth.
+    private static decimal HoursThrough(DateTimeOffset boundary, DateTimeOffset start, DateTimeOffset end, decimal hours)
+    {
+        if (boundary <= start) return 0;
+        if (boundary >= end) return hours;
+        return decimal.Round(hours * (boundary - start).Ticks / (end - start).Ticks, 2);
     }
 
     public async Task<PlannedBlockDetail> GetPlannedBlockDetailAsync(DateOnly weekStart, int targetId, int blockId)
