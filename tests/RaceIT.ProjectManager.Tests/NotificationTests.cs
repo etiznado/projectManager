@@ -1,0 +1,239 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using RaceIT.ProjectManager.Data;
+using RaceIT.ProjectManager.Domain;
+using RaceIT.ProjectManager.Services;
+
+namespace RaceIT.ProjectManager.Tests;
+
+public sealed class NotificationTests
+{
+    private const int Admin = 1, Ana = 2, Bruno = 3, Clara = 4;
+    private static readonly DateOnly Monday = new(2026, 12, 14);
+
+    [Fact]
+    public async Task Opening_and_marking_notifications_are_private_and_independent_of_request_resolution()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var requester = new WeeklyAbsenceService(fixture, fixture.Access(Ana));
+        await requester.RequestAsync(AbsenceType.Unpaid, new Dictionary<DateOnly, decimal>
+        {
+            [Monday] = 2, [Monday.AddDays(1)] = 1
+        });
+        var admin = fixture.Inbox(Admin);
+        var pending = Assert.Single((await admin.ListAsync()).Items);
+        Assert.False(pending.IsRead);
+        Assert.Equal(1, await admin.CountAsync());
+
+        var stranger = fixture.Inbox(Bruno);
+        Assert.Empty((await stranger.ListAsync()).Items);
+        Assert.Null(await stranger.OpenAsync(pending.Id));
+        Assert.Null(await stranger.FindTargetAsync(pending.Id));
+        await stranger.MarkAllReadAsync();
+        Assert.Equal(1, await admin.CountAsync());
+        Assert.Equal(0, await fixture.Inbox(Ana).CountAsync());
+
+        Assert.Equal($"/mi-semana?aviso={pending.Id}", await admin.OpenAsync(pending.Id));
+        Assert.Equal(0, await admin.CountAsync());
+        var details = Assert.IsType<NotificationService.RequestDetails>((await admin.FindTargetAsync(pending.Id))?.Request);
+        Assert.Equal(Ana, details.PersonId);
+        Assert.Equal("Ana", details.Requester);
+        Assert.True(details.CanDecide);
+        Assert.Equal(new[] { 2m, 1m }, details.Days.Select(day => day.Hours));
+        Assert.All(details.Days, day => Assert.Equal(AbsenceStatus.Pending, day.Status));
+        await using (var db = fixture.CreateDbContext())
+            Assert.Empty(await db.LeaveDayMovements.ToListAsync());
+
+        var administration = new WeeklyAbsenceService(fixture, fixture.Access(Admin));
+        await administration.DecideAsync(details.BlockId, approve: false);
+        await administration.DecideAsync(details.BlockId, approve: false);
+        var ownInbox = fixture.Inbox(Ana);
+        var result = Assert.Single((await ownInbox.ListAsync()).Items);
+        var resolved = Assert.IsType<NotificationService.RequestDetails>((await ownInbox.FindTargetAsync(result.Id))?.Request);
+        Assert.All(resolved.Days, day => Assert.Equal(AbsenceStatus.Rejected, day.Status));
+        Assert.False(resolved.CanDecide);
+        Assert.False(resolved.CanWithdraw);
+        await admin.MarkAllReadAsync();
+        Assert.Equal(1, await ownInbox.CountAsync());
+        await ownInbox.MarkAllReadAsync();
+        Assert.True(Assert.Single((await ownInbox.ListAsync()).Items).IsRead);
+    }
+
+    [Theory]
+    [InlineData(true, AbsenceStatus.Approved)]
+    [InlineData(false, AbsenceStatus.Rejected)]
+    public async Task Exact_return_is_located_after_decision_and_opening_keeps_it_pending(bool approve, AbsenceStatus finalStatus)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var requester = new WeeklyAbsenceService(fixture, fixture.Access(Ana));
+        var administrator = new WeeklyAbsenceService(fixture, fixture.Access(Admin));
+        var adminInbox = fixture.Inbox(Admin);
+        var ownInbox = fixture.Inbox(Ana);
+        await requester.RequestAsync(Monday, AbsenceType.Unpaid, 2);
+        var absenceNotice = Assert.Single((await adminInbox.ListAsync()).Items);
+        var blockId = (await adminInbox.FindTargetAsync(absenceNotice.Id))!.ResourceId;
+        await administrator.DecideAsync(blockId, approve: true);
+        var approved = await ownInbox.FindTargetAsync(Assert.Single((await ownInbox.ListAsync()).Items).Id);
+        Assert.Equal(AbsenceStatus.Approved, Assert.Single(approved!.Request!.Days).Status);
+        await requester.RequestReturnAsync(blockId, 2);
+
+        var notice = (await adminInbox.ListAsync()).Items[0];
+        await adminInbox.OpenAsync(notice.Id);
+        var pending = (await adminInbox.FindTargetAsync(notice.Id))!.Request!;
+        Assert.True(pending.CanDecide);
+        Assert.Equal(2m, pending.Return!.Hours);
+        Assert.Equal(AbsenceStatus.Pending, pending.Return.Status);
+
+        await administrator.DecideReturnAsync(blockId, pending.Return.Id, approve);
+        await administrator.DecideReturnAsync(blockId, pending.Return.Id, approve);
+        var decisions = (await ownInbox.ListAsync()).Items;
+        Assert.Equal(2, decisions.Count);
+        var decision = (await ownInbox.FindTargetAsync(decisions[0].Id))!.Request!;
+        Assert.False(decision.CanDecide);
+        Assert.Equal(pending.Return.Id, decision.Return!.Id);
+        Assert.Equal(finalStatus, decision.Return.Status);
+        Assert.Equal(approve ? AbsenceStatus.Returned : AbsenceStatus.Approved, Assert.Single(decision.Days).Status);
+    }
+
+    [Fact]
+    public async Task Personal_activity_notices_keep_private_title_and_description_hidden_and_survive_deletion()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var owner = new PersonalActivityService(fixture, fixture.Access(Ana));
+        await owner.CreateAsync(Monday.ToDateTime(new TimeOnly(9, 0)), Monday.ToDateTime(new TimeOnly(10, 0)),
+            "Título privado", "Detalle privado");
+        var admin = fixture.Inbox(Admin);
+        var notice = Assert.Single((await admin.ListAsync()).Items);
+        var target = (await admin.FindTargetAsync(notice.Id))!;
+        Assert.Equal("Ocupado", target.Personal!.Title);
+        Assert.Null(target.Personal.Description);
+        Assert.Null(target.Request);
+        Assert.Equal(0, await fixture.Inbox(Ana).CountAsync());
+        await owner.RemoveAsync(target.ResourceId);
+        Assert.Equal(NotificationService.Unavailable, Assert.Single((await admin.ListAsync()).Items).Text);
+        Assert.Null(await admin.OpenAsync(notice.Id));
+        Assert.True(Assert.Single((await admin.ListAsync()).Items).IsRead);
+    }
+
+    [Fact]
+    public async Task Only_effective_assignment_changes_notify_and_reassignment_revokes_the_old_destination()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = new ActivityService(fixture, fixture.Access(Admin));
+        var activity = await service.CreateAsync(new() { Title = "Actividad recién asignada", PersonId = Ana });
+        var ana = fixture.Inbox(Ana);
+        var item = Assert.Single((await ana.ListAsync()).Items);
+        Assert.Equal(activity.Id, (await ana.FindTargetAsync(item.Id))!.ResourceId);
+        Assert.Null(activity.ProjectId);
+        Assert.Equal($"/avisos/{item.Id}", await ana.OpenAsync(item.Id));
+
+        await service.UpdateAsync(activity.Id, new() { Title = "Mismo responsable", PersonId = Ana });
+        Assert.Single((await ana.ListAsync()).Items);
+        await service.UpdateAsync(activity.Id, new() { Title = "Otra persona", PersonId = Bruno });
+        Assert.Equal(NotificationService.Unavailable, Assert.Single((await ana.ListAsync()).Items).Text);
+        Assert.Null(await ana.FindTargetAsync(item.Id));
+        var bruno = fixture.Inbox(Bruno);
+        Assert.Equal(activity.Id, (await bruno.FindTargetAsync(Assert.Single((await bruno.ListAsync()).Items).Id))!.ResourceId);
+        Assert.Equal(0, await fixture.Inbox(Admin).CountAsync());
+    }
+
+    [Fact]
+    public async Task Activity_mentions_and_replies_recheck_participants_and_only_notify_once()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = new ActivityService(fixture, fixture.Access(Ana));
+        var activity = await service.CreateOwnAsync(new() { Title = "Hilo de actividad" });
+        var other = await service.CreateOwnAsync(new() { Title = "Otro hilo" });
+        var owner = new ActivityCollaborationService(fixture, fixture.Access(Ana));
+        var moderator = new ActivityCollaborationService(fixture, fixture.Access(Admin));
+
+        await owner.AddCommentAsync(activity.Id, "@Administrador @Ana @Bruno", [Admin, Admin, Ana, Bruno], null);
+        var parent = Assert.Single((await owner.GetAsync(activity.Id)).Comments);
+        Assert.Equal(0, await fixture.Inbox(Bruno).CountAsync());
+        Assert.Equal(0, await fixture.Inbox(Ana).CountAsync());
+        var adminInbox = fixture.Inbox(Admin);
+        var mention = Assert.Single((await adminInbox.ListAsync()).Items);
+        Assert.Equal(parent.Id, (await adminInbox.FindTargetAsync(mention.Id))!.CommentId);
+        await Assert.ThrowsAsync<ArgumentException>(() => moderator.AddCommentAsync(other.Id, "Respuesta", [], parent.Id));
+
+        await moderator.AddCommentAsync(activity.Id, "@Ana confirmado", [Ana], parent.Id);
+        var anaInbox = fixture.Inbox(Ana);
+        var reply = Assert.Single((await anaInbox.ListAsync()).Items);
+        var chosen = (await anaInbox.FindTargetAsync(reply.Id))!;
+        Assert.Equal(activity.Id, chosen.ResourceId);
+        Assert.Equal((await owner.GetAsync(activity.Id)).Comments[0].Id, chosen.CommentId);
+        Assert.NotEqual(parent.Id, chosen.CommentId);
+
+        await owner.AddCommentAsync(activity.Id, "Sin mención");
+        var plain = (await owner.GetAsync(activity.Id)).Comments[0];
+        await moderator.AddCommentAsync(activity.Id, "Respuesta sin mención", [], plain.Id);
+        Assert.Single((await anaInbox.ListAsync()).Items);
+    }
+
+    [Fact]
+    public async Task Radar_notifies_members_only_and_archiving_makes_the_exact_comment_unavailable()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        int frontId;
+        await using (var db = fixture.CreateDbContext())
+        {
+            var front = new OpenFront { Title = "Hilo privado", PersonId = Ana };
+            db.OpenFronts.Add(front);
+            await db.SaveChangesAsync();
+            frontId = front.Id;
+            db.OpenFrontCollaborators.Add(new() { OpenFrontId = frontId, PersonId = Bruno });
+            await db.SaveChangesAsync();
+        }
+        var radar = new OpenFrontService(fixture);
+        var ana = await fixture.Access(Ana).UserAsync();
+        var bruno = await fixture.Access(Bruno).UserAsync();
+        var parent = await radar.AddCommentAsync(ana, frontId, "@Bruno @Administrador @Clara", [Bruno, Admin, Clara], null);
+        Assert.Equal(0, await fixture.Inbox(Admin).CountAsync());
+        Assert.Equal(0, await fixture.Inbox(Clara).CountAsync());
+        var brunoInbox = fixture.Inbox(Bruno);
+        var item = Assert.Single((await brunoInbox.ListAsync()).Items);
+        Assert.Equal($"/frentes-abiertos?aviso={item.Id}", await brunoInbox.OpenAsync(item.Id));
+        Assert.Equal(parent.Id, (await brunoInbox.FindTargetAsync(item.Id))!.CommentId);
+
+        await radar.AddCommentAsync(bruno, frontId, "Respuesta sin mención nueva", [], parent.Id);
+        Assert.Single((await fixture.Inbox(Ana).ListAsync()).Items);
+        await using (var db = fixture.CreateDbContext())
+            await db.OpenFronts.Where(x => x.Id == frontId).ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, OpenFrontStatus.Archived));
+        Assert.Null(await brunoInbox.FindTargetAsync(item.Id));
+        Assert.Equal(NotificationService.Unavailable, Assert.Single((await brunoInbox.ListAsync()).Items).Text);
+    }
+
+    private sealed class Fixture(SqliteConnection connection, DbContextOptions<ProjectManagerDbContext> options)
+        : IDbContextFactory<ProjectManagerDbContext>, IAsyncDisposable
+    {
+        public ProjectManagerDbContext CreateDbContext() => new(options);
+        public ValueTask DisposeAsync() => connection.DisposeAsync();
+        public WorkAccess Access(int person) => new(new Session(person), this);
+        public NotificationService Inbox(int person) => new(this, Access(person));
+
+        public static async Task<Fixture> CreateAsync()
+        {
+            var connection = new SqliteConnection("Data Source=:memory:");
+            await connection.OpenAsync();
+            var fixture = new Fixture(connection, new DbContextOptionsBuilder<ProjectManagerDbContext>().UseSqlite(connection).Options);
+            await using var db = fixture.CreateDbContext();
+            await db.Database.EnsureCreatedAsync();
+            db.People.AddRange(new Person { Id = Ana, Name = "Ana" }, new Person { Id = Bruno, Name = "Bruno" },
+                new Person { Id = Clara, Name = "Clara" });
+            await db.SaveChangesAsync();
+            db.PersonWorkdays.AddRange(new PersonWorkday { PersonId = Ana, DayOfWeek = DayOfWeek.Monday, WorkingHours = 2 },
+                new PersonWorkday { PersonId = Ana, DayOfWeek = DayOfWeek.Tuesday, WorkingHours = 2 });
+            await db.SaveChangesAsync();
+            return fixture;
+        }
+    }
+
+    private sealed class Session(int id) : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim("PersonId", id.ToString()),
+                new Claim("auth_source", "selector")], "Cookies"))));
+    }
+}

@@ -158,6 +158,7 @@ builder.Services.AddScoped<PersonService>();
 builder.Services.AddScoped<LeaveDayService>();
 builder.Services.AddScoped<WeeklyAbsenceService>();
 builder.Services.AddScoped<PersonalActivityService>();
+builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<ActivityService>();
 builder.Services.AddScoped<ActivityCollaborationService>();

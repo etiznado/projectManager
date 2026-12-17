@@ -5,6 +5,7 @@ Punto de consulta para las reglas del producto, la arquitectura y la operación.
 | Documento | Contenido |
 | --- | --- |
 | [Diseño funcional](product-design.md) | Modelo de esfuerzo, plan semanal, registro de tiempo, capacidad y acuerdos de interacción |
+| [Notificaciones](notifications.md) | Bandeja, lectura, destinatarios y acceso a los elementos vinculados |
 | [Arquitectura](architecture.md) | Dominio, servicios, identidad, permisos y patrones de implementación |
 | [Entorno de desarrollo](development.md) | Stack, build, pruebas, SQL y límites al trabajar con una instancia en uso |
 | [Arranque local privado](local-test.md) | Perfil sintético, scripts, TLS, credencial existente y configuración privada |

@@ -19,7 +19,14 @@
         @if (data is not null)
         {
             <form class="comment-form new-comment" @onsubmit="AddCommentAsync" @onsubmit:preventDefault>
-                <textarea aria-label="Escribe un comentario" placeholder="Escribe un comentario…" @bind="newComment" @bind:event="oninput" maxlength="@ActivityComment.MaxBodyLength" rows="1"></textarea>
+                @if (replyTo is not null)
+                {
+                    <div class="comment-reply">Respuesta a @replyTo.Author
+                        <button type="button" class="secondary" @onclick="() => replyTo = null">Cancelar respuesta</button>
+                    </div>
+                }
+                <MentionEditor @bind-Text="newComment" MaxLength="@ActivityComment.MaxBodyLength" Disabled="busy"
+                               Options="mentionOptions" Selected="SelectMention" />
                 <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(newComment))">Guardar</button>
             </form>
 
@@ -28,7 +35,8 @@
                 <ul class="activity-comments" aria-label="Comentarios">
                     @foreach (var comment in data.Comments)
                     {
-                        <li @key="comment.Id">
+                        <li @key="comment.Id" id="@($"activity-comment-{comment.Id}")"
+                            class="@(HighlightCommentId == comment.Id ? "comment-highlight" : null)" tabindex="-1">
                             <span class="comment-avatar" aria-hidden="true">@Initials(comment.Author)</span>
                             <div class="comment-content">
                                 <div class="comment-meta">
@@ -59,7 +67,13 @@
                                 }
                                 else
                                 {
+                                    @if (comment.ReplyToId is int parentId && data.Comments.FirstOrDefault(x => x.Id == parentId) is { } parent)
+                                    {
+                                        <small class="muted">Respuesta a @parent.Author</small>
+                                    }
                                     <p class="comment-text">@comment.Body</p>
+                                    <button type="button" class="secondary comment-reply-button" disabled="@busy"
+                                            @onclick="() => replyTo = comment">Responder</button>
                                 }
                             </div>
                         </li>
@@ -196,12 +210,21 @@
     private bool disposed;
     private string? error;
     private string newComment = "";
+    private IReadOnlyList<MentionOption> mentionOptions = [];
+    private readonly HashSet<int> mentioned = [];
+    private ActivityCollaborationService.Comment? replyTo;
+    private int? highlighted;
+    [Parameter] public int? HighlightCommentId { get; set; }
     private string editComment = "";
     private int? editingId;
 
     protected override async Task OnInitializedAsync()
     {
-        await ExecuteAsync(RefreshAsync);
+        await ExecuteAsync(async () =>
+        {
+            await RefreshAsync();
+            mentionOptions = await Collaboration.MentionOptionsAsync(ActivityId, Lifetime);
+        });
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -222,16 +245,25 @@
                 StateHasChanged();
             }
         }
+        if (module is not null && data is not null && HighlightCommentId is int id && highlighted != id)
+        {
+            highlighted = id;
+            await module.InvokeVoidAsync("highlightComment", $"activity-comment-{id}");
+        }
     }
 
     private async Task RefreshAsync() => data = await Collaboration.GetAsync(ActivityId, Lifetime);
 
     private Task AddCommentAsync() => ExecuteAsync(async () =>
     {
-        await Collaboration.AddCommentAsync(ActivityId, newComment, Lifetime);
+        await Collaboration.AddCommentAsync(ActivityId, newComment, mentioned, replyTo?.Id, Lifetime);
         newComment = "";
+        mentioned.Clear();
+        replyTo = null;
         await RefreshAsync();
     });
+
+    private void SelectMention(MentionOption option) => mentioned.Add(option.Id);
 
     private void StartEdit(ActivityCollaborationService.Comment comment)
     {

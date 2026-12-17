@@ -126,6 +126,7 @@
 .fronts-card-actions .fronts-filter, .fronts-heading-actions .fronts-filter { min-height: 32px; padding: .33rem .65rem; }
 .fronts-dialog-context { color: var(--muted); overflow-wrap: anywhere; }
 .fronts-dialog-error { color: var(--danger, var(--text)); font-weight: 600; }
+.front-comment-highlight { outline: 2px solid currentColor; outline-offset: -2px; }
 .fronts-share-options { display: grid; gap: .35rem; max-height: 40vh; overflow: auto; border: 1px solid var(--panel-border); border-radius: 8px; }
 .fronts-share-option { display: flex; align-items: center; gap: .65rem; padding: .25rem .35rem; overflow-wrap: anywhere; }
 .fronts-share-option input { width: 1rem; height: 1rem; flex: none; }

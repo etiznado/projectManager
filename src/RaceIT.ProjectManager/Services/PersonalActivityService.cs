@@ -34,10 +34,14 @@ public sealed class PersonalActivityService(IDbContextFactory<ProjectManagerDbCo
         if (db.Database.IsSqlServer())
             await db.Database.SqlQuery<int>($"SELECT [Id] AS [Value] FROM [People] WITH (UPDLOCK) WHERE [Id] = {owner}").SingleAsync();
         var overlap = await HasOverlapAsync(db, owner, start, end);
-        db.PersonalActivities.Add(new PersonalActivity
+        var activity = new PersonalActivity
         {
             PersonId = owner, Start = start, End = end, Title = title, Description = description
-        });
+        };
+        db.PersonalActivities.Add(activity);
+        await db.SaveChangesAsync();
+        await NotificationService.NotifyAdministratorsAsync(db, owner, NotificationKind.PersonalActivityCreated,
+            activity.Id, mobileProfile);
         await db.SaveChangesAsync();
         await tx.CommitAsync();
         return overlap;

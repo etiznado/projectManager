@@ -1,0 +1,188 @@
+@implements IDisposable
+@inject NotificationService Notifications
+@inject NavigationManager Navigation
+@inject ILogger<NotificationBell> Logger
+
+<div class="notification-bell" @onkeydown="OnKeyDownAsync">
+    <button type="button" id="notification-bell" class="secondary bell-toggle" @ref="toggle"
+            aria-label="@($"Notificaciones, {unread} sin leer")" aria-expanded="@Open.ToString().ToLowerInvariant()"
+            aria-controls="notification-panel" @onclick="() => OpenChanged.InvokeAsync(!Open)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 6-2 8-3 9h18c-1-1-3-3-3-9m-8 12a2 2 0 0 0 4 0" /></svg>
+        @if (unread > 0)
+        {
+            <span class="bell-counter" aria-hidden="true">@unread</span>
+        }
+    </button>
+    <section id="notification-panel" class="notification-panel" aria-label="Notificaciones" hidden="@(!Open)">
+        <header>
+            <strong>Notificaciones</strong>
+            <button type="button" class="secondary" disabled="@(busy || unread == 0)" @onclick="MarkAllAsync">
+                Marcar todas como leídas
+            </button>
+        </header>
+        @if (error is not null) { <p role="status">@error</p> }
+        @if (items.Count == 0 && !busy && error is null)
+        {
+            <p>Sin notificaciones.</p>
+        }
+        <ul>
+            @foreach (var row in items)
+            {
+                <li @key="row.Id">
+                    <button type="button" class="secondary notice-item @(row.IsRead ? null : "unread")" disabled="busy"
+                            @onclick="() => OpenNoticeAsync(row.Id)">
+                        <span>@row.Text</span>
+                        <small>@(row.IsRead ? "Leída" : "Sin leer") · @DateTime.SpecifyKind(row.CreatedAtUtc, DateTimeKind.Utc).ToLocalTime().ToString("dd/MM HH:mm")</small>
+                    </button>
+                </li>
+            }
+        </ul>
+        @if (moreBefore is not null)
+        {
+            <button type="button" class="secondary" disabled="busy" @onclick="LoadMoreAsync">Cargar más</button>
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly SemaphoreSlim readGate = new(1);
+    private readonly List<NotificationService.Item> items = [];
+    private ElementReference toggle;
+    private bool wasOpen, initialized, busy, disposed;
+    private long? moreBefore;
+    private int unread;
+    private string? error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var opening = Open && !wasOpen;
+        wasOpen = Open;
+        if (opening)
+        {
+            items.Clear();
+            moreBefore = null;
+            await ReadAsync(async token =>
+            {
+                await LoadPageAsync(null, token);
+                unread = await Notifications.CountAsync(token);
+            });
+        }
+        else if (!initialized)
+        {
+            initialized = true;
+            await ReadAsync(async token => unread = await Notifications.CountAsync(token));
+        }
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) _ = PollAsync(lifetime.Token);
+        return Task.CompletedTask;
+    }
+
+    private async Task PollAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+                await InvokeAsync(async () =>
+                {
+                    await ReadAsync(async ct => unread = await Notifications.CountAsync(ct), quiet: true);
+                    if (!disposed) StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task ReadAsync(Func<CancellationToken, Task> read, bool quiet = false)
+    {
+        if (disposed || quiet && busy) return;
+        var token = lifetime.Token;
+        var entered = false;
+        try
+        {
+            await readGate.WaitAsync(token);
+            entered = true;
+            busy = true;
+            if (!quiet) error = null;
+            await read(token);
+        }
+        catch (OperationCanceledException) when (disposed) { }
+        catch (UnauthorizedAccessException)
+        {
+            items.Clear();
+            unread = 0;
+            moreBefore = null;
+            if (!quiet) error = "Inicia sesión para consultar tus notificaciones.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Unable to load application notifications.");
+            if (!quiet) error = "No se pudieron consultar las notificaciones.";
+        }
+        finally
+        {
+            if (entered)
+            {
+                busy = false;
+                readGate.Release();
+            }
+        }
+    }
+
+    private async Task LoadPageAsync(long? before, CancellationToken token)
+    {
+        var page = await Notifications.ListAsync(before, token);
+        token.ThrowIfCancellationRequested();
+        if (before is null) items.Clear();
+        items.AddRange(page.Items);
+        moreBefore = page.MoreBefore;
+    }
+
+    private Task LoadMoreAsync() => ReadAsync(token => LoadPageAsync(moreBefore, token));
+
+    private Task MarkAllAsync() => ReadAsync(async token =>
+    {
+        await Notifications.MarkAllReadAsync(token);
+        await LoadPageAsync(null, token);
+        unread = await Notifications.CountAsync(token);
+    });
+
+    private Task OpenNoticeAsync(long id) => ReadAsync(async token =>
+    {
+        var destination = await Notifications.OpenAsync(id, token);
+        token.ThrowIfCancellationRequested();
+        if (destination is not null)
+        {
+            await OpenChanged.InvokeAsync(false);
+            Navigation.NavigateTo(destination);
+            unread = await Notifications.CountAsync(token);
+        }
+        else
+        {
+            await LoadPageAsync(null, token);
+            unread = await Notifications.CountAsync(token);
+            error = NotificationService.Unavailable;
+        }
+    });
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key != "Escape" || !Open) return;
+        await OpenChanged.InvokeAsync(false);
+        await toggle.FocusAsync();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

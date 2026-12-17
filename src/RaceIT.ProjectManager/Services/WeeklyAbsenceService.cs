@@ -32,6 +32,9 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
             }).ToArray();
             await ValidateAvailableAsync(db, blocks);
             db.WeekAbsences.AddRange(blocks);
+            await db.SaveChangesAsync();
+            await NotificationService.NotifyAdministratorsAsync(db, actor.Id, NotificationKind.AbsenceRequested,
+                blocks[0].Id, mobileProfile);
         });
     }
 
@@ -70,16 +73,22 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
                     AddMovement(db, block, block.Hours, null);
                 Resolve(block, actor, status, resolvedAt);
             }
+            if (status != AbsenceStatus.Withdrawn)
+                NotificationService.Add(db, actor, [selected.PersonId], status == AbsenceStatus.Approved
+                    ? NotificationKind.AbsenceApproved : NotificationKind.AbsenceRejected, blocks[0].Id);
         });
 
-    public Task RequestReturnAsync(int absenceId, decimal hours) => ChangeAsync(absenceId, false, (db, block, actor) =>
+    public Task RequestReturnAsync(int absenceId, decimal hours) => ChangeAsync(absenceId, false, async (db, block, actor) =>
     {
         ValidateHours(hours, allowFractions: block.Type == AbsenceType.Unpaid);
         if (block.Status != AbsenceStatus.Approved || hours > block.RemainingHours)
             throw ReturnLimit(block);
         if (block.PendingReturn is not null) throw new ArgumentException("Ya hay una devolución pendiente.");
-        block.Returns.Add(new AbsenceReturn { Hours = hours, RequestedAtUtc = DateTime.UtcNow });
-        return Task.CompletedTask;
+        var request = new AbsenceReturn { Hours = hours, RequestedAtUtc = DateTime.UtcNow };
+        block.Returns.Add(request);
+        await db.SaveChangesAsync();
+        await NotificationService.NotifyAdministratorsAsync(db, actor, NotificationKind.ReturnRequested,
+            request.Id, mobileProfile);
     });
 
     public Task DecideReturnAsync(int absenceId, int returnId, bool approve) =>
@@ -101,6 +110,8 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
             request.Status = status;
             request.ResolvedById = actor;
             request.ResolvedAtUtc = DateTime.UtcNow;
+            NotificationService.Add(db, actor, [block.PersonId], approve
+                ? NotificationKind.ReturnApproved : NotificationKind.ReturnRejected, request.Id);
             return Task.CompletedTask;
         });
 

@@ -16,11 +16,12 @@
 }
 
 .navigation-toggle { display: none; }
-.navigation-toggle svg, .logout-button svg, .settings-toggle svg { display: block; width: 24px; height: 24px; }
+.navigation-toggle svg, .logout-button svg { display: block; width: 24px; height: 24px; }
 .logout-button, .settings-toggle { padding: .45rem .6rem; margin: 0; }
 .navigation-items { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
 .app-navigation { margin-left: auto; }
-.account { position: relative; margin-left: 1rem; }
+.account-actions { position: relative; display: flex; align-items: center; gap: .45rem; margin-left: 1rem; }
+.account { position: relative; }
 .account-toggle { margin: 0; max-width: 19ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-options {
     position: absolute; z-index: 6; top: calc(100% + .45rem); right: 0;
@@ -29,12 +30,10 @@
 }
 .account-options[hidden] { display: none; }
 .account-options a { padding: .45rem .6rem; }
-.account-options .logout-button { width: 100%; text-align: left; }
-.settings { position: relative; }
+.account-options .logout-button, .account-options .settings-toggle { width: 100%; text-align: left; }
 .settings-panel {
-    position: absolute; z-index: 5; top: calc(100% + .45rem); right: 0;
     display: flex; align-items: center; gap: .75rem; padding: .6rem .8rem;
-    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 8px; white-space: nowrap;
+    border: 1px solid var(--panel-border); border-radius: 8px; white-space: nowrap;
 }
 .settings-panel:has(.user-settings-link) { flex-wrap: wrap; width: max-content; max-width: min(16rem, 88vw); }
 .user-settings-link { flex-basis: 100%; }
@@ -58,7 +57,7 @@
     .app-navigation form { align-self: flex-end; }
     .settings-panel { position: static; margin-top: .4rem; width: fit-content; }
     .app-header .app-navigation { order: 1; }
-    .account { margin-left: 0; }
+    .account-actions { margin-left: 0; }
     .account-toggle { max-width: 32vw; }
 }
 

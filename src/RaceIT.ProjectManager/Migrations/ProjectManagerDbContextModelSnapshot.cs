@@ -162,6 +162,13 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("MentionData")
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("ReplyToId")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AuthorId");
@@ -621,6 +628,38 @@ namespace RaceIT.ProjectManager.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.Notification", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ReadAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RecipientId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TargetId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecipientId", "Id");
+
+                    b.HasIndex("RecipientId", "ReadAtUtc");
+
+                    b.ToTable("Notifications");
+                });
+
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFront", b =>
                 {
                     b.Property<int>("Id")
@@ -776,7 +815,14 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("MentionData")
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int>("OpenFrontId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ReplyToId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
@@ -1438,6 +1484,15 @@ namespace RaceIT.ProjectManager.Migrations
                         .WithMany()
                         .HasForeignKey("WeekAbsenceId")
                         .OnDelete(DeleteBehavior.NoAction);
+                });
+
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.Notification", b =>
+                {
+                    b.HasOne("RaceIT.ProjectManager.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.OpenFront", b =>

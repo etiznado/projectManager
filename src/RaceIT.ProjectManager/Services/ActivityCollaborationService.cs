@@ -4,9 +4,10 @@ using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
-public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
+public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
+    MobileReviewProfile? mobileProfile = null)
 {
-    public sealed record Comment(int Id, string Author, DateTime CreatedAtUtc, string Body, bool CanEdit);
+    public sealed record Comment(int Id, string Author, DateTime CreatedAtUtc, string Body, bool CanEdit, int? ReplyToId);
     public sealed record Photo(int Id, string Uploader, bool CanDelete, byte[] Thumbnail);
     public sealed record Detail(IReadOnlyList<Comment> Comments, IReadOnlyList<Photo> Photos);
 
@@ -18,7 +19,7 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
 
         var comments = await db.ActivityComments.AsNoTracking().Where(x => x.ActivityId == activityId)
             .OrderByDescending(x => x.Id)
-            .Select(x => new Comment(x.Id, x.Author.Name, x.CreatedAtUtc, x.Body, actor.Admin || x.AuthorId == actor.Id))
+            .Select(x => new Comment(x.Id, x.Author.Name, x.CreatedAtUtc, x.Body, actor.Admin || x.AuthorId == actor.Id, x.ReplyToId))
             .ToListAsync(cancellationToken);
         var photos = await db.ActivityPhotos.AsNoTracking().Where(x => x.ActivityId == activityId)
             .OrderByDescending(x => x.Id)
@@ -27,19 +28,49 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         return new(comments, photos);
     }
 
-    public async Task AddCommentAsync(int activityId, string body, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<MentionOption>> MentionOptionsAsync(int activityId, CancellationToken cancellationToken = default)
+    {
+        var actor = await GetActorAsync();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+        return await CommentMentions.OptionsAsync(CommentMentions.ActivityPeople(db, activityId).Where(x => x.Id != actor.Id),
+            db, mobileProfile, cancellationToken);
+    }
+
+    public Task AddCommentAsync(int activityId, string body, CancellationToken cancellationToken = default) =>
+        AddCommentAsync(activityId, body, [], null, cancellationToken);
+
+    public async Task AddCommentAsync(int activityId, string body, IReadOnlyCollection<int> mentions, int? replyToId,
+        CancellationToken cancellationToken = default)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = access.JarvisRequest is null ? null :
-            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         var actor = await GetActorAsync(db, cancellationToken);
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
-        db.ActivityComments.Add(new()
+        var text = Normalize(body);
+        var options = mentions.Count == 0 && replyToId is null ? [] :
+            await CommentMentions.OptionsAsync(CommentMentions.ActivityPeople(db, activityId), db, mobileProfile, cancellationToken);
+        var selected = CommentMentions.Selected(text, mentions, options);
+        var recipients = selected.Select(x => x.Id).ToList();
+        if (replyToId is int parentId)
         {
-            ActivityId = activityId, AuthorId = actor.Id, CreatedAtUtc = DateTime.UtcNow, Body = Normalize(body)
-        });
+            var parent = await db.ActivityComments.AsNoTracking().SingleOrDefaultAsync(
+                x => x.ActivityId == activityId && x.Id == parentId, cancellationToken)
+                ?? throw new ArgumentException("El comentario de origen ya no está disponible.");
+            if (options.Any(x => x.Id == parent.AuthorId) &&
+                CommentMentions.Read(parent.MentionData).Any(x => x.Id == actor.Id))
+                recipients.Add(parent.AuthorId);
+        }
+        var comment = new ActivityComment
+        {
+            ActivityId = activityId, AuthorId = actor.Id, CreatedAtUtc = DateTime.UtcNow, Body = text,
+            ReplyToId = replyToId, MentionData = CommentMentions.Store(selected)
+        };
+        db.ActivityComments.Add(comment);
         await db.SaveChangesAsync(cancellationToken);
-        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        NotificationService.Add(db, actor.Id, recipients, NotificationKind.ActivityComment, comment.Id);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task EditCommentAsync(int activityId, int commentId, string body, CancellationToken cancellationToken = default)
@@ -51,6 +82,7 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
             x => x.ActivityId == activityId && x.Id == commentId && (actor.Admin || x.AuthorId == actor.Id), cancellationToken)
             ?? throw new UnauthorizedAccessException("No puedes editar este comentario.");
         comment.Body = Normalize(body);
+        comment.MentionData = CommentMentions.Retain(comment.Body, comment.MentionData);
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -121,7 +153,8 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
     private async Task RequireActivityAsync(ProjectManagerDbContext db, (int Id, bool Admin) actor, int activityId,
         CancellationToken cancellationToken)
     {
-        if (!await db.Activities.AnyAsync(x => x.Id == activityId && (actor.Admin || x.PersonId == actor.Id), cancellationToken))
+        if (!await NotificationService.VisibleActivities(db, actor.Id, actor.Admin)
+            .AnyAsync(x => x.Id == activityId, cancellationToken))
         {
             if (access.JarvisRequest is not null) throw new KeyNotFoundException();
             throw new UnauthorizedAccessException("No puedes consultar la colaboración de esta actividad.");

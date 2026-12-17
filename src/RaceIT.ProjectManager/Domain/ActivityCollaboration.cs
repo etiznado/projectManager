@@ -10,6 +10,8 @@ public sealed class ActivityComment
     public Person Author { get; set; } = null!;
     public DateTime CreatedAtUtc { get; set; }
     public string Body { get; set; } = "";
+    public int? ReplyToId { get; init; }
+    public string? MentionData { get; set; }
 }
 
 public sealed class ActivityPhoto

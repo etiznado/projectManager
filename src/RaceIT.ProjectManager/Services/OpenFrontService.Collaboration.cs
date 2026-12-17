@@ -1,5 +1,6 @@
 using System.Data;
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using RaceIT.ProjectManager.Data;
@@ -9,7 +10,7 @@ namespace RaceIT.ProjectManager.Services;
 
 public sealed partial class OpenFrontService
 {
-    private static IQueryable<OpenFront> VisibleOpenFronts(ProjectManagerDbContext db, int personId) =>
+    internal static IQueryable<OpenFront> VisibleOpenFronts(ProjectManagerDbContext db, int personId) =>
         db.OpenFronts.AsNoTracking().Where(front => front.Status != OpenFrontStatus.Archived &&
             (front.PersonId == personId ||
              db.OpenFrontCollaborators.Any(member => member.OpenFrontId == front.Id && member.PersonId == personId)));
@@ -77,13 +78,27 @@ public sealed partial class OpenFrontService
         await RequireVisibleOpenFrontAsync(db, personId, frontId);
         var comments = await db.OpenFrontComments.AsNoTracking().Where(comment => comment.OpenFrontId == frontId)
             .OrderBy(comment => comment.Id)
-            .Select(comment => new OpenFrontCommentEntry(comment.Id, comment.Author.Name, comment.Body, comment.CreatedAtUtc))
+            .Select(comment => new OpenFrontCommentEntry(comment.Id, comment.Author.Name, comment.Body, comment.CreatedAtUtc)
+            { ReplyToId = comment.ReplyToId })
             .ToListAsync();
         await transaction.CommitAsync();
         return comments;
     }
 
-    public async Task<OpenFrontCommentEntry> AddCommentAsync(ClaimsPrincipal actor, int frontId, string? body)
+    public async Task<IReadOnlyList<MentionOption>> CommentMentionOptionsAsync(ClaimsPrincipal actor, int frontId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var personId = await RequireActiveActorAsync(db, actor);
+        await RequireVisibleOpenFrontAsync(db, personId, frontId);
+        return await CommentMentions.OptionsAsync(CommentMentions.FrontPeople(db, frontId).Where(x => x.Id != personId),
+            db, mobileProfile);
+    }
+
+    public Task<OpenFrontCommentEntry> AddCommentAsync(ClaimsPrincipal actor, int frontId, string? body) =>
+        AddCommentAsync(actor, frontId, body, [], null);
+
+    public async Task<OpenFrontCommentEntry> AddCommentAsync(ClaimsPrincipal actor, int frontId, string? body,
+        IReadOnlyCollection<int> mentions, int? replyToId)
     {
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(FrontAccessIsolation(db));
@@ -93,18 +108,35 @@ public sealed partial class OpenFrontService
         if (string.IsNullOrEmpty(text) || text.Length > OpenFrontComment.MaxBodyLength)
             throw new ArgumentException($"Escribe un comentario de hasta {OpenFrontComment.MaxBodyLength} caracteres.");
 
+        var options = mentions.Count == 0 && replyToId is null ? [] :
+            await CommentMentions.OptionsAsync(CommentMentions.FrontPeople(db, frontId), db, mobileProfile);
+        var selected = CommentMentions.Selected(text, mentions, options);
+        var recipients = selected.Select(x => x.Id).ToList();
+        if (replyToId is int parentId)
+        {
+            var parent = await db.OpenFrontComments.AsNoTracking().SingleOrDefaultAsync(
+                x => x.OpenFrontId == frontId && x.Id == parentId)
+                ?? throw new ArgumentException("El comentario de origen ya no está disponible.");
+            if (options.Any(x => x.Id == parent.AuthorId) &&
+                CommentMentions.Read(parent.MentionData).Any(x => x.Id == personId))
+                recipients.Add(parent.AuthorId);
+        }
         var author = await db.People.Where(person => person.Id == personId).Select(person => person.Name).SingleAsync();
         var comment = new OpenFrontComment
         {
             OpenFrontId = frontId,
             AuthorId = personId,
             Body = text,
-            CreatedAtUtc = DateTimeOffset.UtcNow
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            ReplyToId = replyToId,
+            MentionData = CommentMentions.Store(selected)
         };
         db.OpenFrontComments.Add(comment);
         await db.SaveChangesAsync();
+        NotificationService.Add(db, personId, recipients, NotificationKind.FrontComment, comment.Id);
+        await db.SaveChangesAsync();
         await transaction.CommitAsync();
-        return new OpenFrontCommentEntry(comment.Id, author, comment.Body, comment.CreatedAtUtc);
+        return new OpenFrontCommentEntry(comment.Id, author, comment.Body, comment.CreatedAtUtc) { ReplyToId = comment.ReplyToId };
     }
 
     private Task<int> RequireCollaborationActorAsync(ProjectManagerDbContext db, ClaimsPrincipal actor) =>
@@ -154,4 +186,7 @@ public sealed partial class OpenFrontService
 }
 
 public sealed record OpenFrontPerson(int Id, string Name);
-public sealed record OpenFrontCommentEntry(int Id, string Author, string Body, DateTimeOffset CreatedAtUtc);
+public sealed record OpenFrontCommentEntry(int Id, string Author, string Body, DateTimeOffset CreatedAtUtc)
+{
+    [JsonIgnore] public int? ReplyToId { get; init; }
+}

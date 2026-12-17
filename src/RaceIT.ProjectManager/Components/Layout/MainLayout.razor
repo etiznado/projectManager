@@ -23,14 +23,20 @@
                     {
                         <a href="/administracion" @onclick="CloseNavigation">Administración</a>
                     }
-                    <div class="settings">
-                        <button type="button" class="secondary settings-toggle" aria-label="Configuración" title="Configuración"
-                                aria-controls="app-settings" aria-expanded="@(settingsOpen ? "true" : "false")"
-                                @ref="settingsToggle" @onclick="ToggleSettings">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M10 3h4l.5 2.5 2 .9 2.3-1.4 2.2 2.2-1.4 2.3.9 2 2.5.5v3l-2.5.5-.9 2 1.4 2.3-2.2 2.2-2.3-1.4-2 .9-.5 2.5h-4l-.5-2.5-2-.9-2.3 1.4L3 19.8l1.4-2.3-.9-2L1 15v-3l2.5-.5.9-2L3 7.2 5.2 5l2.3 1.4 2-.9L10 3Z" transform="translate(0 -1)" />
-                                <circle cx="12" cy="12" r="3" />
-                            </svg>
+                </div>
+            </nav>
+            <div class="account-actions">
+                <NotificationBell Open="notificationsOpen" OpenChanged="SetNotificationsOpen" />
+                <div class="account" @onkeydown="NavigationKeyDown">
+                    <button type="button" class="secondary account-toggle" aria-controls="account-options"
+                            aria-expanded="@(accountOpen ? "true" : "false")" @ref="accountToggle" @onclick="ToggleAccount">
+                        @session.User.Identity?.Name <span aria-hidden="true">▾</span>
+                    </button>
+                    <div id="account-options" class="account-options" hidden="@(!accountOpen)">
+                        <a href="/mis-dias-libres" @onclick="CloseNavigation">Mis días libres</a>
+                        <button type="button" class="secondary settings-toggle" aria-controls="app-settings"
+                                aria-expanded="@(settingsOpen ? "true" : "false")" @ref="settingsToggle" @onclick="ToggleSettings">
+                            Ajustes
                         </button>
                         <div id="app-settings" class="settings-panel" hidden="@(!settingsOpen)">
                             @if (session.User.IsInRole("Administrador"))
@@ -61,20 +67,11 @@
                                 </span>
                             </button>
                         </div>
+                        <form method="post" action="/session/logout" data-enhance="false">
+                            <AntiforgeryToken />
+                            <button type="submit" class="secondary logout-button">Cerrar sesión</button>
+                        </form>
                     </div>
-                </div>
-            </nav>
-            <div class="account" @onkeydown="NavigationKeyDown">
-                <button type="button" class="secondary account-toggle" aria-controls="account-options"
-                        aria-expanded="@(accountOpen ? "true" : "false")" @ref="accountToggle" @onclick="ToggleAccount">
-                    @session.User.Identity?.Name <span aria-hidden="true">▾</span>
-                </button>
-                <div id="account-options" class="account-options" hidden="@(!accountOpen)">
-                    <a href="/mis-dias-libres" @onclick="CloseNavigation">Mis días libres</a>
-                    <form method="post" action="/session/logout" data-enhance="false">
-                        <AntiforgeryToken />
-                        <button type="submit" class="secondary logout-button">Cerrar sesión</button>
-                    </form>
                 </div>
             </div>
         </header>
@@ -90,7 +87,7 @@
 </div>
 
 @code {
-    private bool menuOpen, settingsOpen, accountOpen;
+    private bool menuOpen, settingsOpen, accountOpen, notificationsOpen;
     private ElementReference menuToggle, settingsToggle, accountToggle;
 
     protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
@@ -99,7 +96,7 @@
     {
         _ = InvokeAsync(() =>
         {
-            if (!menuOpen && !settingsOpen && !accountOpen) return;
+            if (!menuOpen && !settingsOpen && !accountOpen && !notificationsOpen) return;
             CloseNavigation();
             StateHasChanged();
         });
@@ -111,6 +108,8 @@
         else
         {
             accountOpen = false;
+            settingsOpen = false;
+            notificationsOpen = false;
             menuOpen = true;
         }
     }
@@ -120,33 +119,37 @@
         menuOpen = false;
         settingsOpen = false;
         accountOpen = false;
+        notificationsOpen = false;
     }
 
     private void ToggleAccount()
     {
         menuOpen = false;
         settingsOpen = false;
+        notificationsOpen = false;
         accountOpen = !accountOpen;
     }
 
-    private void ToggleSettings()
+    private void SetNotificationsOpen(bool value)
     {
-        accountOpen = false;
-        settingsOpen = !settingsOpen;
+        if (value) CloseNavigation();
+        notificationsOpen = value;
     }
+
+    private void ToggleSettings() => settingsOpen = !settingsOpen;
 
     private async Task NavigationKeyDown(KeyboardEventArgs e)
     {
         if (e.Key != "Escape") return;
-        if (accountOpen)
-        {
-            accountOpen = false;
-            await accountToggle.FocusAsync();
-        }
-        else if (settingsOpen)
+        if (settingsOpen)
         {
             settingsOpen = false;
             await settingsToggle.FocusAsync();
+        }
+        else if (accountOpen)
+        {
+            accountOpen = false;
+            await accountToggle.FocusAsync();
         }
         else if (menuOpen)
         {

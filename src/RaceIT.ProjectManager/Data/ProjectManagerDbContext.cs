@@ -9,6 +9,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     internal const string LeaveDayRaceIndexName = "IX_LeaveDayMovements_PersonId_RaceReferenceKey";
 
     public DbSet<Person> People => Set<Person>();
+    public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<LeaveDayMovement> LeaveDayMovements => Set<LeaveDayMovement>();
     public DbSet<WeekAbsence> WeekAbsences => Set<WeekAbsence>();
     public DbSet<PersonalActivity> PersonalActivities => Set<PersonalActivity>();
@@ -43,6 +44,12 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<Notification>(notification =>
+        {
+            notification.HasOne<Person>().WithMany().HasForeignKey(x => x.RecipientId);
+            notification.HasIndex(x => new { x.RecipientId, x.Id });
+            notification.HasIndex(x => new { x.RecipientId, x.ReadAtUtc });
+        });
         model.Entity<PersonWorkday>().HasKey(x => new { x.PersonId, x.DayOfWeek });
         model.Entity<InitiativeExpansion>(expansion =>
         {
@@ -268,6 +275,8 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<GoogleInvitation>().Property(x => x.ExpectedSubject).HasMaxLength(255);
         model.Entity<ActivityComment>().Property(x => x.Body).HasMaxLength(ActivityComment.MaxBodyLength);
         model.Entity<OpenFrontComment>().Property(x => x.Body).HasMaxLength(OpenFrontComment.MaxBodyLength);
+        model.Entity<ActivityComment>().Property(x => x.MentionData).HasMaxLength(8000);
+        model.Entity<OpenFrontComment>().Property(x => x.MentionData).HasMaxLength(8000);
         model.Entity<OpenFront>().Property(x => x.LastAdvance).HasMaxLength(2000);
         model.Entity<OpenFront>().Property(x => x.NextStep).HasMaxLength(2000);
         model.Entity<OpenFrontChange>().Property(x => x.OldValue).HasMaxLength(2000);
