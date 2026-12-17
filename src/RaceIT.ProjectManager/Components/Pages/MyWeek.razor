@@ -741,7 +741,7 @@ else if (!IsReadOnly && detail is not null)
         error = null;
         try
         {
-            await Plan.RemoveActivityFromWeekAsync(activityId, sourceWeek, snapshot);
+            await Plan.RemoveTimelineActivityFromWeekAsync(activityId, sourceWeek, snapshot);
             await RefreshWeekAsync();
             RevealPoolActivity(activityId);
             if (selectedId == activityId)

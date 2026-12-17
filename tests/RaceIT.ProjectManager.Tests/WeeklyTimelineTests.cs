@@ -64,6 +64,73 @@ public sealed class WeeklyTimelineTests
     }
 
     [Fact]
+    public async Task Vacation_reservation_counts_toward_daily_excess_without_blocking_the_drop()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = fixture.Plan(2);
+        var wednesday = Monday.AddDays(2);
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            // SQLite stores EF decimal values as text. Use a leading zero for this SQL Server check.
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO PersonWorkdays(PersonId,DayOfWeek,WorkingHours) VALUES(2,3,'08.00')");
+            var existing = (await db.PlanBlocks.FindAsync(2))!;
+            existing.ScheduledDate = wednesday;
+            existing.PlannedHours = 4m;
+            (await db.Activities.FindAsync(3))!.CurrentEstimateHours = 2m;
+            db.WeekAbsences.Add(new WeekAbsence
+            {
+                PersonId = 2, Date = wednesday, Type = AbsenceType.Vacation,
+                Hours = 3m, RemainingHours = 3m, Status = AbsenceStatus.Approved
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await service.AddFromPoolOnDayAsync(3, Monday, 0, new(wednesday));
+
+        var reloaded = await service.GetWeekAsync(Monday);
+        var timeline = WeekTimeline.Build(reloaded.Layout);
+        var day = timeline.Days[2];
+        Assert.Equal(3m, reloaded.ReservedHours);
+        Assert.Equal((8m, 5m, 6m, 1m), (day.WorkingHours, day.Capacity, day.PlannedHours, day.Excess));
+        Assert.Equal(8m, timeline.ChartHours);
+        Assert.Equal(new[] { 4m, 2m }, day.Bars.Select(bar => bar.Hours));
+        Assert.Equal((3, (DateOnly?)wednesday), (day.Bars[^1].ActivityId, day.Bars[^1].Date));
+    }
+
+    [Fact]
+    public async Task Equal_legacy_portions_on_different_days_are_distinct_move_sources()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = fixture.Plan(2);
+        var tuesday = Monday.AddDays(1);
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            var legacy = (await db.PlanBlocks.FindAsync(2))!;
+            legacy.ScheduledDate = null;
+            legacy.PlannedHours = 4m;
+            db.PersonWorkdays.AddRange(
+                new PersonWorkday { PersonId = 2, DayOfWeek = DayOfWeek.Monday, WorkingHours = 2m },
+                new PersonWorkday { PersonId = 2, DayOfWeek = DayOfWeek.Tuesday, WorkingHours = 2m });
+            await db.SaveChangesAsync();
+        }
+
+        var before = await Timeline(service);
+        var source = Assert.Single(before.Days[0].Bars);
+        var destination = Assert.Single(before.Days[1].Bars);
+        Assert.Equal((source.BlockId, source.Hours), (destination.BlockId, destination.Hours));
+
+        await service.MoveTimelineBarAsync(Monday, source, new(tuesday));
+        await service.MoveTimelineBarAsync(Monday, source, new(tuesday));
+
+        var after = await Timeline(service);
+        Assert.Empty(after.Days[0].Bars);
+        Assert.Equal(4m, after.Days[1].PlannedHours);
+        Assert.Equal(2m, after.Days[1].Excess);
+        Assert.Equal(source.BlockId, after.Days[1].Bars[^1].BlockId);
+        Assert.Equal(new[] { 2m, 2m }, after.Days[1].Bars.Select(bar => bar.Hours));
+    }
+
+    [Fact]
     public async Task Prepared_pool_drop_preserves_dates_and_rejects_stale_or_foreign_targets()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -107,7 +174,7 @@ public sealed class WeeklyTimelineTests
         Assert.Empty(WeekTimeline.Build(afterDay.Layout).Days[2].Bars);
         Assert.Equal(new[] { Monday, Monday.AddDays(1), Monday.AddDays(3), Monday.AddDays(4) },
             afterDay.Layout.Blocks.Select(b => b.ScheduledDate!.Value));
-        await service.RemoveActivityFromWeekAsync(2, Monday, afterDay.Layout.Blocks
+        await service.RemoveTimelineActivityFromWeekAsync(2, Monday, afterDay.Layout.Blocks
             .Select(b => new WeeklyPlanService.ActivityBlockSnapshot(b.BlockId, b.ScheduledDate, b.PlannedHours)).ToArray());
         var afterWeek = await service.GetWeekAsync(Monday);
         Assert.Empty(afterWeek.Layout.Blocks);
@@ -117,6 +184,41 @@ public sealed class WeeklyTimelineTests
         Assert.Equal(8m, (await checkedDb.Activities.FindAsync(2))!.CurrentEstimateHours);
         var recorded = await checkedDb.WorkRecords.SingleAsync();
         Assert.Equal((.5m, wednesday), (recorded.Hours, recorded.ManualWorkDate!.Value));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Timeline_withdrawal_preserves_legacy_neighbors_and_prior_callers_keep_consecutive_layout(bool fromTimeline)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = fixture.Plan(2);
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            var legacy = (await db.PlanBlocks.FindAsync(2))!;
+            legacy.ScheduledDate = null;
+            legacy.PlannedHours = 3m;
+            db.PersonWorkdays.AddRange(
+                new PersonWorkday { PersonId = 2, DayOfWeek = DayOfWeek.Monday, WorkingHours = 2m },
+                new PersonWorkday { PersonId = 2, DayOfWeek = DayOfWeek.Tuesday, WorkingHours = 2m });
+            db.PlanBlocks.Add(new PlanBlock { WeeklyPlanId = 2, ActivityId = 3, Position = 2, PlannedHours = 3m });
+            await db.SaveChangesAsync();
+        }
+        var before = await service.GetWeekAsync(Monday);
+        var snapshot = before.Layout.Blocks.Where(bar => bar.ActivityId == 2)
+            .Select(bar => new WeeklyPlanService.ActivityBlockSnapshot(bar.BlockId, bar.ScheduledDate, bar.PlannedHours)).ToArray();
+
+        if (fromTimeline)
+            await service.RemoveTimelineActivityFromWeekAsync(2, Monday, snapshot);
+        else
+            await service.RemoveActivityFromWeekAsync(2, Monday, snapshot);
+
+        var after = await Timeline(service);
+        Assert.Equal(3m, after.Bars.Sum(bar => bar.Hours));
+        Assert.All(after.Bars, bar => Assert.Equal(3, bar.ActivityId));
+        Assert.Equal(fromTimeline ? 0m : 2m, after.Days[0].PlannedHours);
+        Assert.Equal(1m, after.Days[1].PlannedHours);
+        Assert.Equal(fromTimeline ? 2m : 0m, after.Undated.Sum(bar => bar.Hours));
     }
 
     [Fact]
@@ -142,6 +244,10 @@ public sealed class WeeklyTimelineTests
         var portion = Assert.Single(original.Days[1].Bars, bar => bar.ActivityId == 2);
         var undated = Assert.Single(original.Undated);
         Assert.Equal(2m, undated.Hours);
+        var overflowChoice = new PlannedWorkDay(undated.BlockId, null);
+        Assert.Contains(overflowChoice, (await service.GetWeekAsync(Monday)).Layout.ManualWorkDays(3));
+        await service.RecordBlockTimeAsync(3, Monday, overflowChoice, .5m, null);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(0m, true), (await service.GetWeekAsync(Monday)).RecordedHours);
         await service.MoveTimelineBarAsync(Monday, portion, new(thursday));
         var afterMove = await Timeline(service);
         Assert.Equal(2m, Assert.Single(afterMove.Days[0].Bars).Hours);

@@ -63,7 +63,7 @@ Un administrador puede elegir su propia cuenta o consultar la planificación sem
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
 
-Al registrar tiempo manual desde el detalle de una barra propia, el registro conserva la fecha del tramo seleccionado aunque la actividad cambie de plan o responsable. Se admite la captura fechada hasta el domingo inclusive de la semana planeada, según la hora de Denver. Para un bloque totalmente fuera de jornada, el formulario indica que guardará las horas sin fecha. Las capturas manuales desde otras vistas o desde las actividades disponibles siguen sin fecha.
+Al registrar tiempo manual desde el detalle de una barra propia, el registro conserva la fecha del tramo seleccionado aunque la actividad cambie de plan o responsable. Se admite la captura fechada hasta el domingo inclusive de la semana planeada, según la hora de Denver. Al abrir una barra en «Fuera de jornada sin fecha», el formulario indica que guardará las horas sin fecha. Las capturas manuales desde otras vistas o desde las actividades disponibles siguen sin fecha.
 
 En el detalle propio de «Mi semana», tanto de un bloque como de una actividad disponible, «Iniciar», «Reanudar» y «Pausar» están disponibles hasta el domingo inclusive de la semana consultada. Al llegar el lunes a medianoche en Denver, el detalle abierto muestra el aviso de semana cerrada y deshabilita el temporizador. El servidor comprueba el plazo al ejecutar la acción, antes de cambiar una actividad o sesión. Una sesión que seguía abierta al cierre continúa activa.
 
@@ -104,18 +104,9 @@ Los bloques ordinarios conservan su acomodo consecutivo y sus horas; los tramos 
 
 Desde el detalle de una barra se puede quitar la planificación de ese día. Cuando la actividad está repartida, también se puede retirar toda la semana. Arrastrar una barra a disponibles o a su pestaña colapsada retira la semana y abre el panel. La retirada semanal conserva el reparto fechado como preparación. La actividad, su estimación y los registros de trabajo se conservan. Si disminuyó el esfuerzo pendiente, todavía se permite retirar la actividad. Para reincorporarla, se ajusta la preparación cuando excede ese límite. Si el reparto cambió desde su consulta, la retirada pide recargar la semana.
 
-### Columna Actividad / Contexto
-
-- Muestra título, proyecto y contexto de cada fila.
-- Se colapsa independientemente del pool.
-- Agregar dos flechas en la derecha del encabezado para colapsarla; al cerrarla queda una pestaña pequeña con icono para expandirla.
-- Expandida: barras con horas solamente; títulos en la columna.
-- Colapsada: barras con horas y el título que quepa, truncado con puntos suspensivos.
-- Con ambos paneles colapsados, el calendario aprovecha prácticamente todo el ancho.
-
 ### Detalle en modal
 
-Hacer clic en una fila o en su barra selecciona la misma actividad y abre su detalle en un modal: título completo, descripción si existe, proyecto, estado, estimación, horas registradas y pendientes; controles para iniciar, pausar, reanudar, registrar tiempo y completar según corresponda. La edición de horas del bloque vive en este modal, con máximo igual a las horas pendientes. Cerrar con la ✕, clic en el fondo o Escape conserva el contexto seleccionado y actualiza la lista al guardar.
+Al seleccionar una barra se abre el detalle de su actividad en un modal. El detalle reúne el título completo, la descripción si existe, el proyecto, el estado, la estimación y las horas registradas y pendientes. Los controles de trabajo permiten iniciar, pausar, reanudar, registrar tiempo y completar según corresponda. La edición de las horas planeadas usa las horas pendientes como límite. Cerrar con la ✕, clic en el fondo o Escape conserva el contexto seleccionado y actualiza la lista al guardar.
 
 Es el detalle de la actividad seleccionada, no una lista de actividades terminadas.
 
@@ -275,7 +266,7 @@ Las fechas de los bloques se calculan con orden, horas y jornada; los registros 
 
 ## Validación funcional y entrega incremental
 
-Comprobar que una actividad sin fechas entra al pool, que el orden vertical acomoda sus horas, que los paneles funcionan de manera independiente y que una fila y su barra abren el mismo detalle. Verificar que registrar tiempo no completa automáticamente, que un conflicto compartido señala a todos los proyectos involucrados, que cambiar de semana conserva el historial y que las plantillas no alteran copias antiguas. Validar los permisos con las dos cuentas.
+Comprobar que una actividad sin fechas entra al pool, que el orden vertical acomoda sus horas dentro del día, que se puede colapsar el pool y que cada barra abre el detalle de su actividad. Verificar que registrar tiempo no completa automáticamente, que un conflicto compartido señala a todos los proyectos involucrados, que cambiar de semana conserva el historial y que las plantillas no alteran copias antiguas. Validar los permisos con las dos cuentas.
 
 Revisar primero el código existente, identificar lo que ya funciona y lo que mezcla conceptos, y proponer una primera etapa pequeña. Usarla antes de ampliar el alcance.
 

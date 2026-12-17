@@ -22,9 +22,17 @@ public sealed partial class WeeklyPlanService
             b.Activity.PersonId == personId) ?? throw MissingBlock();
         var timeline = await ReadTimelineAsync(db, weekStart, personId, ordered);
         var destination = timeline.Days.Single(day => day.Date == target.Date).Bars;
-        if (target.Anchor == observed && target.Date == observed.Date && destination.Contains(observed)) return;
-        if (AtTimelineDestination(destination, observed, target)) return;
-        if (!timeline.Bars.Contains(observed)) throw TimelineChanged();
+        if (timeline.Bars.Contains(observed))
+        {
+            // Equal portions of one legacy block can appear on several days.
+            if (observed.Date == target.Date &&
+                (target.Anchor == observed || AtTimelineDestination(destination, observed, target))) return;
+        }
+        else
+        {
+            if (source.ScheduledDate == target.Date && AtTimelineDestination(destination, observed, target)) return;
+            throw TimelineChanged();
+        }
         ValidateAnchor(ordered, timeline, target, personId);
 
         var mapped = MaterializeAffectedTimeline(db, ordered, timeline, [source], observed);
@@ -34,7 +42,7 @@ public sealed partial class WeeklyPlanService
         ordered.Remove(moving);
         var insertion = target.Anchor is { } anchor ? ordered.IndexOf(mapped[anchor]) + (target.After ? 1 : 0) : ordered.Count;
         ordered.Insert(insertion, moving);
-        for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index + 1;
+        UpdateBlockPositions(ordered);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
     }
@@ -63,7 +71,7 @@ public sealed partial class WeeklyPlanService
             ordered.Remove(removed);
             db.PlanBlocks.Remove(removed);
         }
-        for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index + 1;
+        UpdateBlockPositions(ordered);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
     }
@@ -110,14 +118,22 @@ public sealed partial class WeeklyPlanService
     private static ArgumentException TimelineChanged() =>
         new("La planificación cambió. Recarga la semana antes de continuar.");
 
+    private static bool UsesAutomaticCursor(PlanBlock block) =>
+        block.ScheduledDate is null ? !block.KeepsAutomaticSlot : block.KeepsAutomaticSlot;
+
+    private static void UpdateBlockPositions(List<PlanBlock> ordered)
+    {
+        for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index + 1;
+    }
+
     private static Dictionary<WeekTimelineBar, PlanBlock> MaterializeAffectedTimeline(ProjectManagerDbContext db,
-        List<PlanBlock> ordered, WeekTimeline timeline, IReadOnlyCollection<PlanBlock> affected, WeekTimelineBar? moved = null)
+        List<PlanBlock> ordered, WeekTimeline timeline, IReadOnlyCollection<PlanBlock> affected,
+        WeekTimelineBar? moved = null, int? removingActivityId = null)
     {
         var byId = ordered.ToDictionary(b => b.Id);
         var mapped = timeline.Bars.ToDictionary(bar => bar, bar => byId[bar.BlockId]);
         // Changes before an automatic block could otherwise advance or rewind its displayed day.
-        var start = ordered.FindIndex(block => affected.Contains(block) &&
-            (block.ScheduledDate is null ? !block.KeepsAutomaticSlot : block.KeepsAutomaticSlot));
+        var start = ordered.FindIndex(block => affected.Contains(block) && UsesAutomaticCursor(block));
         if (start < 0) return mapped;
 
         var byBlock = timeline.Bars.ToLookup(bar => bar.BlockId);
@@ -125,6 +141,7 @@ public sealed partial class WeeklyPlanService
         ordered.RemoveRange(start, suffix.Length);
         foreach (var block in suffix)
         {
+            if (block.ActivityId == removingActivityId) continue;
             if (block.ScheduledDate is not null || block.KeepsAutomaticSlot)
             {
                 ordered.Add(block);

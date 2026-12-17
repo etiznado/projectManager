@@ -43,7 +43,8 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
         foreach (var block in Blocks.Where(block => block.ActivityId == activityId))
         {
             var segments = Segments(block);
-            if (segments.Count == 0) options.Add(new(block.BlockId, null));
+            if (segments.Count == 0 || (block.ScheduledDate is null && BlockOverflow(block) > 0m))
+                options.Add(new(block.BlockId, null));
             foreach (var segment in segments)
                 options.Add(new(block.BlockId, visible[segment.DayIndex].Date));
         }

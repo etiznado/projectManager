@@ -302,13 +302,21 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         if (transaction is not null) await transaction.CommitAsync();
     }
 
-    public async Task RemoveActivityFromWeekAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks)
+    public Task RemoveActivityFromWeekAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks) =>
+        RemoveActivityFromWeekCoreAsync(activityId, weekStart, observedBlocks, preserveTimeline: false);
+
+    public Task RemoveTimelineActivityFromWeekAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks) =>
+        RemoveActivityFromWeekCoreAsync(activityId, weekStart, observedBlocks, preserveTimeline: true);
+
+    private async Task RemoveActivityFromWeekCoreAsync(int activityId, DateOnly weekStart,
+        IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks, bool preserveTimeline)
     {
         await access.RequireAuthenticatedAsync();
         var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         if (access.DotRequest is not null) await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        if (preserveTimeline) await RequireActiveTimelinePersonAsync(db, personId);
         await OwnedActivityAsync(db, activityId, personId);
         var current = await db.PlanBlocks.Where(b => b.ActivityId == activityId && b.WeeklyPlan.PersonId == personId && b.WeeklyPlan.WeekStart == weekStart).ToListAsync();
         // A retry after a completed withdrawal must not refresh or overwrite the preserved draft.
@@ -332,6 +340,15 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
             }
             WriteDraft(draft, dailyHours);
             draft.Revision = Math.Max(DateTime.UtcNow.Ticks, checked(draft.Revision + 1));
+        }
+        if (preserveTimeline && current.Any(UsesAutomaticCursor))
+        {
+            var plan = await LoadTimelinePlanAsync(db, weekStart, personId) ?? throw MissingBlock();
+            var ordered = plan.Blocks.OrderBy(b => b.Position).ThenBy(b => b.Id).ToList();
+            var timeline = await ReadTimelineAsync(db, weekStart, personId, ordered);
+            MaterializeAffectedTimeline(db, ordered, timeline, current, removingActivityId: activityId);
+            ordered.RemoveAll(block => block.ActivityId == activityId);
+            UpdateBlockPositions(ordered);
         }
         db.PlanBlocks.RemoveRange(current);
         await db.SaveChangesAsync();
