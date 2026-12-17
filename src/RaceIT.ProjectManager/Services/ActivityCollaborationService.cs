@@ -50,8 +50,8 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         var text = Normalize(body);
         var options = mentions.Count == 0 && replyToId is null ? [] :
             await CommentMentions.OptionsAsync(CommentMentions.ActivityPeople(db, activityId), db, mobileProfile, cancellationToken);
-        var selected = CommentMentions.Selected(text, mentions, options);
-        var recipients = selected.Select(x => x.Id).ToList();
+        var draft = CommentMentions.ResolveDraft(text, mentions, options);
+        var recipients = draft.Mentions.Select(x => x.Id).ToList();
         if (replyToId is int parentId)
         {
             var parent = await db.ActivityComments.AsNoTracking().SingleOrDefaultAsync(
@@ -63,8 +63,8 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         }
         var comment = new ActivityComment
         {
-            ActivityId = activityId, AuthorId = actor.Id, CreatedAtUtc = DateTime.UtcNow, Body = text,
-            ReplyToId = replyToId, MentionData = CommentMentions.Store(selected)
+            ActivityId = activityId, AuthorId = actor.Id, CreatedAtUtc = DateTime.UtcNow, Body = Normalize(draft.Body),
+            ReplyToId = replyToId, MentionData = CommentMentions.Store(draft.Mentions)
         };
         db.ActivityComments.Add(comment);
         await db.SaveChangesAsync(cancellationToken);

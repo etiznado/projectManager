@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
@@ -7,7 +9,7 @@ namespace RaceIT.ProjectManager.Services;
 
 public sealed record MentionOption(int Id, string Name);
 
-internal static class CommentMentions
+internal static partial class CommentMentions
 {
     internal static IQueryable<Person> ActivityPeople(ProjectManagerDbContext db, int activityId) =>
         db.People.AsNoTracking().Where(person => person.IsActive &&
@@ -31,8 +33,30 @@ internal static class CommentMentions
             .Select(x => new MentionOption(x.Id, x.Name)).ToListAsync(cancellationToken);
     }
 
-    internal static MentionOption[] Selected(string body, IReadOnlyCollection<int> ids, IEnumerable<MentionOption> options) =>
-        options.Where(person => ids.Contains(person.Id) && Contains(body, person.Name)).ToArray();
+    internal static string DraftToken(MentionOption person)
+    {
+        var label = person.Name.Replace("\\", "\\\\").Replace("]", "\\]");
+        return $"@[{label}](#{person.Id.ToString(CultureInfo.InvariantCulture)})";
+    }
+
+    internal static (string Body, MentionOption[] Mentions) ResolveDraft(string body, IReadOnlyCollection<int> ids,
+        IEnumerable<MentionOption> options)
+    {
+        if (ids.Count == 0) return (body, []);
+        var eligible = options.Where(person => ids.Contains(person.Id)).ToDictionary(person => person.Id);
+        var selected = new Dictionary<int, MentionOption>();
+        var text = DraftTokenPattern().Replace(body, match =>
+        {
+            if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ||
+                !eligible.TryGetValue(id, out var person)) return match.Value;
+            selected.TryAdd(id, person);
+            return "@" + person.Name;
+        });
+        return (text, selected.Values.ToArray());
+    }
+
+    [GeneratedRegex(@"@\[(?:\\.|[^\]\\\r\n])*\]\(#([0-9]{1,10})\)")]
+    private static partial Regex DraftTokenPattern();
 
     internal static string? Store(MentionOption[] mentions) => mentions.Length == 0 ? null : JsonSerializer.Serialize(mentions);
 

@@ -47,7 +47,7 @@
         if (Disabled || start >= Text.Length || Text[start] != '@') return [];
         var query = Text[(start + 1)..];
         return Options.Where(x => x.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) &&
-            start + x.Name.Length + 2 <= MaxLength).Take(8);
+            start + CommentMentions.DraftToken(x).Length + 1 <= MaxLength).Take(8);
     }
 
     private Task InputAsync(ChangeEventArgs args)
@@ -63,7 +63,7 @@
     {
         matchStart = null;
         refocus = true;
-        await TextChanged.InvokeAsync(Text[..start] + "@" + option.Name + " ");
+        await TextChanged.InvokeAsync(Text[..start] + CommentMentions.DraftToken(option) + " ");
         await Selected.InvokeAsync(option);
     }
 }

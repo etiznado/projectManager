@@ -149,7 +149,8 @@ public sealed class NotificationTests
         var owner = new ActivityCollaborationService(fixture, fixture.Access(Ana));
         var moderator = new ActivityCollaborationService(fixture, fixture.Access(Admin));
 
-        await owner.AddCommentAsync(activity.Id, "@Administrador @Ana @Bruno", [Admin, Admin, Ana, Bruno], null);
+        await owner.AddCommentAsync(activity.Id, $"@[Administrador](#{Admin}) @[Ana](#{Ana}) @[Bruno](#{Bruno})",
+            [Admin, Admin, Ana, Bruno], null);
         var parent = Assert.Single((await owner.GetAsync(activity.Id)).Comments);
         Assert.Equal(0, await fixture.Inbox(Bruno).CountAsync());
         Assert.Equal(0, await fixture.Inbox(Ana).CountAsync());
@@ -158,7 +159,7 @@ public sealed class NotificationTests
         Assert.Equal(parent.Id, (await adminInbox.FindTargetAsync(mention.Id))!.CommentId);
         await Assert.ThrowsAsync<ArgumentException>(() => moderator.AddCommentAsync(other.Id, "Respuesta", [], parent.Id));
 
-        await moderator.AddCommentAsync(activity.Id, "@Ana confirmado", [Ana], parent.Id);
+        await moderator.AddCommentAsync(activity.Id, $"@[Ana](#{Ana}) confirmado", [Ana], parent.Id);
         var anaInbox = fixture.Inbox(Ana);
         var reply = Assert.Single((await anaInbox.ListAsync()).Items);
         var chosen = (await anaInbox.FindTargetAsync(reply.Id))!;
@@ -170,6 +171,25 @@ public sealed class NotificationTests
         var plain = (await owner.GetAsync(activity.Id)).Comments[0];
         await moderator.AddCommentAsync(activity.Id, "Respuesta sin mención", [], plain.Id);
         Assert.Single((await anaInbox.ListAsync()).Items);
+    }
+
+    [Fact]
+    public async Task Removing_a_mention_does_not_notify_the_previous_selection_with_the_same_name()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = fixture.CreateDbContext())
+            await db.People.Where(x => x.Id == Clara).ExecuteUpdateAsync(set => set
+                .SetProperty(x => x.Role, PersonRole.Admin).SetProperty(x => x.Name, "Administrador"));
+
+        var activity = await new ActivityService(fixture, fixture.Access(Ana))
+            .CreateOwnAsync(new() { Title = "Selección de homónimos" });
+        var comments = new ActivityCollaborationService(fixture, fixture.Access(Ana));
+
+        await comments.AddCommentAsync(activity.Id, $"@[Administrador](#{Clara}) puede responder", [Admin, Clara], null);
+
+        Assert.Equal(0, await fixture.Inbox(Admin).CountAsync());
+        Assert.Equal(1, await fixture.Inbox(Clara).CountAsync());
+        Assert.Equal("@Administrador puede responder", Assert.Single((await comments.GetAsync(activity.Id)).Comments).Body);
     }
 
     [Fact]
@@ -189,7 +209,8 @@ public sealed class NotificationTests
         var radar = new OpenFrontService(fixture);
         var ana = await fixture.Access(Ana).UserAsync();
         var bruno = await fixture.Access(Bruno).UserAsync();
-        var parent = await radar.AddCommentAsync(ana, frontId, "@Bruno @Administrador @Clara", [Bruno, Admin, Clara], null);
+        var parent = await radar.AddCommentAsync(ana, frontId, $"@[Bruno](#{Bruno}) @[Administrador](#{Admin}) @[Clara](#{Clara})",
+            [Bruno, Admin, Clara], null);
         Assert.Equal(0, await fixture.Inbox(Admin).CountAsync());
         Assert.Equal(0, await fixture.Inbox(Clara).CountAsync());
         var brunoInbox = fixture.Inbox(Bruno);

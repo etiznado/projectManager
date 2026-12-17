@@ -161,7 +161,10 @@
         if (destination is not null)
         {
             await OpenChanged.InvokeAsync(false);
-            Navigation.NavigateTo(destination);
+            var current = Navigation.ToAbsoluteUri(Navigation.Uri);
+            var target = Navigation.ToAbsoluteUri(destination);
+            var refreshRadar = current.AbsolutePath == target.AbsolutePath && target.AbsolutePath == "/frentes-abiertos";
+            Navigation.NavigateTo(destination, forceLoad: current == target || refreshRadar);
             unread = await Notifications.CountAsync(token);
         }
         else

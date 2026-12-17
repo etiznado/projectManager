@@ -110,8 +110,10 @@ public sealed partial class OpenFrontService
 
         var options = mentions.Count == 0 && replyToId is null ? [] :
             await CommentMentions.OptionsAsync(CommentMentions.FrontPeople(db, frontId), db, mobileProfile);
-        var selected = CommentMentions.Selected(text, mentions, options);
-        var recipients = selected.Select(x => x.Id).ToList();
+        var draft = CommentMentions.ResolveDraft(text, mentions, options);
+        if (draft.Body.Length > OpenFrontComment.MaxBodyLength)
+            throw new ArgumentException($"Escribe un comentario de hasta {OpenFrontComment.MaxBodyLength} caracteres.");
+        var recipients = draft.Mentions.Select(x => x.Id).ToList();
         if (replyToId is int parentId)
         {
             var parent = await db.OpenFrontComments.AsNoTracking().SingleOrDefaultAsync(
@@ -126,10 +128,10 @@ public sealed partial class OpenFrontService
         {
             OpenFrontId = frontId,
             AuthorId = personId,
-            Body = text,
+            Body = draft.Body,
             CreatedAtUtc = DateTimeOffset.UtcNow,
             ReplyToId = replyToId,
-            MentionData = CommentMentions.Store(selected)
+            MentionData = CommentMentions.Store(draft.Mentions)
         };
         db.OpenFrontComments.Add(comment);
         await db.SaveChangesAsync();
