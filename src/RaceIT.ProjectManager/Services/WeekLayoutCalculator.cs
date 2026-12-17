@@ -3,7 +3,10 @@ using RaceIT.ProjectManager.Domain;
 namespace RaceIT.ProjectManager.Services;
 
 public sealed record WeekDayInfo(DayOfWeek DayOfWeek, DateOnly Date, decimal WorkingHours, decimal CumulativeStart);
-public sealed record WeekBlockInfo(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, decimal StartOffset, decimal EndOffset, DateOnly? ScheduledDate = null);
+public sealed record WeekBlockInfo(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, decimal StartOffset, decimal EndOffset, DateOnly? ScheduledDate = null)
+{
+    public bool IsUndatedOverflow { get; init; }
+}
 
 // Tramo de un bloque dentro de un carril de día: fracciones dentro del día y horas del bloque que cubre.
 public sealed record WeekBarSegment(int DayIndex, decimal FromFraction, decimal ToFraction, decimal FromHours, decimal ToHours);
@@ -77,7 +80,7 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
         }
     }
 
-    private decimal ConsecutiveHours(WeekDayInfo day) => Blocks.Where(b => b.ScheduledDate is null)
+    private decimal ConsecutiveHours(WeekDayInfo day) => Blocks.Where(b => b.ScheduledDate is null && !b.IsUndatedOverflow)
         .Sum(b => Math.Max(0m, Math.Min(b.EndOffset, day.CumulativeStart + day.WorkingHours) - Math.Max(b.StartOffset, day.CumulativeStart)));
 
     // Posición 0-100 de una hora del eje lineal sobre la pista de carriles uniformes.
@@ -96,6 +99,7 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
 
     public IReadOnlyList<WeekBarSegment> Segments(WeekBlockInfo block)
     {
+        if (block.IsUndatedOverflow) return [];
         var visible = VisibleDays;
         if (block.ScheduledDate is DateOnly date)
         {
@@ -110,7 +114,7 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
 
     public decimal BlockOverflow(WeekBlockInfo block) => block.ScheduledDate is DateOnly date
         ? Math.Max(0m, block.PlannedHours - Days.Single(d => d.Date == date).WorkingHours)
-        : Math.Max(0m, block.EndOffset - Math.Max(block.StartOffset, TrackHours));
+        : block.IsUndatedOverflow ? block.PlannedHours : Math.Max(0m, block.EndOffset - Math.Max(block.StartOffset, TrackHours));
 }
 
 // Regla pura: coloca los bloques consecutivamente sobre el eje de horas laborables de la semana.
@@ -144,10 +148,14 @@ public static class WeekLayoutCalculator
         var cursor = 0m;
         foreach (var block in blocks)
         {
+            // A preserved automatic slot without a date identifies already undated overflow.
+            var preservesSlot = automaticSlots?.Contains(block.BlockId) == true;
+            var undatedOverflow = block.ScheduledDate is null && preservesSlot;
             var start = block.ScheduledDate is DateOnly date ? days.Single(d => d.Date == date).CumulativeStart : cursor;
             var end = start + block.PlannedHours;
-            result.Add(new WeekBlockInfo(block.BlockId, block.ActivityId, block.Title, block.ProjectName, block.PlannedHours, start, end, block.ScheduledDate));
-            if (block.ScheduledDate is null || automaticSlots?.Contains(block.BlockId) == true) cursor += block.PlannedHours;
+            result.Add(new WeekBlockInfo(block.BlockId, block.ActivityId, block.Title, block.ProjectName, block.PlannedHours, start, end, block.ScheduledDate)
+                { IsUndatedOverflow = undatedOverflow });
+            if (!undatedOverflow && (block.ScheduledDate is null || preservesSlot)) cursor += block.PlannedHours;
         }
         return new WeekLayout(weeklyCapacityHours, blocks.Sum(b => b.PlannedHours), days, result) { AutomaticSlots = automaticSlots };
     }

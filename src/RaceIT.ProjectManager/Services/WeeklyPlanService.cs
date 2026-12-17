@@ -5,7 +5,7 @@ using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
-public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
+public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
     MobileReviewProfile? mobileProfile = null, TimeProvider? clock = null)
 {
     public sealed record DistributionPreparation(int ActivityId, DateOnly WeekStart, int DaysMask, decimal HoursPerDay, long Revision, string? DailyHoursJson = null)
@@ -83,17 +83,15 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         var plan = await db.WeeklyPlans.AsNoTracking()
             .Include(x => x.Blocks).ThenInclude(x => x.Activity).ThenInclude(x => x.Project)
             .SingleOrDefaultAsync(x => x.PersonId == personId && x.WeekStart == weekStart);
-        List<(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, DateOnly? ScheduledDate)> blocks = [];
-        if (plan is not null)
-        {
-            blocks = plan.Blocks.OrderBy(x => x.Position).ThenBy(x => x.Id)
-                .Select(x => (x.Id, x.ActivityId, x.Activity.Title, x.Activity.Project?.Name, x.PlannedHours, x.ScheduledDate))
-                .ToList();
-        }
-        var layout = WeekLayoutCalculator.CalculateScheduled(weekStart, person.WeeklyCapacityHours, workdays, blocks,
-            plan?.Blocks.Where(b => b.KeepsAutomaticSlot).Select(b => b.Id).ToHashSet());
-        return (plan, layout);
+        return (plan, CalculateLayout(weekStart, person.WeeklyCapacityHours, workdays,
+            plan?.Blocks.OrderBy(x => x.Position).ThenBy(x => x.Id).ToList() ?? []));
     }
+
+    private static WeekLayout CalculateLayout(DateOnly weekStart, decimal weeklyCapacity,
+        IReadOnlyDictionary<DayOfWeek, decimal> workdays, IReadOnlyList<PlanBlock> ordered) =>
+        WeekLayoutCalculator.CalculateScheduled(weekStart, weeklyCapacity, workdays,
+            ordered.Select(x => (x.Id, x.ActivityId, x.Activity.Title, x.Activity.Project?.Name, x.PlannedHours, x.ScheduledDate)).ToList(),
+            ordered.Where(b => b.KeepsAutomaticSlot).Select(b => b.Id).ToHashSet());
 
     private static async Task<RecordedWeekHours> ReadRecordedWeekHoursAsync(
         ProjectManagerDbContext db, int personId, DateOnly weekStart)
@@ -204,16 +202,26 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         return ReadDraft(draft);
     }
 
-    public async Task AddFromPoolAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, int? beforeBlockId = null)
+    public Task AddFromPoolAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, int? beforeBlockId = null) =>
+        AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, beforeBlockId, null);
+
+    public Task AddFromPoolOnDayAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, TimelineDrop target) =>
+        AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, null, target);
+
+    private async Task AddFromPoolCoreAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, int? beforeBlockId, TimelineDrop? targetDay)
     {
         await access.RequireAuthenticatedAsync();
+        if (targetDay is not null) ValidateTimelineDate(weekStart, targetDay.Date);
         if (expectedPreparationRevision < 0) throw new ArgumentException("La revisión de la preparación no es válida.");
         var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         if (access.DotRequest is not null) await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        if (targetDay is not null) await RequireActiveTimelinePersonAsync(db, personId);
         var activity = await OwnedActivityAsync(db, activityId, personId);
-        var plan = await db.WeeklyPlans.Include(p => p.Blocks).SingleOrDefaultAsync(p => p.PersonId == personId && p.WeekStart == weekStart);
+        var plans = db.WeeklyPlans.Include(p => p.Blocks);
+        IQueryable<WeeklyPlan> query = targetDay?.Anchor is null ? plans : plans.ThenInclude(b => b.Activity);
+        var plan = await query.SingleOrDefaultAsync(p => p.PersonId == personId && p.WeekStart == weekStart);
         if (access.DotRequest is not null && beforeBlockId is int target &&
             !await db.PlanBlocks.AnyAsync(b => b.Id == target && b.WeeklyPlan.PersonId == personId &&
                 b.WeeklyPlan.WeekStart == weekStart && b.Activity.PersonId == personId))
@@ -238,10 +246,16 @@ public sealed class WeeklyPlanService(IDbContextFactory<ProjectManagerDbContext>
         var ordered = plan.Blocks.OrderBy(b => b.Position).ThenBy(b => b.Id).ToList();
         var insertion = beforeBlockId is int targetId ? ordered.FindIndex(b => b.Id == targetId) : ordered.Count;
         if (insertion < 0) throw new ArgumentException("El bloque de destino ya no existe en este plan.");
+        if (targetDay?.Anchor is not null)
+        {
+            var timeline = await ReadTimelineAsync(db, weekStart, personId, ordered);
+            var anchorBlock = ValidateAnchor(ordered, timeline, targetDay, personId)!;
+            insertion = ordered.IndexOf(anchorBlock) + (targetDay.After ? 1 : 0);
+        }
         for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index < insertion ? index + 1 : index + count + 1;
         for (var index = 0; index < count; index++)
             db.PlanBlocks.Add(new PlanBlock { WeeklyPlan = plan, ActivityId = activityId, PlannedHours = distribution is null ? (pending > 0 ? pending : 1m) : distribution[dates[index]],
-                Position = insertion + index + 1, ScheduledDate = draft is null ? null : dates[index] });
+                Position = insertion + index + 1, ScheduledDate = draft is null ? targetDay?.Date : dates[index] });
         if (draft is not null) db.WeeklyDistributionDrafts.Remove(draft);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();

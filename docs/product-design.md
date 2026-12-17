@@ -63,7 +63,7 @@ Un administrador puede elegir su propia cuenta o consultar la planificación sem
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
 
-Al registrar tiempo manual desde el detalle de un bloque propio, el registro conserva la fecha del tramo seleccionado aunque la actividad cambie de plan o responsable. Desde una fila con varios bloques o días, se elige el bloque y día al guardar. Se admite la captura fechada hasta el domingo inclusive de la semana planeada, según la hora de Denver. Para un bloque totalmente fuera de jornada, el formulario indica que guardará las horas sin fecha. Las capturas manuales desde otras vistas o desde las actividades disponibles siguen sin fecha.
+Al registrar tiempo manual desde el detalle de una barra propia, el registro conserva la fecha del tramo seleccionado aunque la actividad cambie de plan o responsable. Se admite la captura fechada hasta el domingo inclusive de la semana planeada, según la hora de Denver. Para un bloque totalmente fuera de jornada, el formulario indica que guardará las horas sin fecha. Las capturas manuales desde otras vistas o desde las actividades disponibles siguen sin fecha.
 
 En el detalle propio de «Mi semana», tanto de un bloque como de una actividad disponible, «Iniciar», «Reanudar» y «Pausar» están disponibles hasta el domingo inclusive de la semana consultada. Al llegar el lunes a medianoche en Denver, el detalle abierto muestra el aviso de semana cerrada y deshabilita el temporizador. El servidor comprueba el plazo al ejecutar la acción, antes de cambiar una actividad o sesión. Una sesión que seguía abierta al cierre continúa activa.
 
@@ -73,22 +73,18 @@ En la vista propia y al consultar otra cuenta, «Disponibles» muestra la capaci
 
 - Incluye actividades de proyectos, sueltas y generadas por plantillas.
 - Tarjetas con título, proyecto si aplica, horas y puntos como indicador de arrastre.
-- Arrastrar una tarjeta incorpora trabajo al plan semanal.
+- Arrastrar una tarjeta al día deseado incorpora trabajo al plan semanal. Una preparación guardada conserva los días y horas elegidos al prepararla.
 - Se colapsa a la izquierda dejando una pestaña pequeña con icono para restaurarlo a su tamaño original.
 - Sin texto en la pestaña y sin botón flotante adicional.
 - Los iconos de las pestañas no se repiten como iconos decorativos en las tarjetas.
 - Acuerdo posterior (2026-10-23): las actividades del pool se agrupan por proyecto en un encabezado colapsable, expandido por defecto, con «Sin proyecto» al inicio y el resto en orden alfabético.
 
-### Timeline y orden
+### Línea de tiempo y orden
 
-- Días y horas de jornada, barras proporcionales a horas planeadas y línea de ahora.
-- Acuerdo posterior (2026-10-23): el timeline reparte el ancho en carriles de igual tamaño entre los días con horas; los días sin horas no ocupan espacio y el trabajo que excede la jornada sumada se marca «fuera de jornada».
-- Vacío muestra la cuadrícula sin barras.
-- **Última decisión: reordenamiento vertical solamente.** Reemplaza la idea previa de arrastrar horizontalmente a cualquier día.
-- El sistema acomoda los bloques consecutivamente desde el inicio de la semana laboral, según su orden, duración y jornada. El segundo comienza cuando termina el primero.
-- Un bloque puede continuar al siguiente día laboral sin sumar la noche como trabajo.
-- Reordenar cambia el plan, no inicia trabajo ni modifica el tiempo registrado.
-- Una actividad puede tener varios bloques: por ejemplo, 5 h de una actividad de 15 h, otra actividad en medio y las 10 h restantes después. Mi semana muestra una sola fila por actividad, con todos sus bloques en sus posiciones temporales y el título una sola vez. Si coinciden en el mismo espacio, las barras se separan dentro de esa fila. Cada barra abre su bloque; cuando hay varios, el modal permite identificar y quitar uno sin afectar los demás.
+- En horario flexible, cada columna comienza en cero y apila sus barras de trabajo de arriba abajo. El eje indica horas acumuladas. La cuadrícula vacía conserva los días y el panel de actividades disponibles.
+- La altura de cada barra corresponde a su duración. Las barras cortas muestran la duración y el detalle muestra el nombre y el total de la actividad en esa semana. Un reparto de 15 min de lunes a viernes ocupa cinco barras y suma 1 h 15 min.
+- Arrastrar verticalmente cambia el orden en el día. Arrastrar hacia otra columna conserva la duración y cambia el día. El exceso se queda en su día: una jornada de 8 h con 10 h planeadas muestra las 10 h y avisa que hay 2 h sobre la capacidad.
+- Los bloques consecutivos de semanas existentes pueden ocupar varios días laborales. Cada barra muestra su tramo y las horas fuera de jornada que carecen de fecha siguen identificadas aparte. Las ausencias y los periodos personales se muestran en franjas separadas.
 
 ### Comentarios y fotos
 
@@ -102,11 +98,11 @@ La sección «Checklist» muestra la misma lista de la actividad en «Mi semana�
 
 ### Repartir una actividad entre días
 
-Desde el detalle de una actividad en Mi semana se pueden elegir varios días de la misma semana y editar las horas de cada día. Al marcar días se propone un reparto uniforme de las horas disponibles. El editor muestra el total antes de guardar. Si la actividad está en el pool, «Guardar preparación» conserva días y duración para esa actividad y semana, también al recargar, sin incorporarla al calendario ni aumentar las horas planeadas. Solo al arrastrarla al plan se incorporan los tramos preparados; no se agrega además un bloque ordinario. Una actividad sin preparación mantiene el arrastre de un bloque ordinario. Si ya está incorporada, «Guardar reparto» edita directamente sus tramos. Si se abrió un bloque ordinario, sus horas pueden repartirse desde ese detalle. Los demás bloques ordinarios se conservan y reducen el máximo disponible. Cada tramo conserva una fecha explícita y la misma actividad, responsable, proyecto, estimación e historial. Ajustar una preparación o un reparto reemplaza sus días y duración sin duplicar tiempo ni tocar otros bloques. Ninguna operación registra trabajo ni cambia el estado de la actividad por sí sola, y la preparación y el reparto no se repiten en otra semana. La terminación sigue siendo únicamente de la actividad completa.
+Desde el detalle de una actividad en Mi semana se pueden elegir varios días de la misma semana y editar las horas de cada día. Al marcar días se propone un reparto uniforme de las horas disponibles. El editor muestra el total antes de guardar. Si la actividad está en el pool, «Guardar preparación» conserva los días y la duración para esa semana, incluso al recargar. Sus tramos se incorporan al arrastrarla al plan. Una actividad sin preparación se planea en el día donde se suelta. Si ya está incorporada, «Guardar reparto» edita sus tramos. Si se abrió un bloque ordinario, sus horas pueden repartirse desde ese detalle. Los demás bloques ordinarios se conservan y reducen el máximo disponible. Cada tramo conserva una fecha explícita y la misma actividad, responsable, proyecto, estimación e historial. Ajustar una preparación o un reparto reemplaza sus días y duración sin duplicar tiempo ni tocar otros bloques. Ninguna operación registra trabajo ni cambia el estado de la actividad por sí sola, y la preparación y el reparto no se repiten en otra semana. La terminación sigue siendo únicamente de la actividad completa.
 
 Los bloques ordinarios conservan su acomodo consecutivo y sus horas; los tramos con fecha no desplazan esos bloques ni pasan automáticamente al día siguiente. Un día sin jornada que tenga un tramo se muestra en el calendario. La falta de jornada, el exceso diario y el exceso de capacidad semanal se avisan y permiten guardar, conservando el día elegido. El esfuerzo pendiente sigue limitando el total planeado de esa actividad en la semana, incluidos sus bloques ordinarios. Las horas se guardan con hasta dos decimales, sin redondeo silencioso.
 
-La ✕ de cada fila retira la actividad completa de esa semana y la devuelve a disponibles conservando el reparto fechado como preparación. También se puede arrastrar el grip de actividad, o una de sus barras, hacia disponibles o su pestaña colapsada; el panel se abre después de retirarla. Los bloques ordinarios de esa actividad se desplanifican sin convertirlos en fechas ficticias. Los demás bloques, semanas y registros de trabajo se conservan. La retirada sigue permitida si disminuyó el esfuerzo pendiente; volver a incorporar exige ajustar la preparación cuando exceda ese límite. Si el reparto cambió desde su consulta, se informa el error sin retirar parcialmente la actividad. El modal mantiene «Quitar este bloque» como retirada individual; soltar una barra sobre un día fija el bloque completo a esa fecha, mantiene la ubicación de las demás actividades y avisa de las horas que exceden la jornada. El destino de contexto conserva el reordenamiento.
+Desde el detalle de una barra se puede quitar la planificación de ese día. Cuando la actividad está repartida, también se puede retirar toda la semana. Arrastrar una barra a disponibles o a su pestaña colapsada retira la semana y abre el panel. La retirada semanal conserva el reparto fechado como preparación. La actividad, su estimación y los registros de trabajo se conservan. Si disminuyó el esfuerzo pendiente, todavía se permite retirar la actividad. Para reincorporarla, se ajusta la preparación cuando excede ese límite. Si el reparto cambió desde su consulta, la retirada pide recargar la semana.
 
 ### Columna Actividad / Contexto
 

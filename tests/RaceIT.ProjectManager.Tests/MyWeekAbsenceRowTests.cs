@@ -55,14 +55,15 @@ public sealed class MyWeekAbsenceRowTests
             var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
             await page.QuiescenceTask;
             string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
-            string[] Rows() => Html().Split("class=\"schedule-row absence-row", StringSplitOptions.None).Skip(1).ToArray();
+            string[] Rows() => Html().Split("class=\"absence-row timeline-lanes", StringSplitOptions.None).Skip(1).ToArray();
             static int[] Ids(string row) => Regex.Matches(row, "id=\"week-absence-([0-9]+)\"")
                 .Select(match => int.Parse(match.Groups[1].Value)).ToArray();
 
             var first = Rows();
             Assert.Equal(grouped ? 2 : 7, first.Length);
-            var gridRows = Regex.Match(Html(), "grid-template-rows: ([^\"]+)").Groups[1].Value;
-            Assert.Equal(1 + Regex.Matches(Html(), "class=\"schedule-row[ \"]").Count, Regex.Matches(gridRows, "max-content").Count);
+            Assert.Contains("class=\"timeline-strip absence-strip\" aria-label=\"Ausencias\"", Html());
+            Assert.True(Html().IndexOf("Horas acumuladas por día", StringComparison.Ordinal) <
+                Html().IndexOf("aria-label=\"Ausencias\"", StringComparison.Ordinal));
             Assert.Contains(first, row => Ids(row).SequenceEqual([single.Id]));
             if (grouped)
             {
