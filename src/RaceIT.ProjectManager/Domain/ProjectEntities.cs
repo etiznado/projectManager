@@ -148,6 +148,7 @@ public sealed class WeeklyDistributionDraft
 
 public sealed class WorkRecord
 {
+    public DateOnly? ManualWorkDate { get; init; }
     public int Id { get; set; }
     public int PersonId { get; set; }
     public Person Person { get; set; } = null!;

@@ -7,6 +7,7 @@ public sealed record WeekBlockInfo(int BlockId, int ActivityId, string Title, st
 
 // Tramo de un bloque dentro de un carril de día: fracciones dentro del día y horas del bloque que cubre.
 public sealed record WeekBarSegment(int DayIndex, decimal FromFraction, decimal ToFraction, decimal FromHours, decimal ToHours);
+public sealed record PlannedWorkDay(int BlockId, DateOnly? Date);
 
 public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHours, IReadOnlyList<WeekDayInfo> Days, IReadOnlyList<WeekBlockInfo> Blocks)
 {
@@ -31,6 +32,20 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
     }
 
     public decimal FreeHours => WeeklyCapacityHours - PlannedHours - AbsenceHours.Values.Sum();
+
+    public IReadOnlyList<PlannedWorkDay> ManualWorkDays(int activityId)
+    {
+        var visible = VisibleDays;
+        var options = new List<PlannedWorkDay>();
+        foreach (var block in Blocks.Where(block => block.ActivityId == activityId))
+        {
+            var segments = Segments(block);
+            if (segments.Count == 0) options.Add(new(block.BlockId, null));
+            foreach (var segment in segments)
+                options.Add(new(block.BlockId, visible[segment.DayIndex].Date));
+        }
+        return options;
+    }
 
     // Días con horas de jornada: cada uno recibe un carril de igual ancho en el timeline.
     public IReadOnlyList<WeekDayInfo> WorkingDays => WeekLayoutCalculator.WorkingDays(Days);

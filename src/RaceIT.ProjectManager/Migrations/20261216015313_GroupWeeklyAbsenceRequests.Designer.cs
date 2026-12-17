@@ -1231,6 +1231,9 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<int>("Kind")
                         .HasColumnType("int");
 
+                    b.Property<DateOnly?>("ManualWorkDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("Note")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");

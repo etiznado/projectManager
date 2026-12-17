@@ -1,11 +1,15 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using RaceIT.ProjectManager.Components.Forms;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
@@ -68,6 +72,228 @@ public sealed class DefaultWeekPreferenceTests
         Assert.Equal(3, await db.WeeklyPlans.CountAsync());
         Assert.Equal(new[] { 1m, 2m, 3m }, await db.PlanBlocks.OrderBy(b => b.Id).Select(b => b.PlannedHours).ToArrayAsync());
         Assert.Equal(1, await db.WeeklyDistributionDrafts.CountAsync());
+    }
+
+    [Fact]
+    public async Task Completed_hours_follow_the_author_across_reassignment_and_exclude_undated_work()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var start = new DateTimeOffset(2026, 12, 8, 8, 0, 0, TimeSpan.FromHours(-7));
+        db.People.Add(new Person { Id = 5, Name = "Nueva responsable" });
+        (await db.Activities.FindAsync(2))!.PersonId = 5;
+        db.WorkRecords.AddRange(
+            new WorkRecord { PersonId = 2, ActivityId = 2, Start = start, End = start.AddHours(2), Hours = 2 },
+            new WorkRecord { PersonId = 5, ActivityId = 2, Start = start, End = start.AddHours(1), Hours = 1 },
+            new WorkRecord { PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Manual, Hours = 4 },
+            new WorkRecord { PersonId = 2, ActivityId = 3, Start = start.AddDays(7) });
+        await db.SaveChangesAsync();
+
+        var plan = fixture.Plan(1);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(2, true), (await plan.GetWeekAsync(Monday, 2)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(1, false), (await plan.GetWeekAsync(Monday, 5)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(0, true), (await plan.GetWeekAsync(Monday.AddDays(7), 2)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(2, true), (await fixture.Plan(2).GetWeekAsync(Monday)).RecordedHours);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(1, false), (await fixture.Plan(5).GetWeekAsync(Monday)).RecordedHours);
+    }
+
+    [Fact]
+    public async Task Own_and_foreign_views_show_uncapped_weekly_hours_and_flag_undated_manuals()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var first = new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.FromHours(-7));
+        var second = first.AddDays(7);
+        (await db.PlanBlocks.FindAsync(3))!.PlannedHours = 8;
+        db.WorkRecords.AddRange(
+            new WorkRecord { PersonId = 2, ActivityId = 2, Start = first, End = first.AddHours(5), Hours = 5 },
+            new WorkRecord { PersonId = 2, ActivityId = 3, Start = second, End = second.AddHours(1), Hours = 1 },
+            new WorkRecord { PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Manual, Hours = 4 });
+        await db.SaveChangesAsync();
+
+        foreach (var viewer in new[] { fixture.Plan(1), fixture.Plan(2) })
+        {
+            var week = await viewer.GetWeekAsync(Monday, 2);
+            Assert.Equal(2, week.Layout.PlannedHours);
+            Assert.Equal(new WeeklyPlanService.RecordedWeekHours(5, true), week.RecordedHours);
+            var nextWeek = await viewer.GetWeekAsync(Monday.AddDays(7), 2);
+            Assert.Equal(8, nextWeek.Layout.PlannedHours);
+            Assert.Equal(new WeeklyPlanService.RecordedWeekHours(1, true), nextWeek.RecordedHours);
+        }
+    }
+
+    [Fact]
+    public async Task Crossing_spring_clock_change_splits_persisted_hours_at_local_Monday_midnight()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var start = new DateTimeOffset(2026, 3, 8, 0, 0, 0, TimeSpan.FromHours(-7));
+        var midnight = new DateTimeOffset(2026, 3, 9, 0, 0, 0, TimeSpan.FromHours(-6));
+        db.WorkRecords.AddRange(
+            new WorkRecord { PersonId = 2, ActivityId = 4, Start = start, End = midnight.AddHours(1), Hours = 2.53m },
+            new WorkRecord { PersonId = 2, ActivityId = 4, Start = midnight, End = midnight.AddHours(1), Hours = 1 });
+        await db.SaveChangesAsync();
+
+        var plan = fixture.Plan(1);
+        var monday = new DateOnly(2026, 3, 2);
+        Assert.Equal(2.42m, (await plan.GetWeekAsync(monday, 2)).RecordedHours.Completed);
+        Assert.Equal(1.11m, (await plan.GetWeekAsync(monday.AddDays(7), 2)).RecordedHours.Completed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Manual_block_capture_uses_the_rendered_day_and_enforces_Denver_midnight_at_save(bool datedBlock)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var clock = new ManualClock { Now = new DateTimeOffset(2026, 12, 13, 23, 59, 0, TimeSpan.FromHours(-7)) };
+        var service = fixture.Plan(2, clock);
+        var wednesday = Monday.AddDays(2);
+        var block = await db.PlanBlocks.SingleAsync(b => b.Id == 2);
+        block.ScheduledDate = datedBlock ? wednesday : null;
+        if (!datedBlock)
+            db.PersonWorkdays.Add(new PersonWorkday { PersonId = 2, DayOfWeek = DayOfWeek.Wednesday, WorkingHours = 2 });
+        await db.SaveChangesAsync();
+        var choice = Assert.Single((await service.GetWeekAsync(Monday)).Layout.ManualWorkDays(2));
+        Assert.Equal(new PlannedWorkDay(2, wednesday), choice);
+        await service.RecordBlockTimeAsync(2, Monday, choice, 2, "  nota  ");
+        Assert.False(service.ManualWeekClosed(Monday));
+        clock.Now = clock.Now.AddMinutes(1);
+        Assert.True(service.ManualWeekClosed(Monday));
+        var expired = await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordBlockTimeAsync(2, Monday, choice, 2, null));
+        Assert.Equal("Semana cerrada. Ya no puedes registrar horas en esta semana.", expired.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordBlockTimeAsync(2, Monday, new(2, null), 2, null));
+
+        // Move the block to another week and reassign the activity after the record has been saved.
+        block.WeeklyPlanId = 3;
+        block.Position = 2;
+        block.ScheduledDate = wednesday.AddDays(7);
+        (await db.Activities.FindAsync(2))!.PersonId = 1;
+        await db.SaveChangesAsync();
+        var stored = Assert.Single(await db.WorkRecords.ToListAsync());
+        Assert.Equal((2, wednesday, "nota"), (stored.PersonId, stored.ManualWorkDate, stored.Note));
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(2, false), (await service.GetWeekAsync(Monday)).RecordedHours);
+        Assert.Equal(2, (await fixture.Plan(1).GetWeekAsync(Monday, 2)).RecordedHours.Completed);
+        Assert.Equal(0, (await service.GetWeekAsync(Monday.AddDays(7))).RecordedHours.Completed);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.RecordBlockTimeAsync(2, Monday.AddDays(7), new(2, wednesday.AddDays(7)), 1, null));
+    }
+
+    [Fact]
+    public async Task Ordinary_block_capture_validates_current_segments_and_preserves_undated_overflow()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var clock = new ManualClock { Now = DateTimeOffset.UnixEpoch };
+        var service = fixture.Plan(2, clock);
+        var block = await db.PlanBlocks.SingleAsync(b => b.Id == 2);
+        block.ScheduledDate = null;
+        db.PersonWorkdays.AddRange(
+            new PersonWorkday { PersonId = 2, DayOfWeek = DayOfWeek.Tuesday, WorkingHours = 1 },
+            new PersonWorkday { PersonId = 2, DayOfWeek = DayOfWeek.Wednesday, WorkingHours = 1 });
+        await db.SaveChangesAsync();
+        var choices = (await service.GetWeekAsync(Monday)).Layout.ManualWorkDays(2);
+        Assert.Equal(new PlannedWorkDay[] { new(2, Monday.AddDays(1)), new(2, Monday.AddDays(2)) }, choices);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordBlockTimeAsync(2, Monday, new(2, null), 1, null));
+        await service.RecordBlockTimeAsync(2, Monday, choices[1], 1, null);
+
+        db.PlanBlocks.Add(new PlanBlock { ActivityId = 2, WeeklyPlanId = 2, Position = 2, PlannedHours = 1 });
+        await db.SaveChangesAsync();
+        var overflow = Assert.Single((await service.GetWeekAsync(Monday)).Layout.ManualWorkDays(2), option => option.Date == null);
+        clock.Now = new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero);
+        await service.RecordBlockTimeAsync(2, Monday, overflow, 1, null);
+        Assert.Equal(new WeeklyPlanService.RecordedWeekHours(1, true), (await service.GetWeekAsync(Monday)).RecordedHours);
+        block.PlannedHours = 1;
+        await db.SaveChangesAsync();
+        clock.Now = DateTimeOffset.UnixEpoch;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordBlockTimeAsync(2, Monday, choices[1], 2, null));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordBlockTimeAsync(2, Monday, overflow, 2, null));
+        Assert.Equal(2, await db.WorkRecords.CountAsync());
+    }
+
+    [Theory]
+    [InlineData("Iniciar", false)]
+    [InlineData("Reanudar", false)]
+    [InlineData("Pausar", false)]
+    [InlineData("Iniciar", true)]
+    [InlineData("Reanudar", true)]
+    [InlineData("Pausar", true)]
+    public async Task Week_timer_validates_the_deadline_before_any_write(string action, bool closed)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var sunday = new DateTimeOffset(2026, 12, 13, 23, 59, 0, TimeSpan.FromHours(-7));
+        var clock = new ManualClock { Now = closed ? sunday.AddMinutes(1) : sunday };
+        var timer = fixture.Timer(2, clock);
+        var target = (await db.Activities.FindAsync(4))!; // Activity in the pool, with no plan block.
+        var initialStatus = action == "Iniciar" ? ActivityStatus.Pending : ActivityStatus.InProgress;
+        target.Status = initialStatus;
+        var originalStart = sunday.AddHours(-2);
+        var running = new WorkRecord { ActivityId = action == "Pausar" ? 4 : 2, PersonId = 2, Start = originalStart };
+        db.WorkRecords.Add(running);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Task Act() => action == "Pausar" ? timer.PauseWeekSessionAsync(4, Monday) : timer.StartWeekSessionAsync(4, Monday);
+        if (closed)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(Act);
+            Assert.Equal("Semana cerrada. Ya no puedes registrar horas en esta semana.", error.Message);
+            var kept = Assert.Single(await db.WorkRecords.ToListAsync());
+            Assert.Equal((originalStart, null, 0m), (kept.Start, kept.End, kept.Hours));
+            Assert.Equal(initialStatus, (await db.Activities.FindAsync(4))!.Status);
+        }
+        else
+        {
+            await Act();
+            var saved = (await db.WorkRecords.FindAsync(running.Id))!;
+            Assert.Equal((originalStart, sunday, 2m), (saved.Start, saved.End, saved.Hours));
+            Assert.Equal(ActivityStatus.InProgress, (await db.Activities.FindAsync(4))!.Status);
+            var open = await db.WorkRecords.Where(record => record.End == null).ToListAsync();
+            if (action == "Pausar") Assert.Empty(open);
+            else Assert.Equal((4, sunday), (Assert.Single(open).ActivityId, open[0].Start));
+        }
+    }
+
+    [Fact]
+    public async Task Week_timer_rejects_an_admin_acting_on_another_person_even_in_an_open_week()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var timer = fixture.Timer(1, new ManualClock());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => timer.StartWeekSessionAsync(2, Monday));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => timer.PauseWeekSessionAsync(2, Monday));
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Empty(await db.WorkRecords.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(ActivityStatus.Pending, false, "Iniciar")]
+    [InlineData(ActivityStatus.InProgress, false, "Reanudar")]
+    [InlineData(ActivityStatus.InProgress, true, "Pausar")]
+    public async Task Open_detail_disables_only_its_week_timer_as_the_clock_crosses_midnight(
+        ActivityStatus status, bool running, string action)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var clock = new ManualClock { Now = new DateTimeOffset(2026, 12, 13, 23, 59, 0, TimeSpan.FromHours(-7)) };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddSingleton(fixture.Timer(2, clock));
+        services.AddSingleton(fixture.Plan(2, clock));
+        services.AddSingleton(new ActivityService(fixture.Factory, new WorkAccess(new Authentication(2), fixture.Factory)));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var detail = new WorkRecordService.ActivityDetail(new Activity { Id = 4, Status = status }, [],
+            running ? new WorkRecord() : null, 0);
+        var component = await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<WorkStatusActions>(
+            ParameterView.FromDictionary(new Dictionary<string, object?> { ["Detail"] = detail, ["WeekStart"] = Monday })));
+        var before = await renderer.Dispatcher.InvokeAsync(component.ToHtmlString);
+        Assert.Contains($"<button type=\"button\">{action}</button>", before);
+        await renderer.Dispatcher.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(1)));
+        var after = await renderer.Dispatcher.InvokeAsync(component.ToHtmlString);
+        Assert.Contains($"<button type=\"button\" disabled>{action}</button>", after);
+        Assert.Contains("Semana cerrada. Ya no puedes registrar horas en esta semana.", after);
+        Assert.Contains("<button type=\"button\" class=\"secondary\">Completar</button>", after);
+        Assert.Equal(0, clock.ActiveTimers);
     }
 
     [Fact]
@@ -170,9 +396,10 @@ public sealed class DefaultWeekPreferenceTests
         public IDbContextFactory<ProjectManagerDbContext> Factory =>
             provider.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
 
-        public WeeklyPlanService Plan(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public PersonalActivityService Personal(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public WeeklyAbsenceService Absences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
+        public WeeklyPlanService Plan(int id, TimeProvider? clock = null) => new(Factory, new WorkAccess(new Authentication(id), Factory), clock: clock);
+        public WorkRecordService Timer(int id, TimeProvider clock) => new(Factory, new WorkAccess(new Authentication(id), Factory), clock);
         public UserPreferencesService Preferences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
 
         public static async Task<Fixture> CreateAsync()

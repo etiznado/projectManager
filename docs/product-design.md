@@ -63,6 +63,12 @@ Un administrador puede elegir su propia cuenta o consultar la planificación sem
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
 
+Al registrar tiempo manual desde el detalle de un bloque propio, el registro conserva la fecha del tramo seleccionado aunque la actividad cambie de plan o responsable. Desde una fila con varios bloques o días, se elige el bloque y día al guardar. Se admite la captura fechada hasta el domingo inclusive de la semana planeada, según la hora de Denver. Para un bloque totalmente fuera de jornada, el formulario indica que guardará las horas sin fecha. Las capturas manuales desde otras vistas o desde las actividades disponibles siguen sin fecha.
+
+En el detalle propio de «Mi semana», tanto de un bloque como de una actividad disponible, «Iniciar», «Reanudar» y «Pausar» están disponibles hasta el domingo inclusive de la semana consultada. Al llegar el lunes a medianoche en Denver, el detalle abierto muestra el aviso de semana cerrada y deshabilita el temporizador. El servidor comprueba el plazo al ejecutar la acción, antes de cambiar una actividad o sesión. Una sesión que seguía abierta al cierre continúa activa.
+
+En la vista propia y al consultar otra cuenta, «Disponibles» muestra la capacidad semanal de la persona menos las horas reservadas por ausencias. «Planeadas» suma los bloques de trabajo y las horas de Permiso de la semana seleccionada. «Sin asignar» muestra las horas disponibles que quedan después de asignar los bloques de trabajo. «Completadas» suma las horas de sesiones cerradas y registros manuales fechados de esa persona, incluso si superan las planeadas o la actividad cambió de responsable. También incluye las horas vigentes de Permiso aprobado una vez terminado el día en Denver. La semana empieza el lunes a medianoche en Denver. Si una sesión cruza ese límite, sus horas se reparten en proporción al tiempo transcurrido en cada semana. Un aviso identifica el trabajo registrado sin fecha, que queda fuera de los totales semanales.
+
 ### Pool de actividades disponibles
 
 - Incluye actividades de proyectos, sueltas y generadas por plantillas.
