@@ -125,7 +125,7 @@ public sealed class WeeklyDistributionTests
     }
 
     [Fact]
-    public async Task Database_failure_after_writes_rolls_back_replacement_and_duplicate_dates_are_rejected()
+    public async Task Database_failure_after_writes_rolls_back_replacement_and_whole_blocks_can_share_a_date()
     {
         await using var f = await Fixture.CreateAsync();
         await f.Service.SaveDistributionAsync(1, Monday, [Monday, Monday.AddDays(1)], .25m);
@@ -136,8 +136,8 @@ public sealed class WeeklyDistributionTests
         await using var check = await f.Factory.CreateDbContextAsync();
         Assert.Equal(new[] { Monday, Monday.AddDays(1) }, await check.PlanBlocks.Where(b => b.ScheduledDate != null).OrderBy(b => b.ScheduledDate).Select(b => b.ScheduledDate!.Value).ToArrayAsync());
         await check.Database.ExecuteSqlRawAsync("DROP TRIGGER reject_distribution;");
-        check.PlanBlocks.Add(new PlanBlock { WeeklyPlanId = 1, ActivityId = 1, Position = 10, PlannedHours = .25m, ScheduledDate = Monday });
-        await Assert.ThrowsAsync<DbUpdateException>(() => check.SaveChangesAsync());
+        await f.Service.MoveBlockToDayAsync(Monday, new(1, null, 1m), Monday);
+        Assert.Equal(2, await check.PlanBlocks.CountAsync(b => b.ScheduledDate == Monday));
     }
 
     [Fact]
@@ -152,6 +152,25 @@ public sealed class WeeklyDistributionTests
         Assert.Equal(Monday.AddDays(1), layout.VisibleDays[tuesday.DayIndex].Date);
         Assert.Equal(2m, tuesday.ToHours);
         Assert.Equal(5m, layout.PlannedHours);
+    }
+
+    [Fact]
+    public async Task Distribution_preview_matches_saved_overload_when_replacing_an_ordinary_block()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            db.Activities.Add(new Activity { Id = 3, PersonId = 1, Title = "Next", CurrentEstimateHours = 2 });
+            db.PlanBlocks.Add(new PlanBlock { WeeklyPlanId = 1, ActivityId = 3, Position = 2, PlannedHours = 2 });
+            await db.SaveChangesAsync();
+        }
+        var daily = new Dictionary<DateOnly, decimal> { [Monday] = 1m };
+        var before = (await f.Service.GetWeekAsync(Monday)).Layout;
+        var preview = before.DistributionWarnings(1, 1, daily);
+        await f.Service.SaveDistributionAsync(1, Monday, daily, new(1, null, 1m));
+        Assert.Contains(preview, w => w.Contains("exceso de jornada del día de 1 h"));
+        Assert.Contains(preview, w => w.StartsWith("lunes ", StringComparison.Ordinal));
+        Assert.Equal((await f.Service.GetWeekAsync(Monday)).Layout.Warnings, preview);
     }
 
     private sealed class Authentication : AuthenticationStateProvider

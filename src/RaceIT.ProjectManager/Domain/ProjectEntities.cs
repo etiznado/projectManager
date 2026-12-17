@@ -130,6 +130,7 @@ public sealed class PlanBlock
     public int Position { get; set; }
     public decimal PlannedHours { get; set; }
     public DateOnly? ScheduledDate { get; set; }
+    public bool KeepsAutomaticSlot { get; set; }
 }
 
 public sealed class WeeklyDistributionDraft
@@ -141,6 +142,7 @@ public sealed class WeeklyDistributionDraft
     public DateOnly WeekStart { get; set; }
     public int DaysMask { get; set; }
     public decimal HoursPerDay { get; set; }
+    public string? DailyHoursJson { get; set; }
     public long Revision { get; set; }
 }
 

@@ -17,9 +17,112 @@
 .planned-blocks button { margin: 0; padding: .35rem .5rem; font-size: .85rem; }
 .planned-blocks .planned-block-select[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
+.week-day-targets { display: flex; min-width: 0; }
+.week-day-targets > div { flex: 1; text-align: center; border: 1px dashed var(--panel-border); padding: .35rem 0; }
+.track-targets { position: absolute; inset: 0; z-index: 3; }
+.all-day-targets { position: absolute; inset: auto 0 0; z-index: 4; background: var(--panel); }
+
 .week-viewer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
 .week-viewer label, .week-viewer select { margin: 0; }
 .week-viewer select { width: auto; max-width: 100%; }
 .week-read-only .schedule-bar { cursor: pointer; }
 
 .schedule-bar.completed { background: var(--ok); }
+
+.absence-row .schedule-context {
+    align-items: flex-start;
+    flex-direction: column;
+    justify-content: center;
+    overflow-wrap: anywhere;
+}
+.absence-row .schedule-context .muted { font-size: .82rem; }
+.absence-bar {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .25rem;
+    overflow: hidden;
+    box-sizing: border-box;
+    min-height: 1.8rem;
+    margin: 0;
+    padding: .15rem .3rem;
+    border: 2px solid var(--absence-accent);
+    border-radius: .35rem;
+    background: color-mix(in srgb, var(--absence-accent) 36%, var(--panel));
+    color: var(--text);
+    font-size: .8rem;
+}
+.absence-bar.vacation { --absence-accent: #24b5ac; }
+.absence-bar.sick { --absence-accent: #ed806e; }
+.absence-bar.compensatory { --absence-accent: #a180e2; }
+.absence-bar.unpaid { --absence-accent: #d69c29; }
+.absence-bar.pending {
+    border-style: dotted;
+    background: color-mix(in srgb, var(--absence-accent) 11%, var(--panel));
+}
+.absence-bar::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: var(--absence-duration);
+    height: 2px;
+    background: var(--absence-accent);
+}
+.absence-bar .absence-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.absence-bar .return-mark { margin-left: auto; font-size: 1.1rem; font-weight: bold; }
+.absence-bar:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
+.grouped-absence .schedule-track { display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); align-items: center; }
+.grouped-absence .absence-bar {
+    position: relative;
+    top: auto;
+    transform: none;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 .2rem;
+    min-width: 0;
+    margin: .25rem 0;
+    text-align: left;
+}
+.grouped-absence .absence-details { grid-column: 1 / -1; overflow-wrap: anywhere; }
+
+.personal-row .schedule-context { flex-direction: column; align-items: flex-start; justify-content: center; overflow-wrap: anywhere; }
+.personal-row .schedule-context .muted { font-size: .82rem; }
+.personal-track { display: grid; align-items: stretch; }
+.personal-day { min-width: 0; display: flex; align-items: center; border-left: 1px solid var(--panel-border); }
+.personal-period {
+    position: relative;
+    width: 100%;
+    margin: .25rem 0;
+    padding: .25rem .15rem .4rem;
+    border: 0;
+    border-radius: .35rem;
+    background: transparent;
+    color: var(--text);
+    font-size: .8rem;
+    line-height: 1.25;
+}
+.personal-period:hover, .personal-period:focus-visible { background: var(--tint-accent); }
+.personal-period .period-times { display: block; font-variant-numeric: tabular-nums; }
+.personal-period::after {
+    content: "";
+    position: absolute;
+    left: var(--start);
+    bottom: .1rem;
+    width: var(--duration);
+    min-width: 1px;
+    height: 3px;
+    background: var(--accent);
+}
+
+@media (max-width: 640px) {
+    .week-workspace .plan .week-schedule:has(.absence-row, .personal-row) {
+        grid-template-columns: 8rem minmax(max-content, 1fr);
+        overflow-x: auto;
+    }
+    .week-schedule:has(.absence-row, .personal-row) .schedule-day { min-width: 15rem; }
+    .absence-bar .absence-name, .absence-bar .return-mark { flex-shrink: 0; }
+}

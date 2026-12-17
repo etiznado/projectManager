@@ -6,9 +6,20 @@ using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
+public sealed record RequestedLeaveDay(DateOnly Date, decimal Hours);
+public sealed record LeaveRequestHistory(DateOnly MovementDate, IReadOnlyList<RequestedLeaveDay> Days);
+
 public sealed record LeaveDayLedger(
     IReadOnlyDictionary<LeaveDayType, decimal> Balances,
-    IReadOnlyList<LeaveDayMovement> Movements);
+    IReadOnlyList<LeaveDayMovement> Movements,
+    IReadOnlyDictionary<long, LeaveRequestHistory> Requests)
+{
+    public string DisplayBalance(LeaveDayType type) => LeaveDayFraction.Balance(Movements.Where(x => x.Type == type)).Format();
+
+    public static string DisplayMovement(LeaveDayMovement movement) => movement.FractionDenominator is long denominator
+        ? new LeaveDayFraction(movement.FractionNumerator!.Value, denominator).Format()
+        : movement.Days.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+}
 
 public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
 {
@@ -18,15 +29,46 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
     public async Task<LeaveDayLedger> ReadAsync(int personId)
     {
         await access.RequireAdminAsync();
+        return await LoadLedgerAsync(personId);
+    }
+
+    public async Task<LeaveDayLedger> ReadOwnAsync()
+    {
+        if (access.DotRequest is not null || access.JarvisRequest is not null)
+            throw new UnauthorizedAccessException("La consulta requiere una sesión personal.");
+        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        return await LoadLedgerAsync(personId);
+    }
+
+    private async Task<LeaveDayLedger> LoadLedgerAsync(int personId)
+    {
         await using var db = await factory.CreateDbContextAsync();
         await RequirePersonAsync(db, personId);
         var movements = await db.LeaveDayMovements.AsNoTracking().Where(x => x.PersonId == personId)
             .OrderByDescending(x => x.RecordedAtUtc).ThenByDescending(x => x.Id).ToListAsync();
 
-        var balances = Enum.GetValues<LeaveDayType>().ToDictionary(type => type, _ => 0m);
-        foreach (var movement in movements)
-            balances[movement.Type] += movement.Direction == LeaveDayDirection.Credit ? movement.Days : -movement.Days;
-        return new(balances, movements);
+        var balances = Enum.GetValues<LeaveDayType>().ToDictionary(type => type,
+            type => LeaveDayFraction.Balance(movements.Where(m => m.Type == type)).ToDecimal());
+        var requests = new Dictionary<long, LeaveRequestHistory>();
+        if (movements.Any(m => m.WeekAbsenceId.HasValue || m.AbsenceReturnId.HasValue))
+        {
+            var anchorQuery =
+                from movement in db.LeaveDayMovements where movement.PersonId == personId
+                join refund in db.AbsenceReturns on movement.AbsenceReturnId equals (int?)refund.Id into refunds
+                from refund in refunds.DefaultIfEmpty()
+                join block in db.WeekAbsences on (movement.WeekAbsenceId ?? (int?)refund.WeekAbsenceId) equals (int?)block.Id
+                where block.PersonId == personId
+                select new { movement.Id, block.RequestGroupId, block.Date };
+            var anchors = await anchorQuery.ToListAsync();
+            var groups = anchorQuery.Select(a => a.RequestGroupId);
+            var days = await db.WeekAbsences.Where(b => b.PersonId == personId && groups.Contains(b.RequestGroupId))
+                .OrderBy(b => b.Date).Select(b => new { b.RequestGroupId, b.Date, b.Hours }).ToListAsync();
+            var byGroup = days.GroupBy(b => b.RequestGroupId).ToDictionary(g => g.Key,
+                g => g.Select(b => new RequestedLeaveDay(b.Date, b.Hours)).ToArray());
+            foreach (var anchor in anchors)
+                requests.Add(anchor.Id, new(anchor.Date, byGroup[anchor.RequestGroupId]));
+        }
+        return new(balances, movements, requests);
     }
 
     public async Task RecordMovementAsync(int personId, LeaveDayType type, LeaveDayDirection direction, decimal days)

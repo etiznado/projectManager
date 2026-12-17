@@ -24,60 +24,63 @@ else
     <ul aria-live="polite">
         @foreach (var balance in ledger.Balances)
         {
-            <li>@TypeLabel(balance.Key) <strong>@LeaveDayDisplay.FormatDays(balance.Value)</strong></li>
+            <li>@TypeLabel(balance.Key) <strong>@ledger.DisplayBalance(balance.Key)</strong></li>
         }
     </ul>
 
-    <h3>Registrar movimiento</h3>
-    <EditForm Model="movement" OnSubmit="SaveMovementAsync">
-        <fieldset class="leave-day-fields" disabled="@IsBusy">
-            <label>Movimiento
-                <InputSelect @bind-Value="movement.Direction" @bind-Value:after="ClearIneligibleRace">
-                    <option value="@LeaveDayDirection.Credit">Días a favor</option>
-                    <option value="@LeaveDayDirection.Used">Días usados</option>
-                </InputSelect>
-            </label>
-            <label>Tipo de día
-                <InputSelect @bind-Value="movement.Type" @bind-Value:after="ClearIneligibleRace">
-                    <option value="">Selecciona un tipo</option>
-                    @foreach (var type in Enum.GetValues<LeaveDayType>())
-                    {
-                        <option value="@type">@TypeLabel(type)</option>
-                    }
-                </InputSelect>
-            </label>
-            @if (IsRaceMovement)
-            {
-                <label>Días
-                    <input value="@LeaveDayDisplay.FormatDays(LeaveDayService.WeekendRaceDays)" readonly />
+    @if (PersonId.HasValue)
+    {
+        <h3>Registrar movimiento</h3>
+        <EditForm Model="movement" OnSubmit="SaveMovementAsync">
+            <fieldset class="leave-day-fields" disabled="@IsBusy">
+                <label>Movimiento
+                    <InputSelect @bind-Value="movement.Direction" @bind-Value:after="ClearIneligibleRace">
+                        <option value="@LeaveDayDirection.Credit">Días a favor</option>
+                        <option value="@LeaveDayDirection.Used">Días usados</option>
+                    </InputSelect>
                 </label>
-            }
-            else
-            {
-                <label>Días
-                    <input type="text" inputmode="decimal" @bind="movement.Days" @bind:event="oninput" @onblur="NormalizeDays" />
+                <label>Tipo de día
+                    <InputSelect @bind-Value="movement.Type" @bind-Value:after="ClearIneligibleRace">
+                        <option value="">Selecciona un tipo</option>
+                        @foreach (var type in Enum.GetValues<LeaveDayType>())
+                        {
+                            <option value="@type">@TypeLabel(type)</option>
+                        }
+                    </InputSelect>
                 </label>
-            }
-            @if (CanRecordRace)
-            {
-                <label class="leave-day-race-toggle">
-                    <InputCheckbox @bind-Value="movement.IsWorkedRace" @bind-Value:after="ClearIneligibleRace" />
-                    Carrera trabajada
-                </label>
-            }
-            @if (IsRaceMovement)
-            {
-                <label>Referencia de la edición
-                    <InputText @bind-Value="movement.RaceReference" maxlength="@LeaveDayService.MaxRaceReferenceLength" />
-                </label>
-                <label>Fecha de trabajo (sábado o domingo)
-                    <InputDate @bind-Value="movement.WorkDate" />
-                </label>
-            }
-        </fieldset>
-        <ValidationSummary />
-        <button type="submit" disabled="@IsBusy">Registrar movimiento</button>
-    </EditForm>
+                @if (IsRaceMovement)
+                {
+                    <label>Días
+                        <input value="@LeaveDayDisplay.FormatDays(LeaveDayService.WeekendRaceDays)" readonly />
+                    </label>
+                }
+                else
+                {
+                    <label>Días
+                        <input type="text" inputmode="decimal" @bind="movement.Days" @bind:event="oninput" @onblur="NormalizeDays" />
+                    </label>
+                }
+                @if (CanRecordRace)
+                {
+                    <label class="leave-day-race-toggle">
+                        <InputCheckbox @bind-Value="movement.IsWorkedRace" @bind-Value:after="ClearIneligibleRace" />
+                        Carrera trabajada
+                    </label>
+                }
+                @if (IsRaceMovement)
+                {
+                    <label>Referencia de la edición
+                        <InputText @bind-Value="movement.RaceReference" maxlength="@LeaveDayService.MaxRaceReferenceLength" />
+                    </label>
+                    <label>Fecha de trabajo (sábado o domingo)
+                        <InputDate @bind-Value="movement.WorkDate" />
+                    </label>
+                }
+            </fieldset>
+            <ValidationSummary />
+            <button type="submit" disabled="@IsBusy">Registrar movimiento</button>
+        </EditForm>
+    }
 
     <h3>Historial</h3>
     @if (ledger.Movements.Count == 0)
@@ -89,16 +92,41 @@ else
         <div class="leave-day-history">
             <table aria-label="Historial de días libres">
                 <thead>
-                    <tr><th scope="col">Fecha de registro</th><th scope="col">Tipo de día</th><th scope="col">Movimiento</th><th scope="col">Días</th><th scope="col">Carrera</th></tr>
+                    <tr><th scope="col">Fecha de registro</th><th scope="col">Tipo de día</th><th scope="col">Movimiento</th><th scope="col">Días</th><th scope="col">Fechas de ausencia</th><th scope="col">Carrera</th></tr>
                 </thead>
                 <tbody>
                 @foreach (var row in ledger.Movements)
                 {
+                    var credit = row.Direction == LeaveDayDirection.Credit;
+                    var tone = credit ? "leave-credit" : "leave-used";
                     <tr @key="row.Id">
                         <td class="leave-day-date">@LeaveDayDisplay.FormatRecordedDate(row.RecordedAtUtc)</td>
                         <td>@TypeLabel(row.Type)</td>
-                        <td>@(row.Direction == LeaveDayDirection.Credit ? "Días a favor" : "Días usados")</td>
-                        <td class="leave-day-number">@LeaveDayDisplay.FormatDays(row.Days)</td>
+                        <td class="@tone">@(row.AbsenceReturnId.HasValue ? "Devolución" : credit ? "A favor" : "Usados")</td>
+                        <td class="leave-day-number @tone">@(credit ? "+" : "−")@LeaveDayLedger.DisplayMovement(row)</td>
+                        <td>
+                            @if (ledger.Requests.TryGetValue(row.Id, out var request))
+                            {
+                                <details>
+                                    <summary>@LeaveDayDisplay.SummarizeDates(request.Days)</summary>
+                                    <ul aria-label="Horas originales de la solicitud">
+                                        @foreach (var day in request.Days)
+                                        {
+                                            <li>@day.Date.ToString("dd/MM/yyyy", DisplayCulture) · @LeaveDayDisplay.FormatDays(day.Hours) h
+                                                @if (request.Days.Count > 1 && day.Date == request.MovementDate)
+                                                {
+                                                    <span class="muted">(este movimiento)</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                </details>
+                            }
+                            else
+                            {
+                                <span class="muted">—</span>
+                            }
+                        </td>
                         <td>
                             @if (row.RaceWorkDate is { } workDate)
                             {
@@ -114,7 +142,7 @@ else
 }
 
 @code {
-    [Parameter, EditorRequired] public int PersonId { get; set; }
+    [Parameter] public int? PersonId { get; set; }
 
     private static readonly CultureInfo DisplayCulture = CultureInfo.GetCultureInfo("es-ES");
     private LeaveDayLedger? ledger;
@@ -133,7 +161,7 @@ else
     {
         loading = true;
         error = null;
-        try { ledger = await LeaveDays.ReadAsync(PersonId); }
+        try { ledger = PersonId is int id ? await LeaveDays.ReadAsync(id) : await LeaveDays.ReadOwnAsync(); }
         catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException)
         {
             ledger = null;
@@ -143,7 +171,7 @@ else
         {
             Logger.LogError(ex, "Error al consultar los días libres de la persona {PersonId}.", PersonId);
             ledger = null;
-            error = "No se pudo consultar el saldo. Vuelve a consultarlo antes de registrar otro movimiento.";
+            error = "No se pudo consultar el saldo. Vuelve a intentarlo.";
         }
         finally { loading = false; }
     }
@@ -164,14 +192,14 @@ else
 
     private async Task SaveMovementAsync(EditContext form)
     {
-        if (IsBusy || !form.Validate()) return;
+        if (PersonId is not int id || IsBusy || !form.Validate()) return;
         saving = true;
         error = null;
         try
         {
             if (IsRaceMovement)
             {
-                await LeaveDays.RecordWeekendRaceAsync(PersonId, movement.RaceReference, movement.WorkDate);
+                await LeaveDays.RecordWeekendRaceAsync(id, movement.RaceReference, movement.WorkDate);
             }
             else
             {
@@ -180,7 +208,7 @@ else
                 if (!LeaveDayDisplay.TryParseDays(movement.Days, out var days))
                     throw new ArgumentException("Captura una cantidad de días con punto decimal y hasta dos decimales.");
 
-                await LeaveDays.RecordMovementAsync(PersonId, movement.Type.Value, movement.Direction, days);
+                await LeaveDays.RecordMovementAsync(id, movement.Type.Value, movement.Direction, days);
             }
 
             movement = new();

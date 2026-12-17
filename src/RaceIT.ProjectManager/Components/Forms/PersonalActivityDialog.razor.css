@@ -1,0 +1,4 @@
+.overlap-warning { color: var(--warning, #e5bd66); }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem 1rem; }
+dt { color: var(--muted); }
+dd { margin: 0; }

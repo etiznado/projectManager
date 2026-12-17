@@ -1,0 +1,192 @@
+@using System.Globalization
+@inject PersonalActivityService PersonalActivities
+@inject ILogger<PersonalActivityDialog> Logger
+
+<WorkDialog Open="@IsOpen" Title="@(item is null ? PersonalActivity.DefaultTitle : item.Title)"
+            TriggerId="@triggerId" FallbackId="week-this-week" OnCancel="CloseAsync">
+    @if (item is null)
+    {
+        <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <label>Título <input @bind="title" @bind:event="oninput" maxlength="@PersonalActivity.MaxTitleLength" disabled="@saving" /></label>
+            <label>Inicio <input type="datetime-local" step="60" required
+                value="@FormatInput(start)" @onchange="ChangeStartAsync" disabled="@saving" /></label>
+            <label>Fin <input type="datetime-local" step="60" required
+                value="@FormatInput(end)" @onchange="ChangeEndAsync" disabled="@saving" /></label>
+            <label>Descripción (opcional)
+                <textarea rows="3" maxlength="@PersonalActivity.MaxDescriptionLength" @bind="description" @bind:event="oninput" disabled="@saving"></textarea>
+            </label>
+            @if (error is not null) { <p role="alert">@error</p> }
+            @if (hasOverlap) { <p class="overlap-warning" role="status">El horario se empalma con otra actividad. Puedes guardar.</p> }
+            <div class="form-actions"><button type="submit" disabled="@(saving || checking || !ValidPeriod)">Guardar actividad personal</button></div>
+        </form>
+    }
+    else
+    {
+        @if (IsOwner && item.Title != PersonalActivity.DefaultTitle) { <p>@PersonalActivity.DefaultTitle</p> }
+        <dl>
+            <dt>Inicio</dt><dd>@FormatLocal(item.Start)</dd>
+            <dt>Fin</dt><dd>@FormatLocal(item.End)</dd>
+            @if (IsOwner && !string.IsNullOrWhiteSpace(item.Description))
+            {
+                <dt>Descripción</dt><dd class="work-description">@item.Description</dd>
+            }
+        </dl>
+        @if (IsOwner)
+        {
+            <form @onsubmit="RenameAsync" @onsubmit:preventDefault>
+                <label>Título <input @bind="title" @bind:event="oninput" maxlength="@PersonalActivity.MaxTitleLength" disabled="@saving" /></label>
+                @if (error is not null) { <p role="alert">@error</p> }
+                <div class="form-actions">
+                    <button type="submit" disabled="@(saving || string.IsNullOrWhiteSpace(title) || title.Trim() == item.Title)">Guardar nombre</button>
+                    <button type="button" class="secondary" disabled="@saving" @onclick="RemoveAsync">Quitar actividad personal</button>
+                </div>
+            </form>
+        }
+    }
+</WorkDialog>
+
+@code {
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<bool> OnSaved { get; set; }
+
+    public bool IsOpen { get; private set; }
+    private string? triggerId, error, title, description;
+    private DateTime? start, end;
+    private bool saving, checking, hasOverlap;
+    private int periodRevision;
+    private PersonalCalendarItem? item;
+    private bool ValidPeriod => start.HasValue && end.HasValue && end > start;
+    private static string FormatLocal(DateTime value) =>
+        value.ToString("ddd d MMM yyyy, HH:mm", CultureInfo.GetCultureInfo("es-MX"));
+    private const string MinuteFormat = "yyyy-MM-dd'T'HH:mm";
+    private static readonly string[] LocalInputFormats = [MinuteFormat, MinuteFormat + ":ss", MinuteFormat + ":ss.FFFFFFF"];
+    private static string? FormatInput(DateTime? value) => value?.ToString(MinuteFormat, CultureInfo.InvariantCulture);
+
+    private static DateTime? ReadMinute(ChangeEventArgs change) =>
+        DateTime.TryParseExact(change.Value as string, LocalInputFormats, CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var value) && value.Ticks % TimeSpan.TicksPerMinute == 0 ? value : null;
+
+    private Task ChangeStartAsync(ChangeEventArgs change)
+    {
+        start = ReadMinute(change);
+        return CheckPeriodAsync();
+    }
+
+    private Task ChangeEndAsync(ChangeEventArgs change)
+    {
+        end = ReadMinute(change);
+        return CheckPeriodAsync();
+    }
+
+    public async Task OpenNewAsync(DateOnly weekStart, string trigger)
+    {
+        if (!IsOwner || IsOpen) return;
+        item = null;
+        triggerId = trigger;
+        title = PersonalActivity.DefaultTitle;
+        description = null;
+        var today = WeeklyAbsenceService.ColoradoToday;
+        var date = today >= weekStart && today < weekStart.AddDays(7) ? today : weekStart;
+        start = date.ToDateTime(new TimeOnly(9, 0));
+        end = start.Value.AddHours(1);
+        IsOpen = true;
+        StateHasChanged();
+        await CheckPeriodAsync();
+        StateHasChanged();
+    }
+
+    public void OpenDetail(PersonalCalendarItem activity, string trigger)
+    {
+        if (IsOpen) return;
+        item = activity;
+        title = activity.Title;
+        triggerId = trigger;
+        error = null;
+        IsOpen = true;
+        StateHasChanged();
+    }
+
+    private async Task CheckPeriodAsync()
+    {
+        var revision = ++periodRevision;
+        hasOverlap = false;
+        checking = false;
+        error = null;
+        if (!ValidPeriod)
+        {
+            if (start.HasValue && end.HasValue) error = "El fin debe ser posterior al inicio.";
+            return;
+        }
+        checking = true;
+        try
+        {
+            var overlaps = await PersonalActivities.HasOverlapAsync(start!.Value, end!.Value);
+            if (revision == periodRevision) hasOverlap = overlaps;
+        }
+        catch (Exception ex)
+        {
+            if (revision == periodRevision)
+                error = ErrorMessage(ex, "No se pudo comprobar el horario. Vuelve a intentarlo.");
+        }
+        finally { if (revision == periodRevision) checking = false; }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!IsOpen || !IsOwner || saving || checking || item is not null || !ValidPeriod) return;
+        saving = true;
+        error = null;
+        periodRevision++;
+        bool overlapAtSave;
+        try { overlapAtSave = await PersonalActivities.CreateAsync(start!.Value, end!.Value, title, description); }
+        catch (Exception ex)
+        {
+            error = ErrorMessage(ex, "No se pudo guardar la actividad personal. Vuelve a intentarlo.");
+            return;
+        }
+        finally { saving = false; }
+        IsOpen = false;
+        await OnSaved.InvokeAsync(overlapAtSave);
+    }
+
+    private Task RenameAsync() => ChangeItemAsync(id => PersonalActivities.RenameAsync(id, title));
+    private Task RemoveAsync() => ChangeItemAsync(PersonalActivities.RemoveAsync);
+
+    private async Task ChangeItemAsync(Func<int, Task> operation)
+    {
+        if (!IsOpen || !IsOwner || saving || item is null) return;
+        saving = true;
+        error = null;
+        try
+        {
+            await operation(item.Id);
+        }
+        catch (Exception ex) { error = ErrorMessage(ex, "No se pudo actualizar la actividad personal. Vuelve a intentarlo."); return; }
+        finally { saving = false; }
+        await CloseAsync();
+    }
+
+    private string ErrorMessage(Exception exception, string fallback)
+    {
+        if (exception is UnauthorizedAccessException)
+            return "Comprueba que tu sesión siga activa y que tengas acceso a esta semana.";
+        if (exception is ArgumentException && exception.Message is
+            "Selecciona un inicio y un fin posterior con precisión de minutos." or
+            "El título o la descripción exceden la longitud permitida." or
+            "Selecciona un usuario activo.")
+            return exception.Message;
+
+        Logger.LogWarning("Error en el formulario de actividad personal. {OperationMessage} ({ErrorType})",
+            fallback, exception.GetType().Name);
+        return fallback;
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!IsOpen || saving) return;
+        periodRevision++;
+        IsOpen = false;
+        await OnClose.InvokeAsync();
+    }
+}

@@ -11,6 +11,45 @@ namespace RaceIT.ProjectManager.Tests;
 public sealed class LeaveDayMigrationTests
 {
     [Fact]
+    public void Group_migration_assigns_independent_keys_and_preserves_day_blocks_and_links()
+    {
+        using var db = new ProjectManagerDbContext(new DbContextOptionsBuilder<ProjectManagerDbContext>()
+            .UseSqlServer("Server=unused.invalid;Database=Feat047OfflineOnly;Integrated Security=True;Encrypt=True")
+            .AddInterceptors(new RejectConnection()).Options);
+        const string current = "20261216015313_GroupWeeklyAbsenceRequests";
+        var migrations = db.GetService<IMigrationsAssembly>();
+        var migration = migrations.CreateMigration(migrations.Migrations[current], "Microsoft.EntityFrameworkCore.SqlServer");
+        Assert.Collection(migration.UpOperations,
+            op => Assert.Equal("IX_WeekAbsences_PersonId_Date", Assert.IsType<DropIndexOperation>(op).Name),
+            op =>
+            {
+                var column = Assert.IsType<AddColumnOperation>(op);
+                Assert.Equal("RequestGroupId", column.Name);
+                Assert.Equal(typeof(Guid), column.ClrType);
+                Assert.False(column.IsNullable);
+                Assert.Equal("NEWID()", column.DefaultValueSql);
+            },
+            op =>
+            {
+                var index = Assert.IsType<CreateIndexOperation>(op);
+                Assert.Equal(new[] { "PersonId", "Date" }, index.Columns);
+                Assert.False(index.IsUnique);
+                Assert.Equal("[Status] IN (0, 1)", index.Filter);
+            },
+            op =>
+            {
+                var index = Assert.IsType<CreateIndexOperation>(op);
+                Assert.Equal(new[] { "RequestGroupId", "Date" }, index.Columns);
+                Assert.True(index.IsUnique);
+            });
+        var guard = Assert.IsType<SqlOperation>(migration.DownOperations[0]);
+        Assert.Contains("GROUP BY [RequestGroupId]", guard.Sql);
+        Assert.Contains("GROUP BY [PersonId], [Date]", guard.Sql);
+        Assert.Contains("THROW 50000", guard.Sql);
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
     public void SqlServer_migration_is_additive_and_rollback_protects_existing_movements()
     {
         using var db = new ProjectManagerDbContext(new DbContextOptionsBuilder<ProjectManagerDbContext>()

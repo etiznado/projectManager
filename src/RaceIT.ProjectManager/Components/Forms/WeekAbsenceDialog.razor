@@ -1,0 +1,245 @@
+@inject WeeklyAbsenceService AbsenceService
+
+<WorkDialog Open="@IsOpen" Title="@(block is null ? "Solicitar ausencia" : "Detalle de ausencia")"
+            TriggerId="@triggerId" FallbackId="week-this-week" OnCancel="CloseAsync">
+    @if (error is not null) { <p role="alert">@error</p> }
+    @if (block is null && WorkingDays.Count == 0)
+    {
+        <p>Esta semana no tienes días con jornada programada para solicitar una ausencia.</p>
+    }
+    else if (block is null)
+    {
+        <form @onsubmit="SubmitRequestAsync" @onsubmit:preventDefault novalidate>
+            <label>Tipo
+                <select @bind="type" disabled="@busy">
+                    @foreach (var kind in Kinds) { <option value="@kind">@TypeName(kind)</option> }
+                </select>
+            </label>
+            <fieldset class="absence-dates" disabled="@busy">
+                <legend>Fechas de ausencia</legend>
+                <div class="absence-navigation">
+                    <button type="button" class="secondary" @onclick="() => ChangeWeek(-7)">← Anterior</button>
+                    <span>@shownWeek.ToString("d MMM", Spanish) – @shownWeek.AddDays(6).ToString("d MMM yyyy", Spanish)</span>
+                    <button type="button" class="secondary" @onclick="() => ChangeWeek(7)">Siguiente →</button>
+                </div>
+                <div class="absence-day-options">
+                    @for (var i = 0; i < 7; i++)
+                    {
+                        var day = shownWeek.AddDays(i);
+                        var scheduled = WorkingDays.FirstOrDefault(w => w.DayOfWeek == day.DayOfWeek)?.WorkingHours ?? 0;
+                        <label @key="day"><input type="checkbox" checked="@selected.ContainsKey(day)" disabled="@(scheduled <= 0)"
+                            @onchange="e => ToggleDate(day, scheduled, e.Value is true)" />
+                            @day.ToString("ddd d", Spanish) · @Format(scheduled)</label>
+                    }
+                </div>
+            </fieldset>
+            @foreach (var day in selected.Keys)
+            {
+                <label @key="day">Horas del @day.ToString("dddd d MMMM yyyy", Spanish)
+                    <input type="number" required min="1" step="1" disabled="@busy" @bind="selected[day]" @bind:event="oninput" />
+                </label>
+            }
+            <div class="form-actions"><button type="submit" disabled="@(busy || selected.Count == 0)">Enviar solicitud</button></div>
+        </form>
+    }
+    else if (requestDays.Count > 0)
+    {
+        <dl class="absence-detail">
+            <dt>Tipo</dt><dd>@TypeName(block.Type)</dd>
+            <dt>Fecha</dt><dd>@block.Date.ToString("dddd d MMMM yyyy", Spanish)</dd>
+            <dt>Horas</dt><dd>@Format(block.RemainingHours)</dd>
+            <dt>Estado</dt><dd>@StatusName(block.Status)</dd>
+            @if (block.PendingReturn is { } pending)
+            {
+                <dt>Devolución pendiente</dt><dd>@Format(pending.Hours)</dd>
+            }
+        </dl>
+        @if (requestDays.Count > 1)
+        {
+            <div class="absence-breakdown">
+                <strong>Fechas de la solicitud</strong>
+                <ul>
+                    @foreach (var line in requestDays)
+                    {
+                        <li>@line.Date.ToString("dddd d MMMM yyyy", Spanish) · @Format(line.Hours)</li>
+                    }
+                </ul>
+            </div>
+        }
+        @if (block.Returns.Any(r => r.Status != AbsenceStatus.Pending))
+        {
+            <details>
+                <summary>Historial de devoluciones</summary>
+                <ul>
+                    @foreach (var item in block.Returns.Where(r => r.Status != AbsenceStatus.Pending).OrderBy(r => r.Id))
+                    {
+                        <li>@Format(item.Hours) · @StatusName(item.Status)</li>
+                    }
+                </ul>
+            </details>
+        }
+        @if (askingReturn)
+        {
+            <form @onsubmit="SubmitReturnAsync" @onsubmit:preventDefault novalidate>
+                <label>Horas a devolver
+                    <input type="number" required min="@Step(block.Type)" max="@Invariant(block.RemainingHours)" step="@Step(block.Type)" @bind="hours" @bind:event="oninput" disabled="@busy" />
+                </label>
+                <div class="form-actions">
+                    <button type="submit" disabled="@busy">Enviar devolución</button>
+                    <button type="button" class="secondary" disabled="@busy" @onclick="CancelReturn">Cancelar devolución</button>
+                </div>
+            </form>
+        }
+        else
+        {
+            <div class="form-actions">
+                @if (block.Status == AbsenceStatus.Pending)
+                {
+                    @if (IsAdmin)
+                    {
+                        <button disabled="@busy" @onclick="() => DecideAsync(true)">@(requestDays.Count > 1 ? "Aprobar solicitud completa" : "Aprobar ausencia")</button>
+                        <button class="secondary" disabled="@busy" @onclick="() => DecideAsync(false)">@(requestDays.Count > 1 ? "Rechazar solicitud completa" : "Rechazar ausencia")</button>
+                    }
+                    @if (IsOwner)
+                    {
+                        <button class="secondary" disabled="@busy" @onclick="WithdrawAsync">Retirar solicitud</button>
+                    }
+                }
+                else if (block.Status == AbsenceStatus.Approved)
+                {
+                    @if (block.PendingReturn is { } request && IsAdmin)
+                    {
+                        <button disabled="@busy" @onclick="() => DecideReturnAsync(request.Id, true)">Aprobar devolución</button>
+                        <button class="secondary" disabled="@busy" @onclick="() => DecideReturnAsync(request.Id, false)">Rechazar devolución</button>
+                    }
+                    @if (block.PendingReturn is null && IsOwner)
+                    {
+                        <button disabled="@busy" @onclick="BeginReturn">Solicitar devolución</button>
+                    }
+                }
+            </div>
+        }
+    }
+</WorkDialog>
+
+@code {
+    [Parameter] public IReadOnlyList<WeekDayInfo> WorkingDays { get; set; } = [];
+    [Parameter] public DateOnly WeekStart { get; set; }
+    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private static readonly System.Globalization.CultureInfo Spanish = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
+    private static readonly AbsenceType[] Kinds = [AbsenceType.Vacation, AbsenceType.Sick, AbsenceType.Compensatory, AbsenceType.Unpaid];
+    public bool IsOpen { get; private set; }
+    private bool busy, askingReturn;
+    private string? error, triggerId;
+    private DateOnly shownWeek;
+    private readonly SortedDictionary<DateOnly, decimal?> selected = [];
+    private IReadOnlyList<WeekAbsence> requestDays = [];
+    private decimal? hours;
+    private AbsenceType type;
+    private WeekAbsence? block;
+
+    public async Task OpenAsync(WeekAbsence? entry, string trigger)
+    {
+        if (IsOpen) return;
+        block = entry;
+        triggerId = trigger;
+        type = entry?.Type ?? AbsenceType.Vacation;
+        shownWeek = WeekStart;
+        selected.Clear();
+        requestDays = [];
+        hours = null;
+        error = null;
+        askingReturn = false;
+        IsOpen = true;
+        StateHasChanged();
+        if (entry is null) return;
+        busy = true;
+        try
+        {
+            requestDays = await AbsenceService.ReadRequestDaysAsync(entry.Id);
+            block = requestDays.Single(line => line.Id == entry.Id);
+        }
+        catch (UnauthorizedAccessException) { error = "Ya no tienes acceso a esta solicitud."; }
+        catch (Exception) { error = "No se pudo consultar la solicitud. Cierra el detalle y vuelve a abrirlo."; }
+        finally { busy = false; }
+        StateHasChanged();
+    }
+
+    public static string TypeName(AbsenceType value) => value switch
+    {
+        AbsenceType.Sick => "Enfermedad",
+        AbsenceType.Vacation => "Vacaciones",
+        AbsenceType.Compensatory => "Descanso compensatorio",
+        AbsenceType.Unpaid => "Permiso",
+        _ => throw new ArgumentOutOfRangeException(nameof(value))
+    };
+    public static string StatusName(AbsenceStatus value) => value switch
+    {
+        AbsenceStatus.Pending => "Pendiente",
+        AbsenceStatus.Approved => "Aprobada",
+        AbsenceStatus.Rejected => "Rechazada",
+        AbsenceStatus.Withdrawn => "Retirada",
+        AbsenceStatus.Returned => "Devuelta",
+        _ => throw new ArgumentOutOfRangeException(nameof(value))
+    };
+    private static string Invariant(decimal value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static string Step(AbsenceType value) => value == AbsenceType.Unpaid ? "0.01" : "1";
+    private static string Format(decimal value) => $"{value:0.##} h";
+    private void BeginReturn() { hours = block!.RemainingHours; askingReturn = true; error = null; }
+    private void CancelReturn() { askingReturn = false; error = null; }
+
+    private void ChangeWeek(int days) => shownWeek = shownWeek.AddDays(days);
+    private void ToggleDate(DateOnly day, decimal scheduled, bool chosen)
+    {
+        if (busy || scheduled <= 0) return;
+        if (chosen) selected.TryAdd(day, scheduled);
+        else selected.Remove(day);
+        error = null;
+    }
+
+    private Task SubmitRequestAsync()
+    {
+        if (!IsOwner || selected.Count == 0) return Task.CompletedTask;
+        if (selected.Values.Any(v => v is not decimal h || h <= 0 || h != decimal.Truncate(h)))
+        {
+            error = "Captura horas enteras positivas para cada fecha seleccionada.";
+            return Task.CompletedTask;
+        }
+        var days = selected.ToDictionary(pair => pair.Key, pair => pair.Value!.Value);
+        return SaveAsync(() => AbsenceService.RequestAsync(type, days));
+    }
+    private Task WithdrawAsync() => SaveAsync(() => AbsenceService.WithdrawAsync(block!.Id));
+    private Task DecideAsync(bool approve) => SaveAsync(() => AbsenceService.DecideAsync(block!.Id, approve));
+    private Task SubmitReturnAsync()
+    {
+        if (hours > block!.RemainingHours)
+        {
+            error = $"Puedes devolver como máximo {Format(block.RemainingHours)} de esta fecha.";
+            return Task.CompletedTask;
+        }
+        return SaveAsync(() => AbsenceService.RequestReturnAsync(block.Id, hours ?? 0));
+    }
+    private Task DecideReturnAsync(int returnId, bool approve) =>
+        SaveAsync(() => AbsenceService.DecideReturnAsync(block!.Id, returnId, approve));
+
+    private async Task SaveAsync(Func<Task> operation)
+    {
+        if (busy || !IsOpen) return;
+        busy = true;
+        error = null;
+        try { await operation(); }
+        catch (Exception ex) { error = ex.Message; return; }
+        finally { busy = false; }
+        await CloseAsync();
+    }
+
+    private async Task CloseAsync()
+    {
+        if (busy || !IsOpen) return;
+        IsOpen = false;
+        await OnClose.InvokeAsync();
+    }
+}

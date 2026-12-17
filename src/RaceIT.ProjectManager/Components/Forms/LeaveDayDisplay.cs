@@ -1,4 +1,5 @@
 using System.Globalization;
+using RaceIT.ProjectManager.Services;
 
 namespace RaceIT.ProjectManager.Components.Forms;
 
@@ -8,7 +9,13 @@ public static class LeaveDayDisplay
         ? zone
         : TimeZoneInfo.FindSystemTimeZoneById("Mountain Standard Time");
 
-    public static string FormatDays(decimal days) => days.ToString("0.##", CultureInfo.InvariantCulture);
+    public static string FormatDays(decimal days) => days.ToString("0.############################", CultureInfo.InvariantCulture);
+
+    public static string SummarizeDates(IReadOnlyList<RequestedLeaveDay> days)
+    {
+        var dates = string.Join(", ", days.Take(2).Select(d => d.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)));
+        return days.Count > 2 ? $"{dates} (+{days.Count - 2})" : dates;
+    }
 
     public static bool TryParseDays(string? value, out decimal days)
     {
