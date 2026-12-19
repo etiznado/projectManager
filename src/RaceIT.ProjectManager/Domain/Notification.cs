@@ -15,4 +15,5 @@ public sealed class Notification
     public long TargetId { get; init; }
     public DateTime CreatedAtUtc { get; init; }
     public DateTime? ReadAtUtc { get; set; }
+    public DateTime? HiddenAtUtc { get; set; }
 }

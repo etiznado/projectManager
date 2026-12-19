@@ -17,9 +17,14 @@
 }
 .notification-panel[hidden] { display: none; }
 .notification-panel header { display: flex; align-items: center; justify-content: space-between; gap: .4rem; flex-wrap: wrap; }
+.notice-views { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .55rem; }
+.notice-views button { margin: 0; }
+.notice-views button[aria-pressed="true"] { border-color: var(--accent); font-weight: 700; }
 .notification-panel ul { list-style: none; margin: .5rem 0; padding: 0; max-height: 48vh; overflow: auto; }
+.notification-panel li { display: flex; align-items: stretch; gap: .25rem; }
 .notification-panel li + li { margin-top: .25rem; }
-.notice-item { width: 100%; text-align: start; margin: 0; overflow-wrap: anywhere; }
+.notice-item { flex: 1; min-width: 0; text-align: start; margin: 0; overflow-wrap: anywhere; }
+.hide-notice { flex: 0 0 auto; margin: 0; padding: .35rem .65rem; font-size: 1.05rem; }
 .notice-item span, .notice-item small { display: block; }
 .notice-item small { color: var(--muted); }
 .notice-item.unread { border-inline-start: 3px solid var(--accent); font-weight: 700; }

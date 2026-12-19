@@ -158,6 +158,9 @@ builder.Services.AddScoped<PersonService>();
 builder.Services.AddScoped<LeaveDayService>();
 builder.Services.AddScoped<WeeklyAbsenceService>();
 builder.Services.AddScoped<PersonalActivityService>();
+builder.Services.AddOptions<NotificationOptions>().BindConfiguration(NotificationOptions.SectionName)
+    .Validate(options => options.RecentDays > 0, "Notifications:RecentDays debe ser un número positivo de días.")
+    .ValidateOnStart();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<ActivityService>();

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using RaceIT.ProjectManager.Components.Layout;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
@@ -17,6 +18,139 @@ public sealed class NotificationTests
 {
     private const int Admin = 1, Ana = 2, Bruno = 3, Clara = 4;
     private static readonly DateOnly Monday = new(2026, 12, 14);
+
+    [Theory]
+    [InlineData(null, 15, false)]
+    [InlineData(null, 15, true)]
+    [InlineData(3, 3, false)]
+    [InlineData(3, 3, true)]
+    public async Task Informational_notice_expires_at_the_configured_boundary_without_renewal_or_deletion(
+        int? configuredDays, int retentionDays, bool hideFirst)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var clock = new NoticeClock();
+        var expiryOptions = configuredDays is int days ? Options.Create(new NotificationOptions { RecentDays = days }) : null;
+        var owner = fixture.Inbox(Ana, clock, expiryOptions);
+        var straggler = fixture.Inbox(Bruno, clock, expiryOptions);
+        var activity = await new ActivityService(fixture, fixture.Access(Admin))
+            .CreateAsync(new() { Title = "Actividad de prueba", PersonId = Ana });
+        var notice = Assert.Single((await owner.ListAsync()).Items);
+        Assert.True(notice.CanHide);
+        Assert.Equal(1, await owner.CountAsync());
+        Assert.False(await straggler.HideAsync(notice.Id));
+        Assert.Null(await straggler.OpenAsync(notice.Id));
+
+        var firstExit = clock.GetUtcNow();
+        var link = $"/avisos/{notice.Id}";
+        if (hideFirst) Assert.True(await owner.HideAsync(notice.Id));
+        else Assert.Equal(link, await owner.OpenAsync(notice.Id));
+        Assert.Empty((await owner.ListAsync()).Items);
+        Assert.Equal(0, await owner.CountAsync());
+        Assert.False(await owner.HideAsync(notice.Id));
+
+        var item = Assert.Single((await owner.ListRecentAsync()).Items);
+        Assert.False(item.CanHide);
+        Assert.Equal(!hideFirst, item.IsRead);
+        Assert.Empty((await straggler.ListRecentAsync()).Items);
+        clock.Now = firstExit.AddDays(1);
+        await owner.MarkAllReadAsync();
+        Assert.Equal(!hideFirst, Assert.Single((await owner.ListRecentAsync()).Items).IsRead);
+        Assert.Equal(link, await owner.OpenAsync(notice.Id));
+
+        clock.Now = firstExit.AddDays(retentionDays).AddTicks(-1);
+        Assert.Equal(notice.Id, Assert.Single((await owner.ListRecentAsync()).Items).Id);
+        clock.Now = firstExit.AddDays(retentionDays);
+        Assert.Empty((await owner.ListRecentAsync()).Items);
+        Assert.Empty((await owner.ListAsync()).Items);
+        Assert.Equal(0, await owner.CountAsync());
+        Assert.Equal(activity.Id, (await owner.FindTargetAsync(notice.Id))!.ResourceId);
+        Assert.Equal(link, await owner.OpenAsync(notice.Id));
+        await using var db = fixture.CreateDbContext();
+        var stored = await db.Notifications.SingleAsync(x => x.Id == notice.Id);
+        Assert.Equal(hideFirst ? firstExit.UtcDateTime : null, stored.HiddenAtUtc);
+        Assert.Equal(hideFirst ? firstExit.AddDays(1).UtcDateTime : firstExit.UtcDateTime, stored.ReadAtUtc);
+    }
+
+    [Fact]
+    public async Task Recent_paging_filters_expired_and_never_opened_items_before_applying_cursor_and_limit()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var activity = await new ActivityService(fixture, fixture.Access(Admin))
+            .CreateAsync(new() { Title = "Actividad con avisos", PersonId = Ana });
+        var clock = new NoticeClock();
+        var owner = fixture.Inbox(Ana, clock);
+        var notice = Assert.Single((await owner.ListAsync()).Items);
+        Assert.True(await owner.HideAsync(notice.Id));
+        await using (var db = fixture.CreateDbContext())
+        {
+            var now = clock.GetUtcNow().UtcDateTime;
+            for (var i = 0; i < 21; i++)
+            {
+                db.Notifications.Add(new() { RecipientId = Ana, Kind = NotificationKind.ActivityAssigned, TargetId = activity.Id,
+                    CreatedAtUtc = now, ReadAtUtc = now.AddDays(-15) });
+                db.Notifications.Add(new() { RecipientId = Ana, Kind = NotificationKind.ActivityAssigned, TargetId = activity.Id,
+                    CreatedAtUtc = now });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var recent = await owner.ListRecentAsync();
+        Assert.Equal(notice.Id, Assert.Single(recent.Items).Id);
+        Assert.Null(recent.MoreBefore);
+        var main = await owner.ListAsync();
+        Assert.Equal(20, main.Items.Count);
+        Assert.NotNull(main.MoreBefore);
+        Assert.True(Assert.Single((await owner.ListAsync(main.MoreBefore)).Items).CanHide);
+        Assert.Equal(21, await owner.CountAsync());
+    }
+
+    [Fact]
+    public async Task Bell_can_hide_a_notice_and_mark_remaining_notices_as_read_without_navigating()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var assign = new ActivityService(fixture, fixture.Access(Admin));
+        await assign.CreateAsync(new() { Title = "Proyecto uno", PersonId = Ana });
+        await assign.CreateAsync(new() { Title = "Proyecto dos", PersonId = Ana });
+        await assign.CreateAsync(new() { Title = "Proyecto para ocultar", PersonId = Ana });
+        var inbox = fixture.Inbox(Ana);
+        var original = (await inbox.ListAsync()).Items;
+        var noticeNavigation = new BellNavigation();
+        await using var provider = new ServiceCollection().AddLogging().AddSingleton(inbox)
+            .AddSingleton<NavigationManager>(noticeNavigation).BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var bell = renderer.CreateBell();
+            var page = renderer.BeginRenderingComponent(bell,
+                ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(NotificationBell.Open)] = true }));
+            await page.QuiescenceTask;
+            string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
+
+            Assert.Equal(3, Regex.Matches(Html(), "aria-label=\"Ocultar\"").Count);
+            Assert.Matches("""</button>\s*<button[^>]*aria-label="Ocultar"[^>]*>""", Html());
+            await renderer.ClickAccessibleAsync(bell, "Ocultar", 0);
+            Assert.DoesNotContain("Proyecto para ocultar", Html());
+            Assert.Equal("/initiatives", new Uri(noticeNavigation.Uri).AbsolutePath);
+            Assert.Equal(2, await inbox.CountAsync());
+            await renderer.ClickAsync(bell, "Marcar todas como leídas");
+            Assert.Contains("Sin notificaciones.", Html());
+            Assert.Equal("/initiatives", new Uri(noticeNavigation.Uri).AbsolutePath);
+            Assert.Equal(0, await inbox.CountAsync());
+            await renderer.ClickAsync(bell, "Recientes");
+            Assert.Contains("Proyecto para ocultar", Html());
+            Assert.Contains("Proyecto uno", Html());
+            Assert.Contains("Proyecto dos", Html());
+            Assert.DoesNotContain("aria-label=\"Ocultar\"", Html());
+            Assert.DoesNotContain("Marcar todas como leídas", Html());
+            await renderer.ClickAsync(bell, "Actividad asignada · Proyecto para ocultar");
+            Assert.Equal($"/avisos/{original[0].Id}", new Uri(noticeNavigation.Uri).PathAndQuery);
+        });
+        var recent = (await inbox.ListRecentAsync()).Items;
+        Assert.Equal(original.Select(item => item.Id), recent.Select(item => item.Id));
+        Assert.All(recent, item => Assert.True(item.IsRead));
+        await using var db = fixture.CreateDbContext();
+        Assert.NotNull((await db.Notifications.SingleAsync(x => x.Id == original[0].Id)).HiddenAtUtc);
+    }
 
     [Theory]
     [InlineData(true)]
@@ -72,6 +206,8 @@ public sealed class NotificationTests
 
             Assert.Contains(startWithReadAbsence ? "Leída" : "Sin leer", EnabledButton(absenceLabel).Value);
             Assert.Contains(startWithReadAbsence ? "Sin leer" : "Leída", EnabledButton(returnLabel).Value);
+            Assert.DoesNotContain("aria-label=\"Ocultar\"", Html());
+            Assert.DoesNotContain(">Recientes</button>", Html());
             EnabledButton("Cargar más");
             await renderer.ClickAsync(bell, "Cargar más");
             Assert.DoesNotContain("Cargar más", Html());
@@ -136,7 +272,8 @@ public sealed class NotificationTests
         await admin.MarkAllReadAsync();
         Assert.Equal(1, await ownInbox.CountAsync());
         await ownInbox.MarkAllReadAsync();
-        Assert.True(Assert.Single((await ownInbox.ListAsync()).Items).IsRead);
+        Assert.Empty((await ownInbox.ListAsync()).Items);
+        Assert.True(Assert.Single((await ownInbox.ListRecentAsync()).Items).IsRead);
     }
 
     [Theory]
@@ -237,6 +374,9 @@ public sealed class NotificationTests
         Assert.Equal(url, await first.OpenAsync(firstNotice.Id));
         Assert.Equal(url, await first.OpenAsync(firstNotice.Id));
         Assert.True(Assert.Single((await first.ListAsync()).Items).IsRead);
+        Assert.False(firstNotice.CanHide);
+        Assert.False(await first.HideAsync(firstNotice.Id));
+        Assert.Empty((await first.ListRecentAsync()).Items);
         Assert.Equal(0, await first.CountAsync());
         Assert.Equal(1, await second.CountAsync());
         var target = (await first.FindTargetAsync(firstNotice.Id))!.Request!;
@@ -300,7 +440,8 @@ public sealed class NotificationTests
         Assert.True(target.ResourceId > int.MaxValue);
         Assert.Contains(ledger.Movements, movement => movement.Id == target.ResourceId && movement.Days == 5);
         Assert.Equal(new NotificationService.LeaveCreditDetails("Vacaciones", "5 días"), target.LeaveCredit);
-        Assert.True(Assert.Single((await owner.ListAsync()).Items).IsRead);
+        Assert.Empty((await owner.ListAsync()).Items);
+        Assert.True(Assert.Single((await owner.ListRecentAsync()).Items).IsRead);
     }
 
     [Fact]
@@ -331,6 +472,9 @@ public sealed class NotificationTests
             "Título privado", "Detalle privado");
         var admin = fixture.Inbox(Admin);
         var notice = Assert.Single((await admin.ListAsync()).Items);
+        Assert.False(notice.CanHide);
+        Assert.False(await admin.HideAsync(notice.Id));
+        Assert.Empty((await admin.ListRecentAsync()).Items);
         var target = (await admin.FindTargetAsync(notice.Id))!;
         Assert.Equal("Ocupado", target.Personal!.Title);
         Assert.Null(target.Personal.Description);
@@ -355,9 +499,9 @@ public sealed class NotificationTests
         Assert.Equal($"/avisos/{item.Id}", await ana.OpenAsync(item.Id));
 
         await service.UpdateAsync(activity.Id, new() { Title = "Mismo responsable", PersonId = Ana });
-        Assert.Single((await ana.ListAsync()).Items);
+        Assert.Single((await ana.ListRecentAsync()).Items);
         await service.UpdateAsync(activity.Id, new() { Title = "Otra persona", PersonId = Bruno });
-        Assert.Equal(NotificationService.Unavailable, Assert.Single((await ana.ListAsync()).Items).Text);
+        Assert.Equal(NotificationService.Unavailable, Assert.Single((await ana.ListRecentAsync()).Items).Text);
         Assert.Null(await ana.FindTargetAsync(item.Id));
         var bruno = fixture.Inbox(Bruno);
         Assert.Equal(activity.Id, (await bruno.FindTargetAsync(Assert.Single((await bruno.ListAsync()).Items).Id))!.ResourceId);
@@ -448,7 +592,7 @@ public sealed class NotificationTests
         await using (var db = fixture.CreateDbContext())
             await db.OpenFronts.Where(x => x.Id == frontId).ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, OpenFrontStatus.Archived));
         Assert.Null(await brunoInbox.FindTargetAsync(item.Id));
-        Assert.Equal(NotificationService.Unavailable, Assert.Single((await brunoInbox.ListAsync()).Items).Text);
+        Assert.Equal(NotificationService.Unavailable, Assert.Single((await brunoInbox.ListRecentAsync()).Items).Text);
     }
 
     private sealed class Fixture(SqliteConnection connection, DbContextOptions<ProjectManagerDbContext> options)
@@ -457,7 +601,8 @@ public sealed class NotificationTests
         public ProjectManagerDbContext CreateDbContext() => new(options);
         public ValueTask DisposeAsync() => connection.DisposeAsync();
         public WorkAccess Access(int person) => new(new Session(person), this);
-        public NotificationService Inbox(int person) => new(this, Access(person));
+        public NotificationService Inbox(int person, TimeProvider? clock = null, IOptions<NotificationOptions>? options = null) =>
+            new(this, Access(person), clock: clock, options: options);
 
         public static async Task<Fixture> CreateAsync()
         {
@@ -488,5 +633,12 @@ public sealed class NotificationTests
         public BellNavigation() => Initialize("https://pm.invalid/", "https://pm.invalid/initiatives");
 
         protected override void NavigateToCore(string uri, NavigationOptions options) => Uri = ToAbsoluteUri(uri).AbsoluteUri;
+    }
+
+    private sealed class NoticeClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

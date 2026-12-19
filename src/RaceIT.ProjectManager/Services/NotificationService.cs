@@ -1,17 +1,19 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
 
 namespace RaceIT.ProjectManager.Services;
 
 public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
-    MobileReviewProfile? mobileProfile = null)
+    MobileReviewProfile? mobileProfile = null, TimeProvider? clock = null, IOptions<NotificationOptions>? options = null)
 {
     public const string Unavailable = "Ya no disponible";
     private const int PageSize = 20;
+    private static readonly NotificationKind[] ActionKinds = [NotificationKind.AbsenceRequested, NotificationKind.ReturnRequested];
 
-    public sealed record Item(long Id, string Text, DateTime CreatedAtUtc, bool IsRead);
-    public sealed record Page(IReadOnlyList<Item> Items, long? MoreBefore);
+    public sealed record Item(long Id, string Text, DateTime CreatedAtUtc, bool IsRead, bool CanHide);
+    public sealed record Page(IReadOnlyList<Item> Items, long? MoreBefore, bool CanViewRecent);
     public sealed record Target(NotificationKind Kind, long ResourceId, int? CommentId, string Text,
         PersonalCalendarItem? Personal = null, RequestDetails? Request = null, LeaveCreditDetails? LeaveCredit = null);
     public sealed record LeaveCreditDetails(string Type, string Days);
@@ -22,32 +24,51 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
     {
         var recipient = await RequireRecipientAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        return await InboxRows(db, recipient.Id).CountAsync(x => x.ReadAtUtc == null, cancellationToken);
+        return await MainRows(db, recipient).CountAsync(x => x.ReadAtUtc == null, cancellationToken);
     }
 
-    public async Task<Page> ListAsync(long? before = null, CancellationToken cancellationToken = default)
+    public Task<Page> ListAsync(long? before = null, CancellationToken cancellationToken = default) =>
+        ReadPageAsync(false, before, cancellationToken);
+
+    public Task<Page> ListRecentAsync(long? before = null, CancellationToken cancellationToken = default) =>
+        ReadPageAsync(true, before, cancellationToken);
+
+    private async Task<Page> ReadPageAsync(bool recent, long? before, CancellationToken cancellationToken)
     {
         var recipient = await RequireRecipientAsync();
+        if (recent && recipient.IsAdmin) return new([], null, false);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var rows = await InboxRows(db, recipient.Id).AsNoTracking()
+        var query = recent ? RecentRows(db, recipient.Id) : MainRows(db, recipient);
+        var rows = await query.AsNoTracking()
             .Where(x => before == null || x.Id < before)
             .OrderByDescending(x => x.Id).Take(PageSize + 1).ToListAsync(cancellationToken);
         var items = new List<Item>();
         foreach (var row in rows.Take(PageSize))
         {
             var target = await ResolveAsync(db, recipient, row, cancellationToken);
-            items.Add(new(row.Id, target?.Text ?? Unavailable, row.CreatedAtUtc, row.ReadAtUtc.HasValue));
+            items.Add(new(row.Id, target?.Text ?? Unavailable, row.CreatedAtUtc, row.ReadAtUtc.HasValue,
+                !recent && !recipient.IsAdmin && !ActionKinds.Contains(row.Kind)));
         }
-        return new(items, rows.Count > PageSize ? items[^1].Id : null);
+        return new(items, rows.Count > PageSize ? items[^1].Id : null, !recipient.IsAdmin);
     }
 
     public async Task MarkAllReadAsync(CancellationToken cancellationToken = default)
     {
         var recipient = await RequireRecipientAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var now = DateTime.UtcNow;
-        await InboxRows(db, recipient.Id).Where(x => x.ReadAtUtc == null)
+        var now = UtcNow();
+        await MainRows(db, recipient).Where(x => x.ReadAtUtc == null)
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.ReadAtUtc, now), cancellationToken);
+    }
+
+    public async Task<bool> HideAsync(long id, CancellationToken cancellationToken = default)
+    {
+        var recipient = await RequireRecipientAsync();
+        if (recipient.IsAdmin) return false;
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var now = UtcNow();
+        return await MainRows(db, recipient).Where(x => x.Id == id && !ActionKinds.Contains(x.Kind))
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.HiddenAtUtc, now), cancellationToken) == 1;
     }
 
     public async Task<string?> OpenAsync(long id, CancellationToken cancellationToken = default)
@@ -58,7 +79,7 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
         var row = await owned.AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (row is null) return null;
         var target = await ResolveAsync(db, recipient, row, cancellationToken);
-        var now = DateTime.UtcNow;
+        var now = UtcNow();
         await owned.Where(x => x.ReadAtUtc == null).ExecuteUpdateAsync(set => set.SetProperty(x => x.ReadAtUtc, now), cancellationToken);
         if (target is null) return null;
         return target.Kind switch
@@ -87,6 +108,27 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
                     day.PersonId == block.PersonId && day.RequestGroupId == block.RequestGroupId && day.Status != AbsenceStatus.Pending))) &&
             (notice.Kind != NotificationKind.ReturnRequested ||
                 !db.AbsenceReturns.Any(request => request.Id == notice.TargetId && request.Status != AbsenceStatus.Pending)));
+
+    private static IQueryable<Notification> MainRows(ProjectManagerDbContext db, (int Id, bool IsAdmin) recipient)
+    {
+        var inbox = InboxRows(db, recipient.Id);
+        return recipient.IsAdmin ? inbox : inbox.Where(x =>
+            ActionKinds.Contains(x.Kind) || (x.ReadAtUtc == null && x.HiddenAtUtc == null));
+    }
+
+    private IQueryable<Notification> RecentRows(ProjectManagerDbContext db, int recipientId)
+    {
+        var now = UtcNow();
+        var days = options?.Value.RecentDays ?? NotificationOptions.DefaultRecentDays;
+        var exited = InboxRows(db, recipientId).Where(x => !ActionKinds.Contains(x.Kind) &&
+            (x.ReadAtUtc != null || x.HiddenAtUtc != null));
+        if (now.Ticks / TimeSpan.TicksPerDay < days) return exited;
+        var cutoff = now.AddDays(-days);
+        // The earliest read or hide timestamp determines expiration, even if the other is added later.
+        return exited.Where(x => (x.ReadAtUtc == null || x.ReadAtUtc > cutoff) && (x.HiddenAtUtc == null || x.HiddenAtUtc > cutoff));
+    }
+
+    private DateTime UtcNow() => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 
     private async Task<(int Id, bool IsAdmin)> RequireRecipientAsync()
     {
