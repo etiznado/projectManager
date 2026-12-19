@@ -73,7 +73,7 @@ public sealed class DotMyWeekApiTests
         var week = await ReadAsync(response);
         Assert.Equal([1], Ids(week, "blocks"));
         Assert.Equal([1], Ids(week, "plannedActivities"));
-        Assert.Equal([2, 3], Ids(week, "availableActivities"));
+        Assert.Equal([3], Ids(week, "availableActivities"));
         Assert.Equal([1], Ids(week, "projects"));
         Assert.Empty(week.GetProperty("preparations").EnumerateArray());
         Assert.DoesNotContain("Ajeno", week.GetRawText());
@@ -96,6 +96,13 @@ public sealed class DotMyWeekApiTests
     public async Task AC02_Updates_pool_order_hours_preparation_distribution_and_withdrawal_with_existing_rules()
     {
         await using var f = await Fixture.CreateAsync();
+        const string next = "/2026-12-14";
+        var original = await f.GetWeekAsync();
+        Assert.Equal([3], Ids(original, "availableActivities"));
+        await f.ExpectAsync(HttpStatusCode.Conflict, HttpMethod.Post, Week + "/pool/2", new { expectedPreparationRevision = "0" });
+        var reserved = await ReadAsync(await f.SendAsync(HttpMethod.Get, next));
+        Assert.Equal(4m, reserved.GetProperty("blocks")[0].GetProperty("plannedHours").GetDecimal());
+        await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Delete, next + "/blocks/3");
         await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Post, Week + "/pool/2", new { expectedPreparationRevision = "0" });
         var afterAdd = await f.GetWeekAsync();
         var added = afterAdd.GetProperty("blocks").EnumerateArray().Single(b => b.GetProperty("activityId").GetInt32() == 2);
@@ -135,11 +142,48 @@ public sealed class DotMyWeekApiTests
         var final = await f.GetWeekAsync();
         Assert.Equal([1], Ids(final, "blocks"));
         Assert.Equal([2, 3], Ids(final, "availableActivities"));
-        Assert.Equal(2, final.GetProperty("preparations")[0].GetProperty("dates").GetArrayLength());
+        var restored = final.GetProperty("preparations")[0];
+        Assert.Equal(new[] { "2026-12-08", "2026-12-10" }, restored.GetProperty("dates").EnumerateArray().Select(date => date.GetString()));
+        Assert.Equal(2m, restored.GetProperty("hoursPerDay").GetDecimal());
+        Assert.NotEqual(revision, restored.GetProperty("revision").GetString());
         await using var db = await f.Factory.CreateDbContextAsync();
         Assert.Equal(8m, (await db.Activities.FindAsync(3))!.CurrentEstimateHours);
         Assert.Equal(1m, (await db.WorkRecords.SingleAsync()).Hours);
-        Assert.Equal(4m, (await db.PlanBlocks.FindAsync(3))!.PlannedHours);
+        Assert.Empty(await db.PlanBlocks.Where(block => block.WeeklyPlanId == 3).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Connector_derived_preparation_preserves_the_existing_payload_revision_and_round_trip()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Post, Week + "/pool/3", new { expectedPreparationRevision = "0" });
+        var ordinary = (await f.GetWeekAsync()).GetProperty("blocks").EnumerateArray()
+            .Single(block => block.GetProperty("activityId").GetInt32() == 3).GetProperty("id").GetInt32();
+        await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Put, Week + $"/blocks/{ordinary}/hours", new { hours = .5m });
+        await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Put, Week + "/activities/3/distribution",
+            new { dates = new[] { "2026-12-08", "2026-12-10" }, hoursPerDay = .5m });
+        await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Delete, Week + $"/blocks/{ordinary}");
+        var observations = (await f.GetWeekAsync()).GetProperty("blocks").EnumerateArray()
+            .Where(block => block.GetProperty("activityId").GetInt32() == 3).Select(block => new
+            {
+                blockId = block.GetProperty("id").GetInt32(),
+                scheduledDate = block.GetProperty("scheduledDate").GetString(),
+                plannedHours = block.GetProperty("plannedHours").GetDecimal()
+            }).ToArray();
+        await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Post, Week + "/pool/3/withdraw", new { observedBlocks = observations });
+        var prepared = (await f.GetWeekAsync()).GetProperty("preparations")[0];
+        Assert.Equal(JsonValueKind.String, prepared.GetProperty("revision").ValueKind);
+        Assert.False(prepared.TryGetProperty("state", out _));
+        Assert.Equal(.5m, prepared.GetProperty("hoursPerDay").GetDecimal());
+        await using (var db = await f.Factory.CreateDbContextAsync())
+            Assert.Equal(WeeklyDistributionDraftState.DotDerived, (await db.WeeklyDistributionDrafts.SingleAsync()).State);
+        await f.ExpectAsync(HttpStatusCode.Conflict, HttpMethod.Post, Week + "/pool/3", new { expectedPreparationRevision = "0" });
+        await f.ExpectAsync(HttpStatusCode.NoContent, HttpMethod.Post, Week + "/pool/3", new { expectedPreparationRevision = prepared.GetProperty("revision").GetString() });
+        var active = await f.GetWeekAsync();
+        Assert.Empty(active.GetProperty("preparations").EnumerateArray());
+        Assert.All(active.GetProperty("blocks").EnumerateArray(), block => Assert.False(block.TryGetProperty("scheduledStartMinutes", out _)));
+        await using var check = await f.Factory.CreateDbContextAsync();
+        Assert.Empty(await check.WeeklyDistributionDrafts.ToListAsync());
     }
 
     [Fact]

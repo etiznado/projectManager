@@ -23,8 +23,8 @@ Prefijo `/api/dot/v1/my-week`. `{weekStart}` es un lunes en formato `AAAA-MM-DD`
 | `POST /activities/{id}/continuations` | Sin cuerpo | 201. ID de la nueva actividad propia vinculada y URL de su detalle |
 | `POST /{weekStart}/race-activities` | `templateId`, `raceName`, `year` | 201. `activityIds` de las copias propias, con preparaciones de reparto en la semana de la ruta |
 | `POST /activities/{id}/start`, `/pause`, `/resume` | Sin cuerpo | 204. Aplica las reglas del temporizador |
-| `POST /{weekStart}/pool/{activityId}` | `expectedPreparationRevision`, `beforeBlockId?` | 204. Incorpora la actividad y consume su preparación si existe |
-| `POST /{weekStart}/pool/{activityId}/withdraw` | `observedBlocks` con `blockId`, `scheduledDate` y `plannedHours` por bloque | 204. Devuelve la actividad al pool y conserva como preparación su reparto válido |
+| `POST /{weekStart}/pool/{activityId}` | `expectedPreparationRevision`, `beforeBlockId?` | 204. Incorpora la actividad y aplica su preparación si existe |
+| `POST /{weekStart}/pool/{activityId}/withdraw` | `observedBlocks` con `blockId`, `scheduledDate` y `plannedHours` por bloque | 204. Retira la actividad del plan y restaura su preparación original o deriva un reparto cuando corresponde |
 | `PUT /{weekStart}/order` | `orderedBlockIds` con todos los IDs del plan en el nuevo orden | 204. Guarda el orden |
 | `PUT /{weekStart}/blocks/{blockId}/hours` | `hours` | 204. Ajusta las horas de un bloque ordinario |
 | `DELETE /{weekStart}/blocks/{blockId}` | Sin cuerpo | 204. Retira un bloque del plan semanal |
@@ -32,6 +32,8 @@ Prefijo `/api/dot/v1/my-week`. `{weekStart}` es un lunes en formato `AAAA-MM-DD`
 | `PUT /{weekStart}/activities/{activityId}/distribution` | `dates`, `hoursPerDay` | 204. Guarda el reparto de una actividad planificada |
 
 Cada bloque contiene `id`, `activityId`, `plannedHours` y `scheduledDate`. Una fecha nula identifica un bloque ordinario. Las preparaciones uniformes devuelven `activityId`, `dates`, `hoursPerDay` y `revision`. En preparaciones desiguales, `hoursPerDay` es nulo y `hoursByDate` contiene las horas por fecha ISO. Reenviar la revisión como cadena decimal, tal como se entrega, o enviar `"0"` cuando la actividad todavía no tiene preparación. Consultar la semana actual antes de ordenar bloques o construir las instantáneas para devolver una actividad al pool. El ajuste de bloques y repartos conserva la estimación y los registros de trabajo. El contrato expone bloques y fechas planificadas.
+
+Las listas de disponibles y preparaciones omiten una actividad que ya tiene bloques en otra semana. Un intento de incorporarla devuelve `409 conflict`. La retirada de su última planificación libera la actividad si sigue abierta. Si todavía tiene bloques en otra semana, la preparación recuperada vuelve a aparecer al quedar disponible.
 
 La creación de actividades permite un proyecto propio existente o una actividad sin proyecto. La edición permite cambiar título y descripción. Omitir `description` conserva el texto y enviar `null` lo limpia. El temporizador conserva como máximo una sesión abierta por persona. Iniciar o reanudar una actividad ya activa conserva la sesión existente. Al iniciar otra actividad propia, se cierra la sesión propia anterior aplicando las reglas de Mi semana. La creación de proyectos se realiza en la aplicación.
 

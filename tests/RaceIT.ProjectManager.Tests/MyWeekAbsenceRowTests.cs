@@ -14,6 +14,32 @@ namespace RaceIT.ProjectManager.Tests;
 
 public sealed class MyWeekAbsenceRowTests
 {
+    [Fact]
+    public async Task Own_week_renders_template_generation_inside_a_closed_disclosure_below_the_plan()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var services = new ServiceCollection();
+        services.AddLogging().AddMemoryCache().AddSingleton(fixture.Factory).AddSingleton<AuthenticationStateProvider, AdminSession>()
+            .AddScoped<WorkAccess>().AddScoped<WeeklyPlanService>().AddScoped<UserPreferencesService>().AddScoped<ActivityService>()
+            .AddScoped<TemplateService>().AddScoped<WorkRecordService>().AddScoped<AccordionSessions>()
+            .AddScoped<WeeklyAbsenceService>().AddScoped<PersonalActivityService>().AddSingleton<IJSRuntime, StaticJs>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = renderer.BeginRenderingComponent(renderer.CreateWeek(), ParameterView.Empty);
+            await page.QuiescenceTask;
+            var html = WebUtility.HtmlDecode(page.ToHtmlString());
+            var panel = Regex.Match(html, """<details (?<attributes>class="panel week-template-panel"[^>]*)>(.*?)</details>""", RegexOptions.Singleline);
+            Assert.True(panel.Success);
+            Assert.DoesNotContain(" open", panel.Groups["attributes"].Value);
+            Assert.True(html.IndexOf("Horas acumuladas por día", StringComparison.Ordinal) < panel.Index);
+            Assert.Matches("<summary[^>]*><h2[^>]*>Generar desde plantilla</h2></summary>", panel.Value);
+            Assert.Contains("Nombre de la carrera", panel.Value);
+            Assert.Contains("Año", panel.Value);
+        });
+    }
+
     [Theory]
     [InlineData(AbsenceType.Vacation, true)]
     [InlineData(AbsenceType.Compensatory, true)]
@@ -55,14 +81,15 @@ public sealed class MyWeekAbsenceRowTests
             var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
             await page.QuiescenceTask;
             string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
-            string[] Rows() => Html().Split("class=\"schedule-row absence-row", StringSplitOptions.None).Skip(1).ToArray();
+            string[] Rows() => Html().Split("class=\"absence-row timeline-lanes", StringSplitOptions.None).Skip(1).ToArray();
             static int[] Ids(string row) => Regex.Matches(row, "id=\"week-absence-([0-9]+)\"")
                 .Select(match => int.Parse(match.Groups[1].Value)).ToArray();
 
             var first = Rows();
             Assert.Equal(grouped ? 2 : 7, first.Length);
-            var gridRows = Regex.Match(Html(), "grid-template-rows: ([^\"]+)").Groups[1].Value;
-            Assert.Equal(1 + Regex.Matches(Html(), "class=\"schedule-row[ \"]").Count, Regex.Matches(gridRows, "max-content").Count);
+            Assert.Contains("class=\"timeline-strip absence-strip\" aria-label=\"Ausencias\"", Html());
+            Assert.True(Html().IndexOf("Horas acumuladas por día", StringComparison.Ordinal) <
+                Html().IndexOf("aria-label=\"Ausencias\"", StringComparison.Ordinal));
             Assert.Contains(first, row => Ids(row).SequenceEqual([single.Id]));
             if (grouped)
             {
