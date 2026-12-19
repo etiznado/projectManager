@@ -103,7 +103,16 @@
 .timeline-bar:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; z-index: 1; }
 .timeline-bar .bar-title { position: relative; overflow-wrap: anywhere; }
 .timeline-bar .bar-duration { position: relative; font-size: .76rem; font-variant-numeric: tabular-nums; }
-.timeline-bar.short-bar { justify-content: center; padding-block: 0; }
+.timeline-bar.short-bar { flex-direction: row; align-items: center; padding-block: 0; }
+.timeline-bar.short-bar .bar-title {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .76rem;
+}
+.timeline-bar.short-bar .bar-duration { flex: none; white-space: nowrap; }
+.timeline-bar.short-bar .bar-duration::before { content: "·"; margin-inline-end: .15rem; }
 .timeline-progress {
     position: absolute;
     inset: 0 0 auto;

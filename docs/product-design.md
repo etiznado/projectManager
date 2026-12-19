@@ -81,8 +81,8 @@ En la vista propia y al consultar otra cuenta, «Disponibles» muestra la capaci
 
 ### Línea de tiempo y orden
 
-- En horario flexible, cada columna comienza en cero y apila sus barras de trabajo de arriba abajo. El eje indica horas acumuladas. La cuadrícula vacía conserva los días y el panel de actividades disponibles.
-- La altura de cada barra corresponde a su duración. Las barras cortas muestran la duración y el detalle muestra el nombre y el total de la actividad en esa semana. Un reparto de 15 min de lunes a viernes ocupa cinco barras y suma 1 h 15 min.
+- En horario flexible, cada columna comienza en cero y apila sus barras de trabajo de arriba abajo. El eje indica horas acumuladas y el encabezado muestra la capacidad diaria como una duración, por ejemplo «8 h». La cuadrícula vacía conserva los días y el panel de actividades disponibles.
+- La altura de cada barra corresponde a su duración. Las barras cortas muestran el nombre y la duración en un renglón, por ejemplo «Revisión · 15 min». Si falta ancho, solo se recorta el nombre con puntos suspensivos. El detalle muestra el nombre completo y el total de la actividad en esa semana. Un reparto de 15 min de lunes a viernes ocupa cinco barras y suma 1 h 15 min.
 - Arrastrar verticalmente cambia el orden en el día. Arrastrar hacia otra columna conserva la duración y cambia el día. El exceso se queda en su día: una jornada de 8 h con 10 h planeadas muestra las 10 h y avisa que hay 2 h sobre la capacidad.
 - Los bloques consecutivos de semanas existentes pueden ocupar varios días laborales. Cada barra muestra su tramo y las horas fuera de jornada que carecen de fecha siguen identificadas aparte. Las ausencias y los periodos personales se muestran en franjas separadas.
 

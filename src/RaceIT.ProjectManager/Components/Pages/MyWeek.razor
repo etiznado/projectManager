@@ -128,7 +128,7 @@
                              aria-current="@(day.Date == WeeklyAbsenceService.ColoradoToday ? "date" : null)"
                              @ondragover:preventDefault="@CanEditWeek" @ondrop="() => DropOnTimelineAsync(new(day.Date))">
                             <strong>@day.Date.ToString("ddd d", SpanishCulture)</strong>
-                            <span>Capacidad @Duration(day.Capacity)</span>
+                            <span>@Duration(day.Capacity)</span>
                             @if (day.Excess > 0m)
                             {
                                 <span class="timeline-excess" role="status">@Duration(day.Excess) sobre la capacidad</span>
@@ -163,12 +163,8 @@
                                         @ondrop="e => DropOnTimelineAsync(new(day.Date, bar, (decimal)e.OffsetY > bar.Hours * TimelinePixelsPerHour / 2m))"
                                         @onclick="() => SelectCalendarBlockAsync(bar, contextVersion)">
                                     <span class="timeline-progress" style="height:@Pct(BarProgress(bar, block), 1m)%" aria-hidden="true"></span>
-                                    @if (shortBar) { <span class="bar-duration">@Duration(bar.Hours)</span> }
-                                    else
-                                    {
-                                        <strong class="bar-title">@block.Title</strong>
-                                        <span class="bar-duration">@Duration(bar.Hours)</span>
-                                    }
+                                    <strong class="bar-title">@block.Title</strong>
+                                    <span class="bar-duration">@Duration(bar.Hours)</span>
                                 </button>
                             }
                         </div>
