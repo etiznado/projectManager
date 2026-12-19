@@ -10,10 +10,13 @@
 @inject WorkAccess Access
 @inject TemplateService Templates
 @inject UserPreferencesService Preferences
+@inject NotificationService Notifications
+@inject ILogger<MyWeek> Logger
 
 <PageTitle>Mi semana | RaceIT</PageTitle>
 <div class="week-workspace" @ref="dragWorkspace" data-week-version="@DragVersion" @onkeydown="OnWorkspaceKeyDownAsync">
 @if (error is not null) { <p role="alert">@error</p> }
+@if (noticeUnavailable) { <p role="status">@NotificationService.Unavailable</p> }
 
 <div class="week-toolbar">
 @if (weekPreference is not null)
@@ -267,7 +270,8 @@
 }
 
 </div>
-<WeekAbsenceDialog @ref="absenceDialog" WeekStart="weekStart" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)" OnClose="RefreshWeekAsync" />
+<WeekAbsenceDialog @ref="absenceDialog" WeekStart="weekStart" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)"
+                   NoticeRequest="noticeRequest" OnClose="RefreshWeekAsync" />
 <PersonalActivityDialog @ref="personalDialog" IsOwner="@(!IsReadOnly)" OnClose="RefreshWeekAsync" OnSaved="OnPersonalSavedAsync" />
 @if (!IsReadOnly && view is not null)
 {
@@ -488,6 +492,11 @@ else if (!IsReadOnly && detail is not null)
 
     private WeeklyPlanService.WeekView? view;
     private WeekAbsenceDialog? absenceDialog;
+    [SupplyParameterFromQuery(Name = "aviso")] public string? NoticeQuery { get; set; }
+    private NotificationService.RequestDetails? noticeRequest;
+    private string? handledNoticeQuery;
+    private long noticeVersion;
+    private bool openingNotice, noticeUnavailable, disposed;
     private PersonalActivityDialog? personalDialog;
     private string? personalFeedback;
 
@@ -528,8 +537,8 @@ else if (!IsReadOnly && detail is not null)
     private bool loadingDetail;
     private bool savingBlockHours;
     private bool IsReadOnly => weekPreference is not null && selectedPersonId != weekPreference.OwnPersonId;
-    private bool CanEditWeek => !IsReadOnly && !changingContext && view is not null;
-    private bool ContextBusy => personalDialog?.IsOpen == true || absenceDialog?.IsOpen == true || changingContext || loadingDetail || savingDrop || removingDetailBlock
+    private bool CanEditWeek => !IsReadOnly && !changingContext && !openingNotice && view is not null;
+    private bool ContextBusy => personalDialog?.IsOpen == true || absenceDialog?.IsOpen == true || changingContext || openingNotice || loadingDetail || savingDrop || removingDetailBlock
         || savingDistribution || savingBlockHours || generatingTemplate || showCreateActivity;
     private WorkRecordService.ActivityDetail? detail;
     private int? selectedId;
@@ -602,6 +611,7 @@ else if (!IsReadOnly && detail is not null)
 
     public async ValueTask DisposeAsync()
     {
+        disposed = true;
         await dayRefresh.CancelAsync();
         dayRefresh.Dispose();
         if (dropModule is not null)
@@ -747,17 +757,89 @@ else if (!IsReadOnly && detail is not null)
         finally { changingContext = false; }
     }
 
+    protected override async Task OnParametersSetAsync()
+    {
+        var query = NoticeQuery;
+        if (string.Equals(handledNoticeQuery, query, StringComparison.Ordinal)) return;
+        handledNoticeQuery = query;
+        var version = ++noticeVersion;
+        noticeRequest = null;
+        noticeUnavailable = false;
+        openingNotice = query is not null;
+        if (query is null) return;
+
+        try
+        {
+            if (!long.TryParse(query, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0)
+            {
+                noticeUnavailable = true;
+                return;
+            }
+
+            var target = await Notifications.FindTargetAsync(id, dayRefresh.Token);
+            if (!IsCurrentNotice(version)) return;
+            var request = target?.Request;
+            var block = request?.Days.SingleOrDefault(day => day.Id == request.BlockId);
+            if (request is null || block is null)
+            {
+                noticeUnavailable = true;
+                return;
+            }
+
+            var requestWeek = StartOfWeek(block.Date);
+            var requestedView = await Plan.GetWeekAsync(requestWeek, request.PersonId);
+            if (!IsCurrentNotice(version)) return;
+            var refreshed = (await Notifications.FindTargetAsync(id, dayRefresh.Token))?.Request;
+            if (!IsCurrentNotice(version)) return;
+            if (refreshed is null || refreshed.PersonId != request.PersonId || refreshed.BlockId != request.BlockId ||
+                !refreshed.Days.Any(day => day.Id == block.Id && day.Date == block.Date))
+            {
+                noticeUnavailable = true;
+                return;
+            }
+
+            await LoadWeekContextAsync(requestWeek, request.PersonId, version, requestedView);
+            if (!IsCurrentNotice(version)) return;
+            if (view is null)
+            {
+                error = null;
+                noticeUnavailable = true;
+                return;
+            }
+            noticeRequest = refreshed;
+        }
+        catch (OperationCanceledException) when (disposed) { }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or ArgumentException)
+        {
+            if (IsCurrentNotice(version)) noticeUnavailable = true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Unable to open a weekly request notification.");
+            if (IsCurrentNotice(version)) noticeUnavailable = true;
+        }
+        finally { if (IsCurrentNotice(version)) openingNotice = false; }
+    }
+
+    private bool IsCurrentNotice(long version) => !disposed && version == noticeVersion;
+
     private static DateOnly StartOfWeek(DateOnly date)
     {
         var diff = ((int)date.DayOfWeek + 6) % 7;
         return date.AddDays(-diff);
     }
 
-    private async Task RefreshWeekAsync()
+    private Task RefreshWeekAsync() => RefreshWeekAsync(null);
+
+    private async Task RefreshWeekAsync(WeeklyPlanService.WeekView? preloaded)
     {
+        var version = weekContextVersion;
         try
         {
-            view = await Plan.GetWeekAsync(weekStart, selectedPersonId);
+            var loaded = preloaded ?? await Plan.GetWeekAsync(weekStart, selectedPersonId);
+            if (disposed || version != weekContextVersion) return;
+            view = loaded;
             preparations = view.Preparations.ToDictionary(p => p.ActivityId);
             var layout = view.Layout;
             timeline = WeekTimeline.Build(layout);
@@ -775,6 +857,7 @@ else if (!IsReadOnly && detail is not null)
             var allRows = await Activities.ListRowsAsync(personId);
             var rowsById = allRows.ToDictionary(r => r.Activity.Id);
             var openSessionIds = await Time.ListOpenSessionActivityIdsAsync();
+            if (disposed || version != weekContextVersion) return;
             foreach (var block in blocks)
             {
                 if (!rowsById.TryGetValue(block.ActivityId, out var row)) continue;
@@ -787,9 +870,10 @@ else if (!IsReadOnly && detail is not null)
             pool = allRows.Where(r => r.Activity.Status != ActivityStatus.Completed &&
                 !plannedActivityIds.Contains(r.Activity.Id) && !view.ActivityIdsPlannedElsewhere.Contains(r.Activity.Id)).ToList();
             poolGroups = PoolGrouping.Group(pool);
-            templates = await Templates.ListAsync();
+            var loadedTemplates = await Templates.ListAsync();
+            if (!disposed && version == weekContextVersion) templates = loadedTemplates;
         }
-        catch (Exception ex) { error = ex.Message; }
+        catch (Exception ex) { if (!disposed && version == weekContextVersion) error = ex.Message; }
     }
 
     private async Task ReturnActivityToPoolAsync(int activityId, DateOnly sourceWeek, IReadOnlyCollection<WeeklyPlanService.ActivityBlockSnapshot> snapshot)
@@ -876,22 +960,29 @@ else if (!IsReadOnly && detail is not null)
             ? ChangeWeekContextAsync(weekStart, personId)
             : Task.CompletedTask;
 
-    private async Task ChangeWeekContextAsync(DateOnly start, int? personId)
+    private Task ChangeWeekContextAsync(DateOnly start, int? personId) =>
+        ContextBusy || statusActions?.IsBusy == true ? Task.CompletedTask : LoadWeekContextAsync(start, personId);
+
+    private async Task LoadWeekContextAsync(DateOnly start, int? personId, long? sourceNoticeVersion = null,
+        WeeklyPlanService.WeekView? preloaded = null)
     {
-        if (ContextBusy || statusActions?.IsBusy == true) return;
         changingContext = true;
-        weekContextVersion++;
+        var context = ++weekContextVersion;
         EndDrag();
-        await CancelNativeDragAsync();
-        CloseDetail();
-        focusWeekViewer = false;
-        error = null;
-        personalFeedback = null;
-        weekStart = start;
-        selectedPersonId = personId;
-        view = null;
-        try { await RefreshWeekAsync(); }
-        finally { changingContext = false; }
+        try
+        {
+            await CancelNativeDragAsync();
+            if (disposed || context != weekContextVersion || sourceNoticeVersion is long notice && !IsCurrentNotice(notice)) return;
+            CloseDetail();
+            focusWeekViewer = false;
+            error = null;
+            personalFeedback = null;
+            weekStart = start;
+            selectedPersonId = personId;
+            view = null;
+            await RefreshWeekAsync(preloaded);
+        }
+        finally { if (context == weekContextVersion) changingContext = false; }
     }
 
     private async Task SelectCalendarBlockAsync(WeekTimelineBar bar, long renderedContextVersion)

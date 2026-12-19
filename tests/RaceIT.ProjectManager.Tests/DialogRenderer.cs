@@ -17,6 +17,12 @@ internal sealed class DialogRenderer(IServiceProvider services)
     public PersonalActivityDialog CreateDialog() => (PersonalActivityDialog)InstantiateComponent(typeof(PersonalActivityDialog));
     public WeekAbsenceDialog CreateAbsenceDialog() => (WeekAbsenceDialog)InstantiateComponent(typeof(WeekAbsenceDialog));
     public MyWeek CreateWeek() => (MyWeek)InstantiateComponent(typeof(MyWeek));
+    public WeekAbsenceDialog AbsenceDialogOf(MyWeek week)
+    {
+        var tree = GetCurrentRenderTreeFrames(GetComponentState(week).ComponentId);
+        return tree.Array.Take(tree.Count).Select(frame => frame.FrameType == RenderTreeFrameType.Component ? frame.Component : null)
+            .OfType<WeekAbsenceDialog>().Single();
+    }
 
     public Task CheckDayAsync(WeekAbsenceDialog dialog, int day) =>
         DispatchEventAsync(Events(dialog, "onchange", "checkbox").ElementAt(day), null, new ChangeEventArgs { Value = true });

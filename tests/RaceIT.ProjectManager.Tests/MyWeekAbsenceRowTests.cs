@@ -18,12 +18,7 @@ public sealed class MyWeekAbsenceRowTests
     public async Task Own_week_renders_template_generation_inside_a_closed_disclosure_below_the_plan()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var services = new ServiceCollection();
-        services.AddLogging().AddMemoryCache().AddSingleton(fixture.Factory).AddSingleton<AuthenticationStateProvider, AdminSession>()
-            .AddScoped<WorkAccess>().AddScoped<WeeklyPlanService>().AddScoped<UserPreferencesService>().AddScoped<ActivityService>()
-            .AddScoped<TemplateService>().AddScoped<WorkRecordService>().AddScoped<AccordionSessions>()
-            .AddScoped<WeeklyAbsenceService>().AddScoped<PersonalActivityService>().AddSingleton<IJSRuntime, StaticJs>();
-        await using var provider = services.BuildServiceProvider();
+        await using var provider = Services(fixture).BuildServiceProvider();
         await using var renderer = new DialogRenderer(provider);
         await renderer.Dispatcher.InvokeAsync(async () =>
         {
@@ -68,12 +63,7 @@ public sealed class MyWeekAbsenceRowTests
             await db.Database.ExecuteSqlRawAsync("INSERT INTO PersonWorkdays(PersonId,DayOfWeek,WorkingHours) VALUES(2,2,'08.00')");
             await db.SaveChangesAsync();
         }
-        var services = new ServiceCollection();
-        services.AddLogging().AddMemoryCache().AddSingleton(fixture.Factory).AddSingleton<AuthenticationStateProvider, AdminSession>()
-            .AddScoped<WorkAccess>().AddScoped<WeeklyPlanService>().AddScoped<UserPreferencesService>().AddScoped<ActivityService>()
-            .AddScoped<TemplateService>().AddScoped<WorkRecordService>().AddScoped<AccordionSessions>()
-            .AddScoped<WeeklyAbsenceService>().AddScoped<PersonalActivityService>().AddSingleton<IJSRuntime, StaticJs>();
-        await using var provider = services.BuildServiceProvider();
+        await using var provider = Services(fixture).BuildServiceProvider();
         await using var renderer = new DialogRenderer(provider);
         await renderer.Dispatcher.InvokeAsync(async () =>
         {
@@ -122,6 +112,113 @@ public sealed class MyWeekAbsenceRowTests
             Assert.Matches($@"Fecha</dt>\s*<dd[^>]*>{Regex.Escape(date)}</dd>", Html());
             Assert.Contains("Aprobar devolución", Html());
         });
+    }
+
+    [Fact]
+    public async Task Weekly_notice_opens_the_exact_request_and_switches_to_an_older_return_without_its_newer_actions()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var monday = DefaultWeekPreferenceTests.Monday;
+        var groupId = Guid.NewGuid();
+        var rejected = Absence(monday.AddDays(9), AbsenceStatus.Rejected, 3, groupId);
+        var earlierDay = Absence(monday.AddDays(4), AbsenceStatus.Rejected, 2, groupId);
+        var approved = Absence(monday.AddDays(17), AbsenceStatus.Approved, 4, Guid.NewGuid());
+        var olderReturn = new AbsenceReturn { Hours = 1, Status = AbsenceStatus.Rejected };
+        var pendingReturn = new AbsenceReturn { Hours = 2, Status = AbsenceStatus.Pending };
+        approved.Returns.AddRange([olderReturn, pendingReturn]);
+        Notification absenceNotice, returnNotice, pendingNotice, foreignNotice, activityNotice;
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            db.WeekAbsences.AddRange(rejected, earlierDay, approved);
+            await db.SaveChangesAsync();
+            absenceNotice = Notice(1, NotificationKind.AbsenceRequested, rejected.Id);
+            returnNotice = Notice(1, NotificationKind.ReturnRequested, olderReturn.Id);
+            pendingNotice = Notice(1, NotificationKind.ReturnRequested, pendingReturn.Id);
+            foreignNotice = Notice(2, NotificationKind.AbsenceRejected, rejected.Id);
+            activityNotice = Notice(1, NotificationKind.ActivityAssigned, 1);
+            db.Notifications.AddRange(absenceNotice, returnNotice, pendingNotice, foreignNotice, activityNotice);
+            await db.SaveChangesAsync();
+        }
+
+        var navigation = new NoticeNavigation($"/mi-semana?aviso={absenceNotice.Id}");
+        var services = Services(fixture).AddSingleton<NavigationManager>(navigation).AddSupplyValueFromQueryProvider();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var week = renderer.CreateWeek();
+            var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
+            await page.QuiescenceTask;
+            string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
+            void Field(string name, string expected) =>
+                Assert.Matches($@"<dt[^>]*>{Regex.Escape(name)}</dt>\s*<dd[^>]*>{Regex.Escape(expected)}</dd>", Html());
+            var date = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
+            Assert.Contains(monday.AddDays(7).ToString("ddd d MMM", date), Html());
+            Assert.Contains("Actividades en solo lectura", Html());
+            Assert.Contains("Detalle de ausencia", Html());
+            Field("Solicitante", "Otro usuario");
+            Field("Horas solicitadas", "3 h");
+            Field("Estado", "Rechazada");
+            Assert.Contains(earlierDay.Date.ToString("dddd d MMMM yyyy", date), Html());
+            Assert.DoesNotContain($"id=\"week-absence-{rejected.Id}\"", Html());
+            Assert.DoesNotContain("Aprobar solicitud", Html());
+
+            navigation.NavigateTo($"/mi-semana?aviso={returnNotice.Id}");
+            Assert.Contains(monday.AddDays(14).ToString("ddd d MMM", date), Html());
+            Assert.Contains("Detalle de devolución", Html());
+            Field("Devolución", $"#{olderReturn.Id}");
+            Field("Horas de devolución", "1 h");
+            Field("Estado de devolución", "Rechazada");
+            Assert.DoesNotContain("Aprobar devolución", Html());
+            Assert.DoesNotContain("Rechazar devolución", Html());
+
+            navigation.NavigateTo($"/mi-semana?aviso={pendingNotice.Id}");
+            Field("Devolución", $"#{pendingReturn.Id}");
+            Field("Horas de devolución", "2 h");
+            Assert.Contains("Aprobar devolución", Html());
+            await renderer.ClickAsync(renderer.AbsenceDialogOf(week), "✕");
+            Assert.DoesNotContain("Detalle de devolución", Html());
+            Assert.Contains(monday.AddDays(14).ToString("ddd d MMM", date), Html());
+
+            navigation.NavigateTo($"/mi-semana?aviso={foreignNotice.Id}");
+            Assert.Contains("Ya no disponible", Html());
+            Assert.DoesNotContain("Solicitante</dt>", Html());
+            navigation.NavigateTo($"/mi-semana?aviso={activityNotice.Id}");
+            Assert.Contains("Ya no disponible", Html());
+            Assert.DoesNotContain("Solicitante</dt>", Html());
+            navigation.NavigateTo("/mi-semana?aviso=incorrecto");
+            Assert.Contains("Ya no disponible", Html());
+            Assert.DoesNotContain("Solicitante</dt>", Html());
+        });
+
+        await using var readback = await fixture.Factory.CreateDbContextAsync();
+        Assert.Null((await readback.People.SingleAsync(person => person.Id == 1)).DefaultWeekPersonId);
+        Assert.All(await readback.Notifications.ToListAsync(), notification => Assert.Null(notification.ReadAtUtc));
+        Assert.Equal(AbsenceStatus.Pending, (await readback.AbsenceReturns.SingleAsync(item => item.Id == pendingReturn.Id)).Status);
+
+        static WeekAbsence Absence(DateOnly date, AbsenceStatus status, decimal hours, Guid groupId) =>
+            new() { PersonId = 2, Type = AbsenceType.Unpaid, Date = date, Status = status,
+                Hours = hours, RemainingHours = hours, RequestGroupId = groupId };
+
+        static Notification Notice(int recipientId, NotificationKind kind, int targetId) =>
+            new() { RecipientId = recipientId, Kind = kind, TargetId = targetId, CreatedAtUtc = DateTime.UtcNow };
+    }
+
+    private static IServiceCollection Services(Fixture fixture) =>
+        new ServiceCollection().AddLogging().AddMemoryCache().AddSingleton(fixture.Factory).AddSingleton<AuthenticationStateProvider, AdminSession>()
+            .AddScoped<WorkAccess>().AddScoped<WeeklyPlanService>().AddScoped<UserPreferencesService>().AddScoped<ActivityService>()
+            .AddScoped<TemplateService>().AddScoped<WorkRecordService>().AddScoped<AccordionSessions>().AddScoped<NotificationService>()
+            .AddScoped<WeeklyAbsenceService>().AddScoped<PersonalActivityService>().AddSingleton<IJSRuntime, StaticJs>();
+
+    private sealed class NoticeNavigation : NavigationManager
+    {
+        public NoticeNavigation(string path) => Initialize("https://pm.invalid/", "https://pm.invalid" + path);
+
+        protected override void NavigateToCore(string uri, NavigationOptions options)
+        {
+            Uri = ToAbsoluteUri(uri).AbsoluteUri;
+            NotifyLocationChanged(isInterceptedLink: false);
+        }
     }
 
     private sealed class AdminSession : AuthenticationStateProvider

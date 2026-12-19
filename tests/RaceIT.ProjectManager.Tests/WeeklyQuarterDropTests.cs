@@ -19,6 +19,13 @@ public sealed class WeeklyQuarterDropTests
     {
         await using var fixture = await Fixture.CreateAsync();
         var activityId = await SeedAsync(fixture, origin);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var assignment = new Notification
+        {
+            RecipientId = 2, Kind = NotificationKind.ActivityAssigned, TargetId = activityId, CreatedAtUtc = DateTime.UtcNow
+        };
+        db.Notifications.Add(assignment);
+        await db.SaveChangesAsync();
         var service = fixture.Plan(2);
         var before = await ReadAsync(service);
         var observed = before.Bars.SingleOrDefault(bar => bar.ActivityId == activityId);
@@ -29,6 +36,10 @@ public sealed class WeeklyQuarterDropTests
         var placed = Assert.Single(after.Bars, bar => bar.ActivityId == activityId);
         Assert.Equal((Tuesday, 2m, 4m, 120), (placed.Date, placed.Start, placed.End, placed.ScheduledStartMinutes));
         Assert.Equal(before.Bars.Where(bar => bar.ActivityId != activityId), after.Bars.Where(bar => bar.ActivityId != activityId));
+        var notice = Assert.Single(await db.Notifications.AsNoTracking().ToListAsync());
+        Assert.Equal((assignment.Id, 2, NotificationKind.ActivityAssigned, activityId),
+            (notice.Id, notice.RecipientId, notice.Kind, notice.TargetId));
+        Assert.Null(notice.ReadAtUtc);
     }
 
     [Theory]
