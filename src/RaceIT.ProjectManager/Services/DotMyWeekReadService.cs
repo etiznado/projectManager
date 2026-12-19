@@ -39,10 +39,13 @@ internal sealed class DotMyWeekReadService(IDbContextFactory<ProjectManagerDbCon
         var plannedIds = blocks.Select(b => b.ActivityId).ToHashSet();
         var activities = await ProjectActivities(db, db.Activities.AsNoTracking().Where(a => a.PersonId == personId).OrderBy(a => a.Id),
             personId).ToListAsync();
-        var available = activities.Where(a => !plannedIds.Contains(a.Id) && a.Status != ActivityStatus.Completed).ToArray();
+        var plannedElsewhere = await WeeklyPlanService.ReadActivityIdsPlannedElsewhereAsync(db, weekStart, personId);
+        var available = activities.Where(a => !plannedIds.Contains(a.Id) && !plannedElsewhere.Contains(a.Id) &&
+            a.Status != ActivityStatus.Completed).ToArray();
         var availableIds = available.Select(a => a.Id).ToHashSet();
         var drafts = await db.WeeklyDistributionDrafts.AsNoTracking()
-            .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId)
+            .Where(d => d.PersonId == personId && d.WeekStart == weekStart && d.Activity.PersonId == personId &&
+                d.State != WeeklyDistributionDraftState.Retained)
             .OrderBy(d => d.ActivityId)
             .Select(d => new WeeklyPlanService.DistributionPreparation(d.ActivityId, d.WeekStart, d.DaysMask, d.HoursPerDay, d.Revision, d.DailyHoursJson))
             .ToListAsync();

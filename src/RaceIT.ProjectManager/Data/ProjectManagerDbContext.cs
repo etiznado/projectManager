@@ -171,11 +171,13 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<WeeklyDistributionDraft>().Property(x => x.Revision).IsConcurrencyToken();
         model.Entity<WeeklyDistributionDraft>().HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.NoAction);
         model.Entity<WeeklyDistributionDraft>().HasOne(x => x.Activity).WithMany().HasForeignKey(x => x.ActivityId).OnDelete(DeleteBehavior.NoAction);
+        model.Entity<WeeklyDistributionDraft>().Property(draft => draft.State).HasDefaultValue(WeeklyDistributionDraftState.Available);
         model.Entity<WeeklyDistributionDraft>().ToTable(t =>
         {
             t.HasCheckConstraint("CK_WeeklyDistributionDraft_Days", "[DaysMask] >= 1 AND [DaysMask] <= 127");
             t.HasCheckConstraint("CK_WeeklyDistributionDraft_Hours", "[HoursPerDay] > 0");
             t.HasCheckConstraint("CK_WeeklyDistributionDraft_Revision", "[Revision] > 0");
+            t.HasCheckConstraint("CK_WeeklyDistributionDraft_State", "[State] IN (0, 1, 2)");
         });
         model.Entity<PlanBlock>().HasIndex(x => x.WeeklyPlanId);
         model.Entity<PlanBlock>().HasIndex(x => new { x.WeeklyPlanId, x.ActivityId, x.ScheduledDate })
@@ -222,7 +224,12 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
         model.Entity<Person>().ToTable(t => t.HasCheckConstraint("CK_Person_Capacity", "[WeeklyCapacityHours] >= 0"));
         model.Entity<Activity>().ToTable(t => t.HasCheckConstraint("CK_Activity_Estimate", "[CurrentEstimateHours] >= 0"));
         model.Entity<ActivityDependency>().ToTable(t => t.HasCheckConstraint("CK_Dependency_NotSelf", "[PredecessorId] <> [SuccessorId]"));
-        model.Entity<PlanBlock>().ToTable(t => t.HasCheckConstraint("CK_PlanBlock_Hours", "[PlannedHours] > 0"));
+        model.Entity<PlanBlock>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_PlanBlock_Hours", "[PlannedHours] > 0");
+            t.HasCheckConstraint("CK_PlanBlock_ScheduledStart",
+                "[ScheduledStartMinutes] IS NULL OR ([ScheduledDate] IS NOT NULL AND [ScheduledStartMinutes] >= 0)");
+        });
         model.Entity<WorkRecord>().ToTable(t => t.HasCheckConstraint("CK_WorkRecord_Hours", "[Hours] >= 0"));
         // SQLite lacks instant comparisons for DateTimeOffset. Store these instants as UTC ticks there.
         if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")

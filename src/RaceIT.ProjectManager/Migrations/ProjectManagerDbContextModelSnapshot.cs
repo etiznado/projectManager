@@ -1016,6 +1016,9 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<DateOnly?>("ScheduledDate")
                         .HasColumnType("date");
 
+                    b.Property<int?>("ScheduledStartMinutes")
+                        .HasColumnType("int");
+
                     b.Property<int>("WeeklyPlanId")
                         .HasColumnType("int");
 
@@ -1031,6 +1034,8 @@ namespace RaceIT.ProjectManager.Migrations
                     b.ToTable("PlanBlocks", t =>
                         {
                             t.HasCheckConstraint("CK_PlanBlock_Hours", "[PlannedHours] > 0");
+
+                            t.HasCheckConstraint("CK_PlanBlock_ScheduledStart", "[ScheduledStartMinutes] IS NULL OR ([ScheduledDate] IS NOT NULL AND [ScheduledStartMinutes] >= 0)");
                         });
                 });
 
@@ -1217,6 +1222,11 @@ namespace RaceIT.ProjectManager.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
+                    b.Property<int>("State")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.HasKey("PersonId", "ActivityId", "WeekStart");
 
                     b.HasIndex("ActivityId");
@@ -1228,6 +1238,8 @@ namespace RaceIT.ProjectManager.Migrations
                             t.HasCheckConstraint("CK_WeeklyDistributionDraft_Hours", "[HoursPerDay] > 0");
 
                             t.HasCheckConstraint("CK_WeeklyDistributionDraft_Revision", "[Revision] > 0");
+
+                            t.HasCheckConstraint("CK_WeeklyDistributionDraft_State", "[State] IN (0, 1, 2)");
                         });
                 });
 
