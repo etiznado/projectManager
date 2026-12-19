@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Components;
 using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
 
@@ -21,6 +22,37 @@ public partial class OpenFronts
     private readonly HashSet<int> shareSelection = [];
     private List<OpenFrontCommentEntry> comments = [];
     private string commentDraft = "";
+    private IReadOnlyList<MentionOption> mentionOptions = [];
+    private readonly HashSet<int> mentioned = [];
+    private OpenFrontCommentEntry? replyTo;
+    private int? highlightCommentId;
+    private bool focusComment;
+    private long? openedNotice;
+
+    [SupplyParameterFromQuery(Name = "aviso")] public long? NoticeId { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (openedNotice == NoticeId) return;
+        openedNotice = NoticeId;
+        if (NoticeId is not long id) return;
+        ResetCollaboration();
+        var target = await Notifications.FindTargetAsync(id);
+        if (NoticeId != id || refresh.IsDisposed) return;
+        if (target is { Kind: NotificationKind.FrontComment, CommentId: int commentId } &&
+            cards.SingleOrDefault(card => card.Front.Id == target.ResourceId) is { } card)
+        {
+            highlightCommentId = commentId;
+            await OpenCardCollaborationAsync(card, CollaborationAction.Comments, CommentsTrigger(card.Front.Id));
+            if (comments.Any(comment => comment.Id == commentId))
+            {
+                focusComment = true;
+                return;
+            }
+        }
+        ResetCollaboration();
+        feedback = NotificationService.Unavailable;
+    }
 
     private string? CollaborationTitle => collaborationAction switch
     {
@@ -42,8 +74,11 @@ public partial class OpenFronts
         joinId = null;
     }
 
-    private Task OpenCommentsAsync(CardEdit card) =>
-        OpenCardCollaborationAsync(card, CollaborationAction.Comments, CommentsTrigger(card.Front.Id));
+    private Task OpenCommentsAsync(CardEdit card)
+    {
+        highlightCommentId = null;
+        return OpenCardCollaborationAsync(card, CollaborationAction.Comments, CommentsTrigger(card.Front.Id));
+    }
 
     private Task OpenShareAsync(CardEdit card) =>
         OpenCardCollaborationAsync(card, CollaborationAction.Share, ShareTrigger(card.Front.Id));
@@ -63,7 +98,10 @@ public partial class OpenFronts
         if (collaborationAction == CollaborationAction.Share)
             shareOptions = await Service.ListShareOptionsAsync(actor, card.Front.Id);
         else
+        {
             comments = (await Service.ListCommentsAsync(actor, card.Front.Id)).ToList();
+            mentionOptions = await Service.CommentMentionOptionsAsync(actor, card.Front.Id);
+        }
         if (!token.IsCancellationRequested) collaborationReady = true;
     });
 
@@ -85,11 +123,15 @@ public partial class OpenFronts
     private Task PostCommentAsync() => RunCollaborationAsync(async (actor, token) =>
     {
         if (collaborationCard is not { } card) return;
-        var comment = await Service.AddCommentAsync(actor, card.Front.Id, commentDraft);
+        var comment = await Service.AddCommentAsync(actor, card.Front.Id, commentDraft, mentioned, replyTo?.Id);
         if (token.IsCancellationRequested) return;
         comments.Add(comment);
         commentDraft = "";
+        mentioned.Clear();
+        replyTo = null;
     });
+
+    private void SelectMention(MentionOption person) => mentioned.Add(person.Id);
 
     private Task JoinAsync() => RunCollaborationAsync(async (actor, token) =>
     {
@@ -176,6 +218,11 @@ public partial class OpenFronts
         shareSelection.Clear();
         comments = [];
         commentDraft = "";
+        mentionOptions = [];
+        mentioned.Clear();
+        replyTo = null;
+        highlightCommentId = null;
+        focusComment = false;
         joinId = null;
     }
 }

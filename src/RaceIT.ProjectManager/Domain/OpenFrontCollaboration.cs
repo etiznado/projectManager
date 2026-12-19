@@ -16,5 +16,7 @@ public sealed class OpenFrontComment
     public int AuthorId { get; set; }
     public Person Author { get; set; } = null!;
     public string Body { get; set; } = "";
+    public int? ReplyToId { get; init; }
+    public string? MentionData { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
 }

@@ -1077,6 +1077,39 @@ public sealed class JarvisPlanningApiTests
     }
 
     [Fact]
+    public async Task Activity_assignment_route_notifies_new_responsible_once_and_excludes_the_actor()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        const int activityId = 1;
+        const int administratorId = 1;
+        const int responsibleId = 2;
+        var route = $"/api/jarvis/v1/planning/activities/{activityId}/responsible";
+        var recipient = new NotificationService(fixture.Factory,
+            new WorkAccess(new InteractiveAuthentication(responsibleId.ToString()), fixture.Factory));
+        var actor = new NotificationService(fixture.Factory,
+            new WorkAccess(new InteractiveAuthentication(administratorId.ToString()), fixture.Factory));
+
+        using var assigned = await fixture.Client.PutAsJsonAsync(route, new { personId = responsibleId });
+        Assert.Equal(HttpStatusCode.NoContent, assigned.StatusCode);
+        var notice = Assert.Single((await recipient.ListAsync()).Items);
+        Assert.False(notice.IsRead);
+        var target = Assert.IsType<NotificationService.Target>(await recipient.FindTargetAsync(notice.Id));
+        Assert.Equal(NotificationKind.ActivityAssigned, target.Kind);
+        Assert.Equal(activityId, target.ResourceId);
+        Assert.Empty((await actor.ListAsync()).Items);
+
+        using var repeated = await fixture.Client.PutAsJsonAsync(route, new { personId = responsibleId });
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        Assert.Equal(notice.Id, Assert.Single((await recipient.ListAsync()).Items).Id);
+
+        using var assignedToSelf = await fixture.Client.PutAsJsonAsync(route, new { personId = administratorId });
+        Assert.Equal(HttpStatusCode.NoContent, assignedToSelf.StatusCode);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.Equal(administratorId, (await db.Activities.SingleAsync(activity => activity.Id == activityId)).PersonId);
+        Assert.Empty((await actor.ListAsync()).Items);
+    }
+
+    [Fact]
     public async Task New_planning_and_administration_routes_preserve_agreements_and_planned_hours()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -1140,6 +1173,10 @@ public sealed class JarvisPlanningApiTests
         Assert.Equal(2, (await db.People.SingleAsync(person => person.Id == 1)).DefaultWeekPersonId);
         Assert.Equal(37.5m, (await db.People.SingleAsync(person => person.Id == 2)).WeeklyCapacityHours);
         Assert.Equal(3, await db.LeaveDayMovements.CountAsync());
+        var credits = await db.Notifications.Where(notice => notice.Kind == NotificationKind.LeaveCredit).OrderBy(notice => notice.Id).ToListAsync();
+        Assert.All(credits, credit => Assert.Equal(2, credit.RecipientId));
+        Assert.Equal(await db.LeaveDayMovements.Where(movement => movement.Direction == LeaveDayDirection.Credit)
+            .OrderBy(movement => movement.Id).Select(movement => movement.Id).ToListAsync(), credits.Select(credit => credit.TargetId));
         Assert.Equal("Plantilla actualizada", (await db.Templates.SingleAsync(item => item.Id == template.Id)).Name);
 
         (await db.People.SingleAsync(person => person.Id == 1)).Role = PersonRole.User;

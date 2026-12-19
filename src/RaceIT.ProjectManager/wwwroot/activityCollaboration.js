@@ -96,3 +96,11 @@ export function closePhoto(dialog, sourceId) {
     dialog?.close();
     document.getElementById(sourceId)?.focus();
 }
+export function highlightComment(id) {
+    const comment = document.getElementById(id);
+    if (!comment) return;
+    requestAnimationFrame(() => {
+        comment.focus({ preventScroll: true });
+        comment.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+}

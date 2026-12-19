@@ -24,7 +24,7 @@ else
     <ul aria-live="polite">
         @foreach (var balance in ledger.Balances)
         {
-            <li>@TypeLabel(balance.Key) <strong>@ledger.DisplayBalance(balance.Key)</strong></li>
+            <li>@LeaveDayLedger.DisplayType(balance.Key) <strong>@ledger.DisplayBalance(balance.Key)</strong></li>
         }
     </ul>
 
@@ -44,7 +44,7 @@ else
                         <option value="">Selecciona un tipo</option>
                         @foreach (var type in Enum.GetValues<LeaveDayType>())
                         {
-                            <option value="@type">@TypeLabel(type)</option>
+                            <option value="@type">@LeaveDayLedger.DisplayType(type)</option>
                         }
                     </InputSelect>
                 </label>
@@ -101,7 +101,7 @@ else
                     var tone = credit ? "leave-credit" : "leave-used";
                     <tr @key="row.Id">
                         <td class="leave-day-date">@LeaveDayDisplay.FormatRecordedDate(row.RecordedAtUtc)</td>
-                        <td>@TypeLabel(row.Type)</td>
+                        <td>@LeaveDayLedger.DisplayType(row.Type)</td>
                         <td class="@tone">@(row.AbsenceReturnId.HasValue ? "Devolución" : credit ? "A favor" : "Usados")</td>
                         <td class="leave-day-number @tone">@(credit ? "+" : "−")@LeaveDayLedger.DisplayMovement(row)</td>
                         <td>
@@ -226,14 +226,6 @@ else
         }
         finally { saving = false; }
     }
-
-    private static string TypeLabel(LeaveDayType type) => type switch
-    {
-        LeaveDayType.Sick => "Enfermedad",
-        LeaveDayType.Vacation => "Vacaciones",
-        LeaveDayType.Compensatory => "Días pendientes",
-        _ => throw new ArgumentOutOfRangeException(nameof(type))
-    };
 
     private sealed class MovementInput
     {

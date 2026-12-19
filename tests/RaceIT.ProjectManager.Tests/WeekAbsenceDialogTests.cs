@@ -26,8 +26,7 @@ public sealed class WeekAbsenceDialogTests
         }
         var week = await f.Plan(2).GetWeekAsync(monday);
         var owner = f.Absences(2);
-        var admin = f.Absences(1);
-        await using var ownerServices = Services(owner);
+        await using var ownerServices = Services(f, 2);
         await using var ownerRender = new DialogRenderer(ownerServices);
         await ownerRender.Dispatcher.InvokeAsync(async () =>
         {
@@ -49,7 +48,7 @@ public sealed class WeekAbsenceDialogTests
         var lines = await owner.ReadRequestDaysAsync(last.Id);
         Assert.Equal(new[] { monday.AddDays(4), monday.AddDays(5), monday.AddDays(7) }, lines.Select(l => l.Date));
         Assert.Equal(new[] { 2m, 5m, 3m }, lines.Select(l => l.Hours));
-        await using var adminServices = Services(admin);
+        await using var adminServices = Services(f, 1);
         await using var adminRender = new DialogRenderer(adminServices);
         await adminRender.Dispatcher.InvokeAsync(async () =>
         {
@@ -80,8 +79,60 @@ public sealed class WeekAbsenceDialogTests
         Assert.Equal(2m, pending!.Hours);
     }
 
-    private static ServiceProvider Services(WeeklyAbsenceService absences) =>
-        new ServiceCollection().AddLogging().AddSingleton(absences).AddSingleton<IJSRuntime, StaticJs>().BuildServiceProvider();
+    [Fact]
+    public async Task Choosing_absence_type_reads_own_exact_balance_and_keeps_the_draft_without_writing()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var monday = DefaultWeekPreferenceTests.Monday;
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO PersonWorkdays(PersonId, DayOfWeek, WorkingHours) VALUES (2, 1, '07.00')");
+            db.LeaveDayMovements.AddRange(
+                new() { PersonId = 1, Type = LeaveDayType.Vacation, Direction = LeaveDayDirection.Credit, Days = 5 },
+                new() { PersonId = 2, Type = LeaveDayType.Sick, Direction = LeaveDayDirection.Credit,
+                    FractionNumerator = 1, FractionDenominator = 7 },
+                new() { PersonId = 2, Type = LeaveDayType.Compensatory, Direction = LeaveDayDirection.Credit, Days = 2.5m });
+            await db.SaveChangesAsync();
+        }
+        var workdays = (await fixture.Plan(2).GetWeekAsync(monday)).Layout.WorkingDays;
+        await using var services = Services(fixture, 2);
+        await using var renderer = new DialogRenderer(services);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var dialog = renderer.CreateAbsenceDialog();
+            var page = renderer.BeginRenderingComponent(dialog, Parameters(monday, workdays, owner: true));
+            await dialog.OpenAsync(null, "request");
+            string Html() => System.Net.WebUtility.HtmlDecode(page.ToHtmlString());
+            void Balance(string label, string value) =>
+                Assert.Matches($@"Saldo disponible de {label}:\s*<strong[^>]*>{value}</strong>", Html());
+
+            Balance("Vacaciones", "0 días");
+            await renderer.CheckDayAsync(dialog, 0);
+            await renderer.SetHoursAsync(dialog, 0, "2");
+            await renderer.ChangeAbsenceTypeAsync(dialog, nameof(AbsenceType.Sick));
+            Balance("Enfermedad", "1/7 días");
+            await renderer.ChangeAbsenceTypeAsync(dialog, nameof(AbsenceType.Compensatory));
+            Balance("Descanso compensatorio", "2[.]5 días");
+            await renderer.ChangeAbsenceTypeAsync(dialog, nameof(AbsenceType.Unpaid));
+            Assert.Contains("Permiso no consume saldo.", Html());
+            Assert.DoesNotContain("Saldo disponible de ", Html());
+            await renderer.ChangeAbsenceTypeAsync(dialog, nameof(AbsenceType.Vacation));
+            Balance("Vacaciones", "0 días");
+            Assert.Contains("Horas del ", Html());
+            Assert.Matches("""<input(?=[^>]*type="number")(?=[^>]*value="2")[^>]*>""", Html());
+        });
+
+        await using var readback = await fixture.Factory.CreateDbContextAsync();
+        Assert.Empty(await readback.WeekAbsences.ToListAsync());
+        Assert.Equal(3, await readback.LeaveDayMovements.CountAsync());
+        var ledger = await fixture.LeaveDays(2).ReadOwnAsync();
+        Assert.Equal("0", ledger.DisplayBalance(LeaveDayType.Vacation));
+        Assert.Equal("1/7", ledger.DisplayBalance(LeaveDayType.Sick));
+    }
+
+    private static ServiceProvider Services(Fixture fixture, int person) =>
+        new ServiceCollection().AddLogging().AddSingleton(fixture.Absences(person)).AddSingleton(fixture.LeaveDays(person))
+            .AddSingleton<IJSRuntime, StaticJs>().BuildServiceProvider();
 
     private static ParameterView Parameters(DateOnly monday, IReadOnlyList<WeekDayInfo> workdays, bool owner) =>
         ParameterView.FromDictionary(new Dictionary<string, object?>

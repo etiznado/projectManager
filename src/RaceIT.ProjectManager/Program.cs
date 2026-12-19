@@ -12,6 +12,7 @@ using RaceIT.ProjectManager.Services;
 using static RaceIT.ProjectManager.Api.GoogleAccessEndpoints;
 
 var builder = WebApplication.CreateBuilder(args);
+NotificationOptions.Register(builder.Services, builder.Configuration);
 var mobileProfile = MobileReviewProfile.Load(builder.Environment.EnvironmentName, Environment.MachineName, builder.Configuration);
 if (builder.Environment.IsEnvironment(MobileReviewProfile.EnvironmentName) && mobileProfile is null)
     throw new InvalidOperationException("El perfil móvil sintético requiere habilitación explícita.");
@@ -158,6 +159,7 @@ builder.Services.AddScoped<PersonService>();
 builder.Services.AddScoped<LeaveDayService>();
 builder.Services.AddScoped<WeeklyAbsenceService>();
 builder.Services.AddScoped<PersonalActivityService>();
+builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<ProjectService>();
 builder.Services.AddScoped<ActivityService>();
 builder.Services.AddScoped<ActivityCollaborationService>();

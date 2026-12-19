@@ -35,7 +35,7 @@
     font-size: .85rem;
 }
 
-.comment-form.new-comment textarea {
+.comment-form.new-comment ::deep textarea {
     box-sizing: border-box;
     max-width: none;
     height: 2.5rem;
@@ -43,7 +43,7 @@
     resize: none;
 }
 
-.comment-form.new-comment textarea:focus {
+.comment-form.new-comment ::deep textarea:focus {
     height: 6rem;
     resize: vertical;
 }
@@ -344,3 +344,6 @@
 .activity-main ::deep .initiative-work-actions .work-status-buttons button:first-child:hover:not(:disabled) {
     border-color: var(--accent);
 }
+.comment-highlight { outline: 2px solid currentColor; outline-offset: -2px; }
+.comment-reply { grid-column: 1 / -1; }
+.comment-reply-button { margin-top: .3rem; }

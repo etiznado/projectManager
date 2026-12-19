@@ -1,6 +1,9 @@
+@implements IDisposable
 @inject WeeklyAbsenceService AbsenceService
+@inject LeaveDayService LeaveDays
+@inject ILogger<WeekAbsenceDialog> Logger
 
-<WorkDialog Open="@IsOpen" Title="@(block is null ? "Solicitar ausencia" : "Detalle de ausencia")"
+<WorkDialog Open="@IsOpen" Title="@(block is null ? "Solicitar ausencia" : shownNotice?.Return is not null ? "Detalle de devolución" : "Detalle de ausencia")"
             TriggerId="@triggerId" FallbackId="week-this-week" OnCancel="CloseAsync">
     @if (error is not null) { <p role="alert">@error</p> }
     @if (block is null && WorkingDays.Count == 0)
@@ -15,6 +18,24 @@
                     @foreach (var kind in Kinds) { <option value="@kind">@TypeName(kind)</option> }
                 </select>
             </label>
+            @if (IsOwner)
+            {
+                <p class="muted" role="status">
+                    @if (type == AbsenceType.Unpaid)
+                    {
+                        <span>Permiso no consume saldo.</span>
+                    }
+                    else if (leaveLedger is { } ledger)
+                    {
+                        var balance = ledger.DisplayBalance((LeaveDayType)type);
+                        <span>Saldo disponible de @TypeName(type): <strong>@balance @(balance is "1" or "-1" ? "día" : "días")</strong></span>
+                    }
+                    else
+                    {
+                        @(balanceUnavailable ? "No se pudo consultar el saldo disponible." : "Consultando saldo disponible…")
+                    }
+                </p>
+            }
             <fieldset class="absence-dates" disabled="@busy">
                 <legend>Fechas de ausencia</legend>
                 <div class="absence-navigation">
@@ -44,12 +65,34 @@
     }
     else if (requestDays.Count > 0)
     {
+        var selectedBlockId = block.Id;
         <dl class="absence-detail">
+            @if (shownNotice is not null)
+            {
+                <dt>Solicitante</dt><dd>@shownNotice.Requester</dd>
+            }
             <dt>Tipo</dt><dd>@TypeName(block.Type)</dd>
             <dt>Fecha</dt><dd>@block.Date.ToString("dddd d MMMM yyyy", Spanish)</dd>
-            <dt>Horas</dt><dd>@Format(block.RemainingHours)</dd>
+            @if (shownNotice is not null)
+            {
+                <dt>Horas solicitadas</dt><dd>@Format(block.Hours)</dd>
+                @if (block.RemainingHours != block.Hours)
+                {
+                    <dt>Horas vigentes</dt><dd>@Format(block.RemainingHours)</dd>
+                }
+            }
+            else
+            {
+                <dt>Horas</dt><dd>@Format(block.RemainingHours)</dd>
+            }
             <dt>Estado</dt><dd>@StatusName(block.Status)</dd>
-            @if (block.PendingReturn is { } pending)
+            @if (shownNotice?.Return is { } exactReturn)
+            {
+                <dt>Devolución</dt><dd>#@exactReturn.Id</dd>
+                <dt>Horas de devolución</dt><dd>@Format(exactReturn.Hours)</dd>
+                <dt>Estado de devolución</dt><dd>@StatusName(exactReturn.Status)</dd>
+            }
+            else if (block.PendingReturn is { } pending)
             {
                 <dt>Devolución pendiente</dt><dd>@Format(pending.Hours)</dd>
             }
@@ -61,12 +104,15 @@
                 <ul>
                     @foreach (var line in requestDays)
                     {
-                        <li>@line.Date.ToString("dddd d MMMM yyyy", Spanish) · @Format(line.Hours)</li>
+                        <li>
+                            @line.Date.ToString("dddd d MMMM yyyy", Spanish) · @Format(line.Hours)
+                            @if (shownNotice is not null) { <span> · @StatusName(line.Status)</span> }
+                        </li>
                     }
                 </ul>
             </div>
         }
-        @if (block.Returns.Any(r => r.Status != AbsenceStatus.Pending))
+        @if (shownNotice?.Return is null && block.Returns.Any(r => r.Status != AbsenceStatus.Pending))
         {
             <details>
                 <summary>Historial de devoluciones</summary>
@@ -95,24 +141,24 @@
             <div class="form-actions">
                 @if (block.Status == AbsenceStatus.Pending)
                 {
-                    @if (IsAdmin)
+                    @if (shownNotice?.CanDecide ?? IsAdmin)
                     {
-                        <button disabled="@busy" @onclick="() => DecideAsync(true)">@(requestDays.Count > 1 ? "Aprobar solicitud completa" : "Aprobar ausencia")</button>
-                        <button class="secondary" disabled="@busy" @onclick="() => DecideAsync(false)">@(requestDays.Count > 1 ? "Rechazar solicitud completa" : "Rechazar ausencia")</button>
+                        <button disabled="@busy" @onclick="() => DecideAsync(selectedBlockId, true)">@(requestDays.Count > 1 ? "Aprobar solicitud completa" : "Aprobar ausencia")</button>
+                        <button class="secondary" disabled="@busy" @onclick="() => DecideAsync(selectedBlockId, false)">@(requestDays.Count > 1 ? "Rechazar solicitud completa" : "Rechazar ausencia")</button>
                     }
-                    @if (IsOwner)
+                    @if (shownNotice?.CanWithdraw ?? IsOwner)
                     {
-                        <button class="secondary" disabled="@busy" @onclick="WithdrawAsync">Retirar solicitud</button>
+                        <button class="secondary" disabled="@busy" @onclick="() => WithdrawAsync(selectedBlockId)">Retirar solicitud</button>
                     }
                 }
                 else if (block.Status == AbsenceStatus.Approved)
                 {
-                    @if (block.PendingReturn is { } request && IsAdmin)
+                    @if (DecisionReturn is { } request)
                     {
-                        <button disabled="@busy" @onclick="() => DecideReturnAsync(request.Id, true)">Aprobar devolución</button>
-                        <button class="secondary" disabled="@busy" @onclick="() => DecideReturnAsync(request.Id, false)">Rechazar devolución</button>
+                        <button disabled="@busy" @onclick="() => DecideReturnAsync(selectedBlockId, request.Id, true)">Aprobar devolución</button>
+                        <button class="secondary" disabled="@busy" @onclick="() => DecideReturnAsync(selectedBlockId, request.Id, false)">Rechazar devolución</button>
                     }
-                    @if (block.PendingReturn is null && IsOwner)
+                    @if (shownNotice?.Return is null && block.PendingReturn is null && IsOwner)
                     {
                         <button disabled="@busy" @onclick="BeginReturn">Solicitar devolución</button>
                     }
@@ -127,6 +173,7 @@
     [Parameter] public DateOnly WeekStart { get; set; }
     [Parameter] public bool IsOwner { get; set; }
     [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public NotificationService.RequestDetails? NoticeRequest { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
 
     private static readonly System.Globalization.CultureInfo Spanish = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
@@ -140,11 +187,39 @@
     private decimal? hours;
     private AbsenceType type;
     private WeekAbsence? block;
+    private NotificationService.RequestDetails? lastNotice, shownNotice;
+    private LeaveDayLedger? leaveLedger;
+    private bool balanceUnavailable;
+    private long dialogVersion;
 
-    public async Task OpenAsync(WeekAbsence? entry, string trigger)
+    private AbsenceReturn? DecisionReturn => shownNotice is null
+        ? IsAdmin ? block?.PendingReturn : null
+        : shownNotice.CanDecide ? shownNotice.Return : null;
+
+    protected override void OnParametersSet()
     {
-        if (IsOpen) return;
+        if (ReferenceEquals(NoticeRequest, lastNotice)) return;
+        lastNotice = NoticeRequest;
+        if (NoticeRequest is { } request)
+        {
+            var entry = request.Days.Single(day => day.Id == request.BlockId);
+            Prepare(entry, "notification-bell");
+            shownNotice = request;
+            requestDays = request.Days;
+        }
+        else if (shownNotice is not null)
+        {
+            dialogVersion++;
+            shownNotice = null;
+            IsOpen = false;
+        }
+    }
+
+    private void Prepare(WeekAbsence? entry, string trigger)
+    {
+        dialogVersion++;
         block = entry;
+        shownNotice = null;
         triggerId = trigger;
         type = entry?.Type ?? AbsenceType.Vacation;
         shownWeek = WeekStart;
@@ -153,18 +228,51 @@
         hours = null;
         error = null;
         askingReturn = false;
+        leaveLedger = null;
+        balanceUnavailable = false;
+        busy = false;
         IsOpen = true;
+    }
+
+    public async Task OpenAsync(WeekAbsence? entry, string trigger)
+    {
+        if (IsOpen) return;
+        Prepare(entry, trigger);
+        var version = dialogVersion;
         StateHasChanged();
-        if (entry is null) return;
+        if (entry is null)
+        {
+            if (IsOwner) await LoadBalanceAsync(version);
+            return;
+        }
         busy = true;
         try
         {
-            requestDays = await AbsenceService.ReadRequestDaysAsync(entry.Id);
-            block = requestDays.Single(line => line.Id == entry.Id);
+            var days = await AbsenceService.ReadRequestDaysAsync(entry.Id);
+            if (version != dialogVersion) return;
+            requestDays = days;
+            block = days.Single(line => line.Id == entry.Id);
         }
-        catch (UnauthorizedAccessException) { error = "Ya no tienes acceso a esta solicitud."; }
-        catch (Exception) { error = "No se pudo consultar la solicitud. Cierra el detalle y vuelve a abrirlo."; }
-        finally { busy = false; }
+        catch (UnauthorizedAccessException) { if (version == dialogVersion) error = "Ya no tienes acceso a esta solicitud."; }
+        catch (Exception) { if (version == dialogVersion) error = "No se pudo consultar la solicitud. Cierra el detalle y vuelve a abrirlo."; }
+        finally { if (version == dialogVersion) busy = false; }
+        StateHasChanged();
+    }
+
+    private async Task LoadBalanceAsync(long version)
+    {
+        try
+        {
+            var ledger = await LeaveDays.ReadOwnAsync();
+            if (version != dialogVersion) return;
+            leaveLedger = ledger;
+        }
+        catch (Exception ex)
+        {
+            if (version != dialogVersion) return;
+            Logger.LogWarning(ex, "Unable to read the absence request balance.");
+            balanceUnavailable = true;
+        }
         StateHasChanged();
     }
 
@@ -211,8 +319,10 @@
         var days = selected.ToDictionary(pair => pair.Key, pair => pair.Value!.Value);
         return SaveAsync(() => AbsenceService.RequestAsync(type, days));
     }
-    private Task WithdrawAsync() => SaveAsync(() => AbsenceService.WithdrawAsync(block!.Id));
-    private Task DecideAsync(bool approve) => SaveAsync(() => AbsenceService.DecideAsync(block!.Id, approve));
+    private Task WithdrawAsync(int blockId) => blockId == block?.Id && (shownNotice?.CanWithdraw ?? IsOwner)
+        ? SaveAsync(() => AbsenceService.WithdrawAsync(blockId)) : Task.CompletedTask;
+    private Task DecideAsync(int blockId, bool approve) => blockId == block?.Id && (shownNotice?.CanDecide ?? IsAdmin)
+        ? SaveAsync(() => AbsenceService.DecideAsync(blockId, approve)) : Task.CompletedTask;
     private Task SubmitReturnAsync()
     {
         if (hours > block!.RemainingHours)
@@ -222,24 +332,28 @@
         }
         return SaveAsync(() => AbsenceService.RequestReturnAsync(block.Id, hours ?? 0));
     }
-    private Task DecideReturnAsync(int returnId, bool approve) =>
-        SaveAsync(() => AbsenceService.DecideReturnAsync(block!.Id, returnId, approve));
+    private Task DecideReturnAsync(int blockId, int returnId, bool approve) => blockId == block?.Id && returnId == DecisionReturn?.Id
+        ? SaveAsync(() => AbsenceService.DecideReturnAsync(blockId, returnId, approve)) : Task.CompletedTask;
 
     private async Task SaveAsync(Func<Task> operation)
     {
         if (busy || !IsOpen) return;
+        var version = dialogVersion;
         busy = true;
         error = null;
         try { await operation(); }
-        catch (Exception ex) { error = ex.Message; return; }
-        finally { busy = false; }
-        await CloseAsync();
+        catch (Exception ex) { if (version == dialogVersion) error = ex.Message; return; }
+        finally { if (version == dialogVersion) busy = false; }
+        if (version == dialogVersion) await CloseAsync();
     }
 
     private async Task CloseAsync()
     {
         if (busy || !IsOpen) return;
+        dialogVersion++;
         IsOpen = false;
         await OnClose.InvokeAsync();
     }
+
+    public void Dispose() => dialogVersion++;
 }

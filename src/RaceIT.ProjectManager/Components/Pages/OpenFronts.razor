@@ -4,6 +4,8 @@
 @implements IAsyncDisposable
 @inject OpenFrontService Service
 @inject WorkAccess Access
+@inject NotificationService Notifications
+@inject IJSRuntime JS
 @inject ILogger<OpenFronts> Logger
 
 <PageTitle>Radar | RaceIT</PageTitle>
@@ -200,11 +202,16 @@
             <ol class="fronts-comment-list" aria-label="Historial de comentarios">
                 @foreach (var comment in comments)
                 {
-                    <li @key="comment.Id">
+                    <li @key="comment.Id" id="@($"front-comment-{comment.Id}")"
+                        class="@(highlightCommentId == comment.Id ? "front-comment-highlight" : null)" tabindex="-1">
                         <div class="fronts-comment-heading">
                             <strong>@comment.Author</strong>
                             <time datetime="@comment.CreatedAtUtc.ToString("O")">@comment.CreatedAtUtc.ToLocalTime().ToString("dd/MM/yy HH:mm")</time>
                         </div>
+                        @if (comment.ReplyToId is int parentId && comments.FirstOrDefault(x => x.Id == parentId) is { } parent)
+                        {
+                            <small class="muted">Respuesta a @parent.Author</small>
+                        }
                         <p class="fronts-comment-text">@foreach (var part in OpenFrontCommentPresentation.Parts(comment.Body))
                             {
                                 if (part.Link is { } link)
@@ -216,16 +223,21 @@
                                     @part.Text
                                 }
                             }</p>
+                        <button type="button" class="secondary" disabled="@collaborationBusy"
+                                @onclick="() => replyTo = comment">Responder</button>
                     </li>
                 }
             </ol>
         }
         <form @onsubmit="PostCommentAsync" @onsubmit:preventDefault>
-            <label>
-                Nuevo comentario
-                <textarea rows="3" maxlength="@OpenFrontComment.MaxBodyLength" required disabled="@collaborationBusy"
-                          @bind="commentDraft" @bind:event="oninput"></textarea>
-            </label>
+            @if (replyTo is not null)
+            {
+                <div>Respuesta a @replyTo.Author
+                    <button type="button" class="secondary" @onclick="() => replyTo = null">Cancelar respuesta</button>
+                </div>
+            }
+            <MentionEditor @bind-Text="commentDraft" Label="Nuevo comentario" Rows="3" MaxLength="@OpenFrontComment.MaxBodyLength"
+                           Disabled="collaborationBusy" Options="mentionOptions" Selected="SelectMention" />
             <div class="form-actions">
                 <button type="submit" disabled="@(collaborationBusy || string.IsNullOrWhiteSpace(commentDraft))">Publicar</button>
             </div>
@@ -274,6 +286,12 @@
         {
             focusCreate = false;
             await createModal.FocusAsync();
+        }
+        if (focusComment && highlightCommentId is int commentId && collaborationReady)
+        {
+            focusComment = false;
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./activityCollaboration.js");
+            await module.InvokeVoidAsync("highlightComment", $"front-comment-{commentId}");
         }
     }
 

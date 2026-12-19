@@ -16,12 +16,21 @@ public sealed record LeaveDayLedger(
 {
     public string DisplayBalance(LeaveDayType type) => LeaveDayFraction.Balance(Movements.Where(x => x.Type == type)).Format();
 
+    public static string DisplayType(LeaveDayType type) => type switch
+    {
+        LeaveDayType.Sick => "Enfermedad",
+        LeaveDayType.Vacation => "Vacaciones",
+        LeaveDayType.Compensatory => "Días pendientes",
+        _ => throw new ArgumentOutOfRangeException(nameof(type))
+    };
+
     public static string DisplayMovement(LeaveDayMovement movement) => movement.FractionDenominator is long denominator
         ? new LeaveDayFraction(movement.FractionNumerator!.Value, denominator).Format()
         : movement.Days.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 }
 
-public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access)
+public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> factory, WorkAccess access,
+    MobileReviewProfile? mobileProfile = null)
 {
     public const decimal WeekendRaceDays = 1.50m;
     public const int MaxRaceReferenceLength = 200;
@@ -73,7 +82,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
 
     public async Task RecordMovementAsync(int personId, LeaveDayType type, LeaveDayDirection direction, decimal days)
     {
-        await access.RequireAdminAsync();
+        var actor = await RequireAdministratorIdAsync();
         if (!Enum.IsDefined(type))
             throw new ArgumentException("Selecciona un tipo de día válido.");
         if (!Enum.IsDefined(direction))
@@ -82,9 +91,9 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             throw new ArgumentException("Captura una cantidad positiva de días con hasta dos decimales.");
 
         await using var db = await factory.CreateDbContextAsync();
-        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db) ?? await db.Database.BeginTransactionAsync();
         await RequirePersonAsync(db, personId);
-        db.LeaveDayMovements.Add(new()
+        await SaveMovementAsync(db, actor, new()
         {
             PersonId = personId,
             Type = type,
@@ -92,13 +101,12 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             Days = days,
             RecordedAtUtc = DateTime.UtcNow
         });
-        await db.SaveChangesAsync();
-        if (transaction is not null) await transaction.CommitAsync();
+        await transaction.CommitAsync();
     }
 
     public async Task RecordWeekendRaceAsync(int personId, string? raceReference, DateOnly? workDate)
     {
-        await access.RequireAdminAsync();
+        var actor = await RequireAdministratorIdAsync();
         var reference = raceReference?.Trim();
         if (string.IsNullOrEmpty(reference) || reference.Length > MaxRaceReferenceLength)
             throw new ArgumentException("Captura una referencia de la edición de la carrera de hasta 200 caracteres.");
@@ -110,13 +118,13 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             throw new ArgumentException("La referencia de la edición de la carrera es demasiado larga.");
 
         await using var db = await factory.CreateDbContextAsync();
-        await using var transaction = await access.BeginJarvisAdminMutationAsync(db);
+        await using var transaction = await access.BeginJarvisAdminMutationAsync(db) ?? await db.Database.BeginTransactionAsync();
         await RequirePersonAsync(db, personId);
         const string duplicateMessage = "Esta edición de la carrera ya está registrada para la persona.";
         if (await db.LeaveDayMovements.AnyAsync(x => x.PersonId == personId && x.RaceReferenceKey == key))
             throw new ArgumentException(duplicateMessage);
 
-        db.LeaveDayMovements.Add(new()
+        var movement = new LeaveDayMovement
         {
             PersonId = personId,
             Type = LeaveDayType.Compensatory,
@@ -126,17 +134,38 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             RaceReferenceKey = key,
             RaceWorkDate = workDate,
             RecordedAtUtc = DateTime.UtcNow
-        });
+        };
         try
         {
-            await db.SaveChangesAsync();
-            if (transaction is not null) await transaction.CommitAsync();
+            await SaveMovementAsync(db, actor, movement);
+            await transaction.CommitAsync();
         }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 } sql &&
             sql.Message.Contains(ProjectManagerDbContext.LeaveDayRaceIndexName, StringComparison.Ordinal))
         {
             throw new ArgumentException(duplicateMessage, ex);
         }
+    }
+
+    private async Task<int> RequireAdministratorIdAsync()
+    {
+        var viewer = await access.UserAsync();
+        if (!WorkAccess.IsAdmin(viewer) || WorkAccess.PersonIdOf(viewer) is not int actor)
+            throw new UnauthorizedAccessException("Esta operación requiere permisos de administrador.");
+        return actor;
+    }
+
+    private async Task SaveMovementAsync(ProjectManagerDbContext db, int actor, LeaveDayMovement movement)
+    {
+        db.LeaveDayMovements.Add(movement);
+        await db.SaveChangesAsync();
+        if (movement.Direction != LeaveDayDirection.Credit || movement.PersonId == actor) return;
+        var eligible = mobileProfile is null
+            ? await db.People.AnyAsync(person => person.Id == movement.PersonId && person.IsActive)
+            : await mobileProfile.FindAsync(db, movement.PersonId) is not null;
+        if (!eligible) return;
+        NotificationService.Add(db, actor, [movement.PersonId], NotificationKind.LeaveCredit, movement.Id);
+        await db.SaveChangesAsync();
     }
 
     private static async Task RequirePersonAsync(ProjectManagerDbContext db, int personId)

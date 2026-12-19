@@ -37,13 +37,15 @@ export function attachWeekDrag(workspace) {
             source: source.dataset.weekDrag,
             version: workspace.dataset.weekVersion,
             offset: pointer?.source === source ? pointer.offset : grabOffset(source, event.clientY),
-            prepared: source.dataset.weekPrepared === "true"
+            prepared: source.dataset.weekPrepared === "true",
+            sameDay: source.dataset.weekSameDay
         };
     }, listeners);
     workspace.addEventListener("dragover", event => {
         const lane = within(event.target, laneSelector);
         const active = state.active;
-        if (!lane || !active || active.version !== workspace.dataset.weekVersion) {
+        if (!lane || !active || active.version !== workspace.dataset.weekVersion ||
+            (active.sameDay && active.sameDay !== lane.dataset.date)) {
             clearGuide(workspace, state);
             return;
         }

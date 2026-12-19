@@ -12,6 +12,27 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
     public static DateOnly ColoradoToday => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone));
 
+    public sealed record PositionSnapshot(int Id, DateOnly Date, AbsenceStatus Status, decimal RemainingHours,
+        int? ScheduledStartMinutes);
+
+    public Task MoveInDayAsync(PositionSnapshot observed, DateOnly destination, int startMinutes)
+    {
+        if (destination != observed.Date) throw new ArgumentException("La ausencia solo puede moverse dentro de su fecha.");
+        if (startMinutes < 0 || startMinutes % 15 != 0)
+            throw new ArgumentException("Selecciona una posición en intervalos de 15 minutos.");
+        return ChangeAsync(observed.Id, false, (db, block, actor) =>
+        {
+            if (block.Date != destination || block.Status is not (AbsenceStatus.Pending or AbsenceStatus.Approved) ||
+                block.Status != observed.Status || block.RemainingHours <= 0 || block.RemainingHours != observed.RemainingHours)
+                throw new ArgumentException("La ausencia cambió. Revisa la semana antes de moverla.");
+            if ((block.ScheduledStartMinutes ?? 0) == startMinutes) return Task.CompletedTask;
+            if (block.ScheduledStartMinutes != observed.ScheduledStartMinutes)
+                throw new ArgumentException("La posición de la ausencia cambió. Revisa la semana antes de moverla.");
+            block.ScheduledStartMinutes = startMinutes;
+            return Task.CompletedTask;
+        });
+    }
+
     public Task RequestAsync(DateOnly date, AbsenceType type, decimal hours) =>
         RequestAsync(type, new Dictionary<DateOnly, decimal> { [date] = hours });
 
@@ -32,6 +53,9 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
             }).ToArray();
             await ValidateAvailableAsync(db, blocks);
             db.WeekAbsences.AddRange(blocks);
+            await db.SaveChangesAsync();
+            await NotificationService.NotifyAdministratorsAsync(db, actor.Id, NotificationKind.AbsenceRequested,
+                blocks[0].Id, mobileProfile);
         });
     }
 
@@ -70,16 +94,22 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
                     AddMovement(db, block, block.Hours, null);
                 Resolve(block, actor, status, resolvedAt);
             }
+            if (status != AbsenceStatus.Withdrawn)
+                NotificationService.Add(db, actor, [selected.PersonId], status == AbsenceStatus.Approved
+                    ? NotificationKind.AbsenceApproved : NotificationKind.AbsenceRejected, blocks[0].Id);
         });
 
-    public Task RequestReturnAsync(int absenceId, decimal hours) => ChangeAsync(absenceId, false, (db, block, actor) =>
+    public Task RequestReturnAsync(int absenceId, decimal hours) => ChangeAsync(absenceId, false, async (db, block, actor) =>
     {
         ValidateHours(hours, allowFractions: block.Type == AbsenceType.Unpaid);
         if (block.Status != AbsenceStatus.Approved || hours > block.RemainingHours)
             throw ReturnLimit(block);
         if (block.PendingReturn is not null) throw new ArgumentException("Ya hay una devolución pendiente.");
-        block.Returns.Add(new AbsenceReturn { Hours = hours, RequestedAtUtc = DateTime.UtcNow });
-        return Task.CompletedTask;
+        var request = new AbsenceReturn { Hours = hours, RequestedAtUtc = DateTime.UtcNow };
+        block.Returns.Add(request);
+        await db.SaveChangesAsync();
+        await NotificationService.NotifyAdministratorsAsync(db, actor, NotificationKind.ReturnRequested,
+            request.Id, mobileProfile);
     });
 
     public Task DecideReturnAsync(int absenceId, int returnId, bool approve) =>
@@ -101,6 +131,8 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
             request.Status = status;
             request.ResolvedById = actor;
             request.ResolvedAtUtc = DateTime.UtcNow;
+            NotificationService.Add(db, actor, [block.PersonId], approve
+                ? NotificationKind.ReturnApproved : NotificationKind.ReturnRejected, request.Id);
             return Task.CompletedTask;
         });
 

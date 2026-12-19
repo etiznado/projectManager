@@ -6,7 +6,7 @@ namespace RaceIT.ProjectManager.Services;
 
 internal sealed class JarvisPlanningOperations(IDbContextFactory<ProjectManagerDbContext> factory, JarvisOperationRequest request)
 {
-    public Task SetProjectPersonAsync(int id, int personId) => UpdateAsync(async db =>
+    public Task SetProjectPersonAsync(int id, int personId) => UpdateAsync(async (db, _) =>
     {
         var project = await db.Projects.SingleOrDefaultAsync(project => project.Id == id)
             ?? throw new KeyNotFoundException();
@@ -14,15 +14,17 @@ internal sealed class JarvisPlanningOperations(IDbContextFactory<ProjectManagerD
         project.PersonId = personId;
     });
 
-    public Task SetActivityPersonAsync(int id, int personId) => UpdateAsync(async db =>
+    public Task SetActivityPersonAsync(int id, int personId) => UpdateAsync(async (db, actor) =>
     {
-        var activity = await db.Activities.SingleOrDefaultAsync(activity => activity.Id == id)
+        var activity = await ActivityService.FindAssignmentForUpdateAsync(db, id)
             ?? throw new KeyNotFoundException();
         await RequireResponsibleAsync(db, personId);
+        var previous = activity.PersonId;
         activity.PersonId = personId;
+        await NotificationService.AssignmentAsync(db, actor, activity, previous);
     });
 
-    public Task SetEstimateAsync(int id, decimal hours) => UpdateAsync(async db =>
+    public Task SetEstimateAsync(int id, decimal hours) => UpdateAsync(async (db, _) =>
     {
         var activity = await db.Activities.SingleOrDefaultAsync(activity => activity.Id == id)
             ?? throw new KeyNotFoundException();
@@ -31,12 +33,14 @@ internal sealed class JarvisPlanningOperations(IDbContextFactory<ProjectManagerD
         activity.CurrentEstimateHours = hours;
     });
 
-    private async Task UpdateAsync(Func<ProjectManagerDbContext, Task> update)
+    private async Task UpdateAsync(Func<ProjectManagerDbContext, int, Task> update)
     {
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        if (!WorkAccess.IsAdmin(await request.ResolveAsync(db))) throw new UnauthorizedAccessException();
-        await update(db);
+        var actor = await request.ResolveAsync(db);
+        if (!WorkAccess.IsAdmin(actor) || WorkAccess.PersonIdOf(actor) is not int id)
+            throw new UnauthorizedAccessException();
+        await update(db, id);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
     }

@@ -1,0 +1,110 @@
+@page "/avisos/{Id:long}"
+@attribute [Authorize]
+@inject NotificationService Notifications
+@inject WorkRecordService Work
+
+<PageTitle>Notificación | RaceIT</PageTitle>
+
+@if (loading)
+{
+    <p role="status">Cargando el detalle…</p>
+}
+else if (target is null)
+{
+    <p role="status">@NotificationService.Unavailable</p>
+}
+else
+{
+    <button type="button" class="secondary" @onclick="() => open = true">@target.Text</button>
+    <WorkDialog Open="open" Title="@(detail?.Activity.Title ?? target.Personal?.Title ?? "Días a favor")" TriggerId="notification-bell"
+                ActivityLayout="@(detail is not null)" OnCancel="() => open = false">
+        @if (detail is { } work)
+        {
+            <ActivityCollaborationPanel @key="Id" ActivityId="work.Activity.Id" HighlightCommentId="target.CommentId"
+                                        ChecklistContext="@(new ActivityChecklistContext.Initiatives())" Context="collaboration">
+                <dl>
+                    @if (!string.IsNullOrWhiteSpace(work.Activity.Description))
+                    {
+                        <dt>Descripción</dt>
+                        <dd>@work.Activity.Description</dd>
+                    }
+                    @if (work.Activity.Project is { } project)
+                    {
+                        <dt>Proyecto</dt>
+                        <dd>@project.Name</dd>
+                    }
+                    <dt>Responsable</dt>
+                    <dd>@(work.Activity.Person?.Name ?? "Sin asignar")</dd>
+                    <dt>Estado</dt>
+                    <dd>@StatusText(work.Activity.Status)</dd>
+                    <dt>Horas estimadas</dt>
+                    <dd>@work.Activity.CurrentEstimateHours.ToString("0.##") h</dd>
+                    <dt>Horas registradas</dt>
+                    <dd>@work.RecordedHours.ToString("0.##") h</dd>
+                </dl>
+                @collaboration.PhotoActions
+                @collaboration.PhotosAndChecklist
+            </ActivityCollaborationPanel>
+        }
+        else if (target.Personal is { } personal)
+        {
+            <p>@target.Text</p>
+            <dl>
+                <dt>Inicio</dt><dd>@personal.Start.ToString("dd/MM/yyyy HH:mm")</dd>
+                <dt>Fin</dt><dd>@personal.End.ToString("dd/MM/yyyy HH:mm")</dd>
+                @if (!string.IsNullOrWhiteSpace(personal.Description))
+                {
+                    <dt>Descripción</dt><dd>@personal.Description</dd>
+                }
+            </dl>
+        }
+        else if (target.LeaveCredit is { } credit)
+        {
+            <dl>
+                <dt>Tipo</dt><dd>@credit.Type</dd>
+                <dt>Abono</dt><dd>@credit.Days</dd>
+            </dl>
+            <a href="/mis-dias-libres">Mis días libres</a>
+        }
+    </WorkDialog>
+}
+
+@code {
+    [Parameter] public long Id { get; set; }
+
+    private NotificationService.Target? target;
+    private WorkRecordService.ActivityDetail? detail;
+    private bool loading, open;
+    private long? loadedId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedId == Id) return;
+        var current = Id;
+        loadedId = current;
+        loading = true;
+        target = null;
+        detail = null;
+        open = false;
+        try
+        {
+            var result = await Notifications.FindTargetAsync(current);
+            var activity = result is { Kind: NotificationKind.ActivityAssigned or NotificationKind.ActivityComment }
+                ? await Work.GetDetailAsync(checked((int)result.ResourceId)) : null;
+            if (loadedId != current) return;
+            target = activity is not null || result?.Personal is not null || result?.LeaveCredit is not null ? result : null;
+            detail = activity;
+            open = target is not null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or UnauthorizedAccessException) { }
+        finally { if (loadedId == current) loading = false; }
+    }
+
+    private static string StatusText(ActivityStatus status) => status switch
+    {
+        ActivityStatus.Pending => "Pendiente",
+        ActivityStatus.InProgress => "En progreso",
+        ActivityStatus.Completed => "Terminada",
+        _ => ""
+    };
+}
