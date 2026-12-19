@@ -36,6 +36,10 @@
                         <a href="/mis-dias-libres" @onclick="CloseNavigation">Mis días libres</a>
                         <button type="button" class="secondary settings-toggle" aria-controls="app-settings"
                                 aria-expanded="@(settingsOpen ? "true" : "false")" @ref="settingsToggle" @onclick="ToggleSettings">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                                <path d="m9.1 3.8.6-2h4.6l.6 2 1.7 1 2.1-.5 2.3 4-1.5 1.5v2l1.5 1.5-2.3 4-2.1-.5-1.7 1-.6 2H9.7l-.6-2-1.7-1-2.1.5-2.3-4 1.5-1.5v-2L3 8.3l2.3-4 2.1.5z" transform="translate(0 1)" />
+                                <circle cx="12" cy="12" r="3" />
+                            </svg>
                             Ajustes
                         </button>
                         <div id="app-settings" class="settings-panel" hidden="@(!settingsOpen)">
@@ -69,7 +73,12 @@
                         </div>
                         <form method="post" action="/session/logout" data-enhance="false">
                             <AntiforgeryToken />
-                            <button type="submit" class="secondary logout-button">Cerrar sesión</button>
+                            <button type="submit" class="secondary logout-button">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                                    <path d="M13 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7m3 5 4 4-4 4m4-4H9" />
+                                </svg>
+                                Cerrar sesión
+                            </button>
                         </form>
                     </div>
                 </div>

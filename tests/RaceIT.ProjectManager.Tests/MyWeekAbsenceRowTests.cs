@@ -36,11 +36,11 @@ public sealed class MyWeekAbsenceRowTests
     }
 
     [Theory]
-    [InlineData(AbsenceType.Vacation, true)]
-    [InlineData(AbsenceType.Compensatory, true)]
-    [InlineData(AbsenceType.Sick, false)]
-    [InlineData(AbsenceType.Unpaid, false)]
-    public async Task Week_rows_keep_request_identity_visible_dates_and_individual_block_actions(AbsenceType type, bool grouped)
+    [InlineData(AbsenceType.Vacation)]
+    [InlineData(AbsenceType.Compensatory)]
+    [InlineData(AbsenceType.Sick)]
+    [InlineData(AbsenceType.Unpaid)]
+    public async Task Timeline_columns_keep_request_identity_visible_dates_and_individual_block_actions(AbsenceType type)
     {
         await using var fixture = await Fixture.CreateAsync();
         await fixture.Preferences(1).SaveWeekPreferenceAsync(2);
@@ -50,9 +50,10 @@ public sealed class MyWeekAbsenceRowTests
         var single = new WeekAbsence { PersonId = 2, Type = type, Date = monday, Hours = 3, RemainingHours = 3 };
         var blocks = new[] { 0, 1, 2, 3, 4, 5, 7, 9, 14 }.Select(offset =>
         {
-            var hours = offset is 0 or 5 ? 5 : 8;
+            var hours = offset == 9 ? 4 : offset is 0 or 5 ? 5 : 8;
             return new WeekAbsence { PersonId = 2, Type = type, RequestGroupId = request, Date = monday.AddDays(offset),
-                Hours = hours, RemainingHours = hours, Status = AbsenceStatus.Approved };
+                Hours = hours, RemainingHours = hours, Status = AbsenceStatus.Approved,
+                ScheduledStartMinutes = offset == 9 ? 240 : null };
         }).ToArray();
         blocks[7].Returns.Add(new AbsenceReturn { Hours = 1, Status = AbsenceStatus.Pending });
         await using (var db = await fixture.Factory.CreateDbContextAsync())
@@ -71,40 +72,37 @@ public sealed class MyWeekAbsenceRowTests
             var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
             await page.QuiescenceTask;
             string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
-            string[] Rows() => Html().Split("class=\"absence-row timeline-lanes", StringSplitOptions.None).Skip(1).ToArray();
+            string Day(DateOnly date) => Assert.Single(Html().Split("class=\"timeline-day ", StringSplitOptions.None).Skip(1),
+                column => column.Contains(FormattableString.Invariant($"data-date=\"{date:yyyy-MM-dd}\"")));
             static int[] Ids(string row) => Regex.Matches(row, "id=\"week-absence-([0-9]+)\"")
                 .Select(match => int.Parse(match.Groups[1].Value)).ToArray();
 
-            var first = Rows();
-            Assert.Equal(grouped ? 2 : 7, first.Length);
-            Assert.Contains("class=\"timeline-strip absence-strip\" aria-label=\"Ausencias\"", Html());
-            Assert.True(Html().IndexOf("Horas acumuladas por día", StringComparison.Ordinal) <
-                Html().IndexOf("aria-label=\"Ausencias\"", StringComparison.Ordinal));
-            Assert.Contains(first, row => Ids(row).SequenceEqual([single.Id]));
-            if (grouped)
+            Assert.Equal(7, Ids(Html()).Length);
+            Assert.Contains(single.Id, Ids(Day(monday)));
+            Assert.Contains("--absence-track:0", Day(monday));
+            Assert.Contains("--absence-track:1", Day(monday));
+            foreach (var block in blocks.Take(6))
             {
-                var full = Assert.Single(first, row => Ids(row).Length == 6);
-                Assert.Equal(blocks.Take(6).Select(b => b.Id), Ids(full));
-                Assert.Contains(">5 h · Aprobada</span>", full);
-                Assert.Contains(">8 h · Aprobada</span>", full);
+                var lane = Day(block.Date);
+                Assert.Contains(block.Id, Ids(lane));
+                Assert.Contains($"data-request-group=\"{request}\"", lane);
+                Assert.Contains(">Aprobada</span>", lane);
+                Assert.Contains($"Solicitud #{blocks[0].Id}", lane);
+                Assert.Contains("draggable=\"false\"", lane);
             }
-            else Assert.All(first, row => Assert.Single(Ids(row)));
+            Assert.DoesNotContain("absence-strip", Html());
 
             await renderer.ClickAsync(week, "Siguiente →");
-            var next = Rows();
-            Assert.Equal(grouped ? 1 : 2, next.Length);
-            Assert.Equal(blocks.Skip(6).Take(2).Select(b => b.Id), next.SelectMany(Ids));
-            if (grouped)
-            {
-                Assert.Contains("grid-column:1;", next[0]);
-                Assert.Contains("grid-column:3;", next[0]);
-                Assert.DoesNotContain("grid-column:2;", next[0]);
-            }
+            Assert.Equal(new[] { blocks[6].Id }, Ids(Day(monday.AddDays(7))));
+            Assert.Empty(Ids(Day(monday.AddDays(8))));
+            Assert.Equal(new[] { blocks[7].Id }, Ids(Day(monday.AddDays(9))));
+            Assert.Contains("top:352px;height:352px", Day(monday.AddDays(9)));
+            Assert.Contains("4 h–8 h acumuladas", Day(monday.AddDays(9)));
             Assert.Single(Regex.Matches(Html(), "class=\"return-mark\""));
             await renderer.ClickAsync(week, "Siguiente →");
-            Assert.Equal(new[] { blocks[8].Id }, Ids(Assert.Single(Rows())));
+            Assert.Equal(new[] { blocks[8].Id }, Ids(Html()));
             await renderer.ClickAsync(week, "Siguiente →");
-            Assert.Empty(Rows());
+            Assert.Empty(Ids(Html()));
             await renderer.ClickAsync(week, "← Anterior");
             await renderer.ClickAsync(week, "← Anterior");
             await renderer.ClickByIdAsync(week, $"week-absence-{blocks[7].Id}");
@@ -131,8 +129,8 @@ public sealed class MyWeekAbsenceRowTests
         {
             db.WeekAbsences.AddRange(rejected, earlierDay, approved);
             await db.SaveChangesAsync();
-            absenceNotice = Notice(1, NotificationKind.AbsenceRequested, rejected.Id);
-            returnNotice = Notice(1, NotificationKind.ReturnRequested, olderReturn.Id);
+            absenceNotice = Notice(1, NotificationKind.AbsenceRejected, rejected.Id);
+            returnNotice = Notice(1, NotificationKind.ReturnRejected, olderReturn.Id);
             pendingNotice = Notice(1, NotificationKind.ReturnRequested, pendingReturn.Id);
             foreignNotice = Notice(2, NotificationKind.AbsenceRejected, rejected.Id);
             activityNotice = Notice(1, NotificationKind.ActivityAssigned, 1);

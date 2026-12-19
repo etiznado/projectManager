@@ -23,7 +23,7 @@
 .week-workspace .week-layout > .plan { overflow: auto; }
 .week-timeline {
     --axis-width: 3.15rem;
-    --day-minimum: 7.35rem;
+    --day-minimum: max(7.35rem, var(--absence-minimum));
     --day-columns: repeat(var(--days), minmax(var(--day-minimum), 1fr));
     min-width: calc(var(--axis-width) + var(--days) * var(--day-minimum));
 }
@@ -144,46 +144,34 @@
     background: var(--bg);
     border-bottom: 1px solid var(--panel-border);
 }
-.absence-bar {
+.timeline-day.has-absences {
+    --absence-share: 100%;
+    --absence-track-width: calc(var(--absence-share) / var(--absence-tracks));
+}
+.timeline-day.has-work.has-absences { --absence-share: 50%; }
+.timeline-day.has-work.has-absences .timeline-bar:not(.absence-card) {
+    inset-inline-end: calc(var(--absence-share) + .25rem);
+}
+.timeline-day .absence-card {
     --absence-accent: var(--accent);
-    position: relative;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0 .2rem;
-    min-width: 0;
-    min-height: 1.8rem;
-    overflow: hidden;
-    margin: .2rem .25rem;
-    padding: .15rem .3rem;
-    border: 2px solid var(--absence-accent);
-    border-radius: .35rem;
+    inset-inline-start: calc(100% - var(--absence-share) + var(--absence-track) * var(--absence-track-width) + .125rem);
+    inset-inline-end: auto;
+    width: calc(var(--absence-track-width) - .25rem);
+    padding-inline: .25rem;
+    border-color: var(--absence-accent);
     background: color-mix(in srgb, var(--absence-accent) 36%, var(--panel));
-    color: var(--text);
-    font-size: .8rem;
-    text-align: left;
 }
-.absence-bar.vacation { --absence-accent: #24b5ac; }
-.absence-bar.sick { --absence-accent: #ed806e; }
-.absence-bar.compensatory { --absence-accent: #a180e2; }
-.absence-bar.unpaid { --absence-accent: #d69c29; }
-.absence-bar.pending {
+.absence-card.vacation { --absence-accent: #24b5ac; }
+.absence-card.sick { --absence-accent: #ed806e; }
+.absence-card.compensatory { --absence-accent: #a180e2; }
+.absence-card.unpaid { --absence-accent: #d69c29; }
+.timeline-day .absence-card.pending {
     border-style: dotted;
-    background: color-mix(in srgb, var(--absence-accent) 11%, var(--panel));
+    border-width: 2px;
+    background: color-mix(in srgb, var(--absence-accent) 15%, var(--panel));
 }
-.absence-bar::after {
-    content: "";
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    width: var(--absence-duration);
-    height: 2px;
-    background: var(--absence-accent);
-}
-.absence-bar .absence-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.absence-bar .return-mark { margin-left: auto; font-size: 1.1rem; font-weight: bold; }
-.absence-bar:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
-.absence-bar .absence-details { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.absence-card .absence-state, .absence-card .absence-request { font-size: .72rem; }
+.absence-card .return-mark { font-size: 1rem; font-weight: bold; }
 
 .personal-day { min-width: 0; display: flex; align-items: center; border-left: 1px solid var(--panel-border); }
 .personal-period {
@@ -213,5 +201,5 @@
 
 @media (max-width: 640px) {
     .week-workspace .week-layout > .plan { overflow: auto; }
-    .week-timeline { --day-minimum: 7rem; }
+    .week-timeline { --day-minimum: max(7rem, var(--absence-minimum)); }
 }

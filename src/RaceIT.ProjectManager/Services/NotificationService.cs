@@ -12,8 +12,9 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
 
     public sealed record Item(long Id, string Text, DateTime CreatedAtUtc, bool IsRead);
     public sealed record Page(IReadOnlyList<Item> Items, long? MoreBefore);
-    public sealed record Target(NotificationKind Kind, int ResourceId, int? CommentId, string Text,
-        PersonalCalendarItem? Personal = null, RequestDetails? Request = null);
+    public sealed record Target(NotificationKind Kind, long ResourceId, int? CommentId, string Text,
+        PersonalCalendarItem? Personal = null, RequestDetails? Request = null, LeaveCreditDetails? LeaveCredit = null);
+    public sealed record LeaveCreditDetails(string Type, string Days);
     public sealed record RequestDetails(int PersonId, string Requester, IReadOnlyList<WeekAbsence> Days,
         int BlockId, AbsenceReturn? Return, bool CanDecide, bool CanWithdraw);
 
@@ -21,15 +22,15 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
     {
         var recipient = await RequireRecipientAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        return await db.Notifications.CountAsync(x => x.RecipientId == recipient.Id && x.ReadAtUtc == null, cancellationToken);
+        return await InboxRows(db, recipient.Id).CountAsync(x => x.ReadAtUtc == null, cancellationToken);
     }
 
     public async Task<Page> ListAsync(long? before = null, CancellationToken cancellationToken = default)
     {
         var recipient = await RequireRecipientAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var rows = await db.Notifications.AsNoTracking()
-            .Where(x => x.RecipientId == recipient.Id && (before == null || x.Id < before))
+        var rows = await InboxRows(db, recipient.Id).AsNoTracking()
+            .Where(x => before == null || x.Id < before)
             .OrderByDescending(x => x.Id).Take(PageSize + 1).ToListAsync(cancellationToken);
         var items = new List<Item>();
         foreach (var row in rows.Take(PageSize))
@@ -45,7 +46,7 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
         var recipient = await RequireRecipientAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var now = DateTime.UtcNow;
-        await db.Notifications.Where(x => x.RecipientId == recipient.Id && x.ReadAtUtc == null)
+        await InboxRows(db, recipient.Id).Where(x => x.ReadAtUtc == null)
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.ReadAtUtc, now), cancellationToken);
     }
 
@@ -53,7 +54,7 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
     {
         var recipient = await RequireRecipientAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var owned = db.Notifications.Where(x => x.RecipientId == recipient.Id && x.Id == id);
+        var owned = InboxRows(db, recipient.Id).Where(x => x.Id == id);
         var row = await owned.AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (row is null) return null;
         var target = await ResolveAsync(db, recipient, row, cancellationToken);
@@ -74,10 +75,18 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
     {
         var recipient = await RequireRecipientAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var row = await db.Notifications.AsNoTracking()
-            .SingleOrDefaultAsync(x => x.RecipientId == recipient.Id && x.Id == id, cancellationToken);
+        var row = await InboxRows(db, recipient.Id).AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         return row is null ? null : await ResolveAsync(db, recipient, row, cancellationToken);
     }
+
+    private static IQueryable<Notification> InboxRows(ProjectManagerDbContext db, int recipientId) =>
+        db.Notifications.Where(notice => notice.RecipientId == recipientId &&
+            // A deleted target still has a generic unavailable notice. A known decision removes its action notice.
+            (notice.Kind != NotificationKind.AbsenceRequested ||
+                !db.WeekAbsences.Any(block => block.Id == notice.TargetId && db.WeekAbsences.Any(day =>
+                    day.PersonId == block.PersonId && day.RequestGroupId == block.RequestGroupId && day.Status != AbsenceStatus.Pending))) &&
+            (notice.Kind != NotificationKind.ReturnRequested ||
+                !db.AbsenceReturns.Any(request => request.Id == notice.TargetId && request.Status != AbsenceStatus.Pending)));
 
     private async Task<(int Id, bool IsAdmin)> RequireRecipientAsync()
     {
@@ -91,7 +100,19 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
     private async Task<Target?> ResolveAsync(ProjectManagerDbContext db, (int Id, bool IsAdmin) recipient,
         Notification row, CancellationToken cancellationToken)
     {
-        var id = row.TargetId;
+        if (row.Kind == NotificationKind.LeaveCredit)
+        {
+            var credit = await db.LeaveDayMovements.AsNoTracking().SingleOrDefaultAsync(x => x.Id == row.TargetId &&
+                x.PersonId == recipient.Id && x.Direction == LeaveDayDirection.Credit &&
+                x.WeekAbsenceId == null && x.AbsenceReturnId == null, cancellationToken);
+            if (credit is null) return null;
+            var type = LeaveDayLedger.DisplayType(credit.Type);
+            var amount = LeaveDayLedger.DisplayMovement(credit);
+            var days = $"{amount} {(amount == "1" ? "día" : "días")}";
+            return new(row.Kind, credit.Id, null, $"Días a favor · {days} de {type}", LeaveCredit: new(type, days));
+        }
+        if (row.TargetId is <= 0 or > int.MaxValue) return null;
+        var id = (int)row.TargetId;
         var activities = VisibleActivities(db, recipient.Id, recipient.IsAdmin);
         switch (row.Kind)
         {
@@ -118,18 +139,18 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
                 return new(row.Kind, id, null, $"Actividad personal · {owner.Name}",
                     new(personal.Id, personal.Start, personal.End, own ? personal.Title : "Ocupado", own ? personal.Description : null));
             default:
-                return await ResolveRequestAsync(db, recipient, row, cancellationToken);
+                return await ResolveRequestAsync(db, recipient, row.Kind, id, cancellationToken);
         }
     }
 
     private async Task<Target?> ResolveRequestAsync(ProjectManagerDbContext db, (int Id, bool IsAdmin) recipient,
-        Notification row, CancellationToken cancellationToken)
+        NotificationKind kind, int targetId, CancellationToken cancellationToken)
     {
-        var isReturn = row.Kind is NotificationKind.ReturnRequested or NotificationKind.ReturnApproved or NotificationKind.ReturnRejected;
+        var isReturn = kind is NotificationKind.ReturnRequested or NotificationKind.ReturnApproved or NotificationKind.ReturnRejected;
         var exactReturn = isReturn
-            ? await db.AbsenceReturns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == row.TargetId, cancellationToken) : null;
+            ? await db.AbsenceReturns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == targetId, cancellationToken) : null;
         if (isReturn && exactReturn is null) return null;
-        var blockId = exactReturn?.WeekAbsenceId ?? row.TargetId;
+        var blockId = exactReturn?.WeekAbsenceId ?? targetId;
         var block = await db.WeekAbsences.AsNoTracking().SingleOrDefaultAsync(x => x.Id == blockId, cancellationToken);
         var owner = block is null ? null : await FindWeekOwnerAsync(db, recipient, block.PersonId);
         if (block is null || owner is null) return null;
@@ -140,9 +161,10 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
         var pending = exactReturn is not null
             ? exactReturn.Status == AbsenceStatus.Pending && block.Status == AbsenceStatus.Approved
             : days.Count > 0 && days.All(day => day.Status == AbsenceStatus.Pending);
+        if (!pending && kind is NotificationKind.AbsenceRequested or NotificationKind.ReturnRequested) return null;
         var details = new RequestDetails(owner.Id, owner.Name, days, blockId, exactReturn,
             recipient.IsAdmin && pending, recipient.Id == owner.Id && pending && exactReturn is null);
-        var description = row.Kind switch
+        var description = kind switch
         {
             NotificationKind.AbsenceRequested => "Solicitud de ausencia",
             NotificationKind.AbsenceApproved => "Ausencia aprobada",
@@ -150,9 +172,9 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
             NotificationKind.ReturnRequested => "Solicitud de devolución",
             NotificationKind.ReturnApproved => "Devolución aprobada",
             NotificationKind.ReturnRejected => "Devolución rechazada",
-            _ => throw new InvalidOperationException()
+            _ => null
         };
-        return new(row.Kind, blockId, null, $"{description} · {owner.Name}", Request: details);
+        return description is null ? null : new(kind, blockId, null, $"{description} · {owner.Name}", Request: details);
     }
 
     private async Task<Person?> FindWeekOwnerAsync(ProjectManagerDbContext db, (int Id, bool IsAdmin) recipient, int owner)
@@ -165,7 +187,7 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
     internal static IQueryable<Activity> VisibleActivities(ProjectManagerDbContext db, int personId, bool admin) =>
         db.Activities.AsNoTracking().Where(x => admin || x.PersonId == personId);
 
-    internal static void Add(ProjectManagerDbContext db, int actor, IEnumerable<int> recipients, NotificationKind kind, int target)
+    internal static void Add(ProjectManagerDbContext db, int actor, IEnumerable<int> recipients, NotificationKind kind, long target)
     {
         var now = DateTime.UtcNow;
         foreach (var recipient in recipients.Where(x => x != actor).Distinct())

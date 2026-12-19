@@ -7,6 +7,7 @@
 @inject AccordionSessions Accordions
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject WeeklyPlanService Plan
+@inject WeeklyAbsenceService Absences
 @inject WorkAccess Access
 @inject TemplateService Templates
 @inject UserPreferencesService Preferences
@@ -61,8 +62,6 @@
 
 @if (view is not null && timeline is not null)
 {
-    var absenceRows = view.Absences.GroupBy(a => (a.Type, a.RequestGroupId,
-        BlockId: a.Type is AbsenceType.Vacation or AbsenceType.Compensatory ? (int?)null : a.Id)).ToList();
     @if (personalFeedback is not null) { <p role="status">@personalFeedback</p> }
     @if (view.Layout.FreeHours < 0m) { <p class="planning-warning" role="status">⚠ Exceso de capacidad semanal de @Duration(-view.Layout.FreeHours).</p> }
     <div class="week-layout @(IsReadOnly ? "week-read-only" : "")">
@@ -124,7 +123,7 @@
         }
 
         <section class="panel plan" aria-label="Plan de la semana">
-            <div class="week-timeline" style="--days:@timelineDays.Count;--hour-height:@(Num(TimelinePixelsPerHour))px;--chart-height:@(Num(timeline.ChartHours * TimelinePixelsPerHour))px">
+            <div class="week-timeline" style="--days:@timelineDays.Count;--hour-height:@(Num(TimelinePixelsPerHour))px;--chart-height:@(Num(timelineChartHours * TimelinePixelsPerHour))px;--absence-minimum:@(AbsenceColumnMinimum)rem">
                 <div class="timeline-dates">
                     <span aria-hidden="true"></span>
                     @foreach (var day in timelineDays)
@@ -151,7 +150,10 @@
                     </div>
                     @foreach (var day in timelineDays)
                     {
-                        <div @key="day.Date" class="timeline-day" data-date="@DragDate(day.Date)" data-pixels-per-hour="@Num(TimelinePixelsPerHour)"
+                        var absences = absenceTracks.GetValueOrDefault(day.Date);
+                        <div @key="day.Date" class="timeline-day @(absences is null ? null : "has-absences") @(day.Bars.Count > 0 ? "has-work" : null)"
+                             style="--absence-tracks:@(absences?.Count ?? 1)"
+                             data-date="@DragDate(day.Date)" data-pixels-per-hour="@Num(TimelinePixelsPerHour)"
                              aria-label="@TimelineDayLabel(day)" title="@TimelineDayLabel(day)"
                              @ondrop="e => DropOnTimelineAsync(day.Date, e)">
                             <div class="timeline-capacity" style="top:@(Num(day.Capacity * TimelinePixelsPerHour))px" aria-hidden="true"></div>
@@ -173,6 +175,36 @@
                                     <strong class="bar-title">@block.Title</strong>
                                     <span class="bar-duration">@Duration(bar.Hours)</span>
                                 </button>
+                            }
+                            @if (absences is not null)
+                            {
+                                @foreach (var card in absences.Cards)
+                                {
+                                    var absence = card.Block;
+                                    var kind = WeekAbsenceDialog.TypeName(absence.Type);
+                                    var trigger = $"week-absence-{absence.Id}";
+                                    var requestNumber = visibleRequestNumbers.GetValueOrDefault(absence.RequestGroupId);
+                                    var label = AbsenceLabel(absence, requestNumber);
+                                    var contextVersion = weekContextVersion;
+                                    var shortBar = absence.RemainingHours * TimelinePixelsPerHour < 38m;
+                                    <button @key="trigger" id="@trigger" type="button"
+                                            class="timeline-bar absence-card @absence.Type.ToString().ToLowerInvariant() @(absence.Status == AbsenceStatus.Pending ? "pending" : null) @(shortBar ? "short-bar" : null)"
+                                            aria-label="@label" title="@label" draggable="@CanDrag" disabled="@ContextBusy"
+                                            style="top:@(Num(AbsenceStart(absence) * TimelinePixelsPerHour))px;height:@(Num(absence.RemainingHours * TimelinePixelsPerHour))px;--absence-track:@card.Track"
+                                            data-request-group="@absence.RequestGroupId" data-week-drag="@AbsenceDragKey(absence.Id, absence.Date)"
+                                            data-week-same-day="@DragDate(absence.Date)"
+                                            @ondragstart="() => BeginAbsenceDrag(absence, contextVersion)" @ondragend="EndDrag"
+                                            @onclick="() => OpenCalendarAbsenceAsync(absence, trigger, contextVersion)">
+                                        <strong class="bar-title">@kind</strong>
+                                        <span class="bar-duration">@Duration(absence.RemainingHours)</span>
+                                        @if (!shortBar)
+                                        {
+                                            <span class="absence-state">@WeekAbsenceDialog.StatusName(absence.Status)</span>
+                                            @if (requestNumber > 0) { <span class="absence-request">Solicitud #@requestNumber</span> }
+                                        }
+                                        @if (absence.PendingReturn is not null) { <span class="return-mark" aria-hidden="true">↶</span> }
+                                    </button>
+                                }
                             }
                         </div>
                     }
@@ -200,35 +232,6 @@
                                     @onclick="() => SelectCalendarBlockAsync(bar, contextVersion)">
                                 <strong>@block.Title</strong> · @Duration(bar.Hours)
                             </button>
-                        }
-                    </section>
-                }
-                @if (absenceRows.Count > 0)
-                {
-                    <section class="timeline-strip absence-strip" aria-label="Ausencias">
-                        <h2>Ausencias</h2>
-                        @foreach (var row in absenceRows)
-                        {
-                            var kind = WeekAbsenceDialog.TypeName(row.Key.Type);
-                            <div class="absence-row timeline-lanes" @key="row.Key">
-                                @foreach (var absence in row)
-                                {
-                                    var dayIndex = timelineDays.FindIndex(d => d.Date == absence.Date);
-                                    var dayHours = timelineDays[dayIndex].WorkingHours;
-                                    var dayFraction = dayHours > 0m ? Math.Min(1m, absence.RemainingHours / dayHours) : 1m;
-                                    var trigger = $"week-absence-{absence.Id}";
-                                    var details = $"{Format(absence.RemainingHours)} · {WeekAbsenceDialog.StatusName(absence.Status)}";
-                                    var label = $"{kind} · {absence.Date.ToString("dddd d MMMM", SpanishCulture)} · {details}" +
-                                        (absence.PendingReturn is null ? "" : " · Devolución pendiente");
-                                    <button @key="absence.Id" id="@trigger" type="button" class="absence-bar @absence.Type.ToString().ToLowerInvariant() @(absence.Status == AbsenceStatus.Pending ? "pending" : null)"
-                                            style="grid-column:@(dayIndex + 1);--absence-duration:@Pct(dayFraction, 1)%" title="@label" aria-label="@label" disabled="@ContextBusy"
-                                            @onclick="() => OpenAbsenceAsync(absence, trigger)">
-                                        <span aria-hidden="true">@AbsenceIcon(absence.Type)</span><span class="absence-name">@kind</span>
-                                        @if (absence.PendingReturn is not null) { <span class="return-mark" aria-label="Devolución pendiente">↶</span> }
-                                        <span class="absence-details">@details</span>
-                                    </button>
-                                }
-                            </div>
                         }
                     </section>
                 }
@@ -481,10 +484,15 @@ else if (!IsReadOnly && detail is not null)
     private AccordionPreferences accordion = new();
     private WeekTimeline? timeline;
     private List<WeekTimelineDay> timelineDays = [];
+    private Dictionary<DateOnly, AbsenceTracks> absenceTracks = [];
+    private Dictionary<Guid, int> visibleRequestNumbers = [];
     private readonly Dictionary<int, BlockVm> blocksById = [];
     private List<BlockVm> blocks = [];
     private bool removingDetailBlock;
-    private decimal TimelinePixelsPerHour => Math.Min(88m, 4400m / (timeline?.ChartHours ?? 1m));
+    private decimal timelineChartHours = 1m;
+    private decimal TimelinePixelsPerHour => Math.Min(88m, 4400m / timelineChartHours);
+    private int AbsenceColumnMinimum => timelineDays.Select(day =>
+        (absenceTracks.GetValueOrDefault(day.Date)?.Count ?? 0) * (day.Bars.Count > 0 ? 8 : 4)).DefaultIfEmpty().Max();
     private string CanDrag => CanEditWeek && !ContextBusy ? "true" : "false";
     private bool PlanActionsBusy => ContextBusy || statusActions?.IsBusy == true;
     private DateOnly? selectedBlockDate;
@@ -526,10 +534,8 @@ else if (!IsReadOnly && detail is not null)
     private Task OpenAbsenceRequestAsync() => CanEditWeek ? OpenAbsenceAsync(null, "week-request-absence") : Task.CompletedTask;
     private Task OpenAbsenceAsync(WeekAbsence? entry, string trigger) =>
         !ContextBusy && absenceDialog is not null ? absenceDialog.OpenAsync(entry, trigger) : Task.CompletedTask;
-    private static string AbsenceIcon(AbsenceType kind) => kind switch
-    {
-        AbsenceType.Sick => "🌡", AbsenceType.Vacation => "☀", AbsenceType.Compensatory => "◷", AbsenceType.Unpaid => "🗓", _ => ""
-    };
+    private Task OpenCalendarAbsenceAsync(WeekAbsence entry, string trigger, long contextVersion) =>
+        contextVersion == weekContextVersion ? OpenAbsenceAsync(entry, trigger) : Task.CompletedTask;
     private UserPreferencesService.WeekPreference? weekPreference;
     private WeeklyPlanService.PlannedBlockDetail? readOnlyDetail;
     private int? ownPersonId, selectedPersonId;
@@ -577,7 +583,12 @@ else if (!IsReadOnly && detail is not null)
         public string SourceKey => Bar is { } bar ? BarDragKey(bar) : PoolDragKey(ActivityId);
     }
     private sealed record WeekDropPreview(int? Minutes);
+    private sealed record AbsenceDrag(long ContextVersion, WeeklyAbsenceService.PositionSnapshot Observed)
+    {
+        public string SourceKey => AbsenceDragKey(Observed.Id, Observed.Date);
+    }
     private WeekDrag? dragged;
+    private AbsenceDrag? draggedAbsence;
     private bool poolDropActive;
     private long dropTargetVersion;
     private ElementReference poolDropElement;
@@ -593,6 +604,7 @@ else if (!IsReadOnly && detail is not null)
     private static string PoolDragKey(int activityId) => FormattableString.Invariant($"pool:{activityId}");
     private static string BarDragKey(WeekTimelineBar bar) =>
         FormattableString.Invariant($"bar:{bar.BlockId}:{(bar.Date is { } date ? DragDate(date) : "")}");
+    private static string AbsenceDragKey(int id, DateOnly date) => FormattableString.Invariant($"absence:{id}:{DragDate(date)}");
 
     private void BeginPoolDrag(ActivityService.ActivityRow row)
     {
@@ -608,6 +620,14 @@ else if (!IsReadOnly && detail is not null)
         if (!CanEditWeek || ContextBusy) return;
         EndDrag();
         dragged = new(bar.ActivityId, weekStart, weekContextVersion, bar, CaptureActivityBlocks(bar.ActivityId));
+    }
+
+    private void BeginAbsenceDrag(WeekAbsence block, long contextVersion)
+    {
+        if (!CanEditWeek || ContextBusy || contextVersion != weekContextVersion) return;
+        EndDrag();
+        draggedAbsence = new(contextVersion,
+            new(block.Id, block.Date, block.Status, block.RemainingHours, block.ScheduledStartMinutes));
     }
 
     public async ValueTask DisposeAsync()
@@ -629,6 +649,7 @@ else if (!IsReadOnly && detail is not null)
     private void EndDrag()
     {
         dragged = null;
+        draggedAbsence = null;
         poolDropActive = false;
         dropTargetVersion++;
     }
@@ -687,19 +708,26 @@ else if (!IsReadOnly && detail is not null)
     private async Task DropOnTimelineAsync(DateOnly date, DragEventArgs? release = null)
     {
         var payload = dragged;
+        var absence = draggedAbsence;
         EndDrag();
-        if (!CanEditWeek || ContextBusy || payload is null || payload.SourceWeek != weekStart ||
-            payload.ContextVersion != weekContextVersion) return;
-        savingDrop = true;
-        error = null;
-        try
+        if (!CanEditWeek || ContextBusy) return;
+        if (absence is not null)
+        {
+            if (date != absence.Observed.Date || absence.ContextVersion != weekContextVersion || release is null) return;
+            await SaveTimelineDropAsync(async () =>
+            {
+                var preview = await ReadDropPreviewAsync(absence.SourceKey, absence.ContextVersion, date, release);
+                if (preview.Minutes is not int minutes) throw new ArgumentException("Ya no está disponible la posición seleccionada.");
+                await Absences.MoveInDayAsync(absence.Observed, date, minutes);
+            });
+            return;
+        }
+        if (payload is null || payload.SourceWeek != weekStart || payload.ContextVersion != weekContextVersion) return;
+        await SaveTimelineDropAsync(async () =>
         {
             if (release is not null)
             {
-                var preview = dropModule is null ? null : await dropModule.InvokeAsync<WeekDropPreview?>("consumeWeekDrop",
-                    dragWorkspace, payload.SourceKey, DragDate(date), DragVersion, release.ClientX, release.ClientY);
-                if (preview is null || payload.ContextVersion != weekContextVersion)
-                    throw new ArgumentException("Ya no está disponible la posición seleccionada.");
+                var preview = await ReadDropPreviewAsync(payload.SourceKey, payload.ContextVersion, date, release);
                 if (preview.Minutes is int minute)
                 {
                     if (payload.Bar is { } placed)
@@ -716,7 +744,23 @@ else if (!IsReadOnly && detail is not null)
                 await Plan.MoveTimelineBarAsync(payload.SourceWeek, bar, new(date));
             else
                 await Plan.AddFromPoolOnDayAsync(payload.ActivityId, payload.SourceWeek, payload.PreparationRevision, new(date));
-        }
+        });
+    }
+
+    private async Task<WeekDropPreview> ReadDropPreviewAsync(string source, long contextVersion, DateOnly date, DragEventArgs release)
+    {
+        var preview = dropModule is null ? null : await dropModule.InvokeAsync<WeekDropPreview?>("consumeWeekDrop",
+            dragWorkspace, source, DragDate(date), DragVersion, release.ClientX, release.ClientY);
+        if (preview is null || contextVersion != weekContextVersion)
+            throw new ArgumentException("Ya no está disponible la posición seleccionada.");
+        return preview;
+    }
+
+    private async Task SaveTimelineDropAsync(Func<Task> save)
+    {
+        savingDrop = true;
+        error = null;
+        try { await save(); }
         catch (Exception ex) { error = ex.Message; }
         finally
         {
@@ -727,7 +771,7 @@ else if (!IsReadOnly && detail is not null)
 
     private IEnumerable<decimal> HourMarks()
     {
-        var maximum = timeline!.ChartHours;
+        var maximum = timelineChartHours;
         var step = Math.Max(1m, decimal.Ceiling(maximum / 16m));
         for (var hour = 0m; hour < maximum; hour += step) yield return hour;
         yield return maximum;
@@ -737,6 +781,37 @@ else if (!IsReadOnly && detail is not null)
     private static string TimelineDayLabel(WeekTimelineDay day) => $"{TimelineDate(day.Date)} · {Duration(day.PlannedHours)} planeadas";
     private static string TimelineLabel(WeekTimelineBar bar, BlockVm block) =>
         $"{block.Title} · {TimelineDate(bar.Date)} · {Duration(bar.Hours)} planeadas";
+    private static decimal AbsenceStart(WeekAbsence absence) => (absence.ScheduledStartMinutes ?? 0) / 60m;
+    private static string AbsenceLabel(WeekAbsence absence, int requestNumber)
+    {
+        var start = AbsenceStart(absence);
+        return $"{WeekAbsenceDialog.TypeName(absence.Type)} · {TimelineDate(absence.Date)} · {Duration(absence.RemainingHours)} · " +
+            $"{WeekAbsenceDialog.StatusName(absence.Status)} · {Duration(start)}–{Duration(start + absence.RemainingHours)} acumuladas" +
+            (requestNumber > 0 ? $" · Solicitud #{requestNumber}" : "") +
+            (absence.PendingReturn is null ? "" : " · Devolución pendiente");
+    }
+
+    private sealed record AbsenceCard(WeekAbsence Block, int Track);
+    private sealed record AbsenceTracks(IReadOnlyList<AbsenceCard> Cards, int Count);
+
+    private static AbsenceTracks PlaceAbsences(IEnumerable<WeekAbsence> day)
+    {
+        var ends = new List<decimal>();
+        var cards = new List<AbsenceCard>();
+        foreach (var block in day.OrderBy(AbsenceStart).ThenBy(block => block.RequestGroupId).ThenBy(block => block.Id))
+        {
+            var start = AbsenceStart(block);
+            var track = ends.FindIndex(end => end <= start);
+            if (track < 0)
+            {
+                track = ends.Count;
+                ends.Add(start + block.RemainingHours);
+            }
+            else ends[track] = start + block.RemainingHours;
+            cards.Add(new(block, track));
+        }
+        return new(cards, ends.Count);
+    }
     private decimal WeeklyTotal(int activityId) => blocks.Where(block => block.ActivityId == activityId).Sum(block => block.Hours);
     private static decimal BarProgress(WeekTimelineBar bar, BlockVm block) =>
         Math.Clamp((block.Progress * block.Hours - bar.FromBlockHours) / bar.Hours, 0m, 1m);
@@ -857,6 +932,12 @@ else if (!IsReadOnly && detail is not null)
             preparations = view.Preparations.ToDictionary(p => p.ActivityId);
             var layout = view.Layout;
             timeline = WeekTimeline.Build(layout);
+            var visibleAbsences = loaded.Absences.Where(absence => absence.RemainingHours > 0m).ToArray();
+            absenceTracks = visibleAbsences.GroupBy(absence => absence.Date).ToDictionary(day => day.Key, PlaceAbsences);
+            visibleRequestNumbers = visibleAbsences.GroupBy(absence => absence.RequestGroupId)
+                .Where(group => group.Count() > 1).ToDictionary(group => group.Key, group => group.Min(block => block.Id));
+            var absenceExtent = visibleAbsences.Select(absence => AbsenceStart(absence) + absence.RemainingHours).DefaultIfEmpty().Max();
+            timelineChartHours = Math.Max(timeline.ChartHours, decimal.Ceiling(absenceExtent));
             var dates = layout.VisibleDays.Select(day => day.Date).ToHashSet();
             timelineDays = timeline.Days.Where(day => dates.Count == 0 || dates.Contains(day.Date)).ToList();
             blocks = layout.Blocks.Select(b => new BlockVm

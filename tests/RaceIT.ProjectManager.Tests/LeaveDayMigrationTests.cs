@@ -11,6 +11,35 @@ namespace RaceIT.ProjectManager.Tests;
 public sealed class LeaveDayMigrationTests
 {
     [Fact]
+    public void Credit_references_widen_and_absence_positions_are_nullable_with_safe_rollback()
+    {
+        using var db = new ProjectManagerDbContext(new DbContextOptionsBuilder<ProjectManagerDbContext>()
+            .UseSqlServer("Server=unused.invalid;Database=Feat049OfflineOnly;Integrated Security=True;Encrypt=True")
+            .AddInterceptors(new RejectConnection()).Options);
+        const string provider = "Microsoft.EntityFrameworkCore.SqlServer";
+        var migrations = db.GetService<IMigrationsAssembly>();
+        var credit = migrations.CreateMigration(migrations.Migrations["20261219201427_LeaveCreditNotifications"], provider);
+        var target = Assert.IsType<AlterColumnOperation>(Assert.Single(credit.UpOperations));
+        Assert.Equal(("Notifications", "TargetId", "bigint"), (target.Table, target.Name, target.ColumnType));
+        Assert.Equal("int", target.OldColumn.ColumnType);
+        Assert.Contains("[Kind] = 10 OR [TargetId] NOT BETWEEN", Assert.IsType<SqlOperation>(credit.DownOperations[0]).Sql);
+
+        var position = migrations.CreateMigration(migrations.Migrations["20261219201744_WeeklyAbsenceStartMinutes"], provider);
+        Assert.Collection(position.UpOperations,
+            operation =>
+            {
+                var column = Assert.IsType<AddColumnOperation>(operation);
+                Assert.Equal(("WeekAbsences", "ScheduledStartMinutes"), (column.Table, column.Name));
+                Assert.True(column.IsNullable);
+                Assert.Null(column.DefaultValue);
+            },
+            operation => Assert.Contains("[ScheduledStartMinutes] % 15 = 0",
+                Assert.IsType<AddCheckConstraintOperation>(operation).Sql));
+        Assert.Contains("[ScheduledStartMinutes] IS NOT NULL", Assert.IsType<SqlOperation>(position.DownOperations[0]).Sql);
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
     public void Group_migration_assigns_independent_keys_and_preserves_day_blocks_and_links()
     {
         using var db = new ProjectManagerDbContext(new DbContextOptionsBuilder<ProjectManagerDbContext>()

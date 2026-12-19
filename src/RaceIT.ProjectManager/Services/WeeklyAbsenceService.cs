@@ -12,6 +12,27 @@ public sealed class WeeklyAbsenceService(IDbContextFactory<ProjectManagerDbConte
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
     public static DateOnly ColoradoToday => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone));
 
+    public sealed record PositionSnapshot(int Id, DateOnly Date, AbsenceStatus Status, decimal RemainingHours,
+        int? ScheduledStartMinutes);
+
+    public Task MoveInDayAsync(PositionSnapshot observed, DateOnly destination, int startMinutes)
+    {
+        if (destination != observed.Date) throw new ArgumentException("La ausencia solo puede moverse dentro de su fecha.");
+        if (startMinutes < 0 || startMinutes % 15 != 0)
+            throw new ArgumentException("Selecciona una posición en intervalos de 15 minutos.");
+        return ChangeAsync(observed.Id, false, (db, block, actor) =>
+        {
+            if (block.Date != destination || block.Status is not (AbsenceStatus.Pending or AbsenceStatus.Approved) ||
+                block.Status != observed.Status || block.RemainingHours <= 0 || block.RemainingHours != observed.RemainingHours)
+                throw new ArgumentException("La ausencia cambió. Revisa la semana antes de moverla.");
+            if ((block.ScheduledStartMinutes ?? 0) == startMinutes) return Task.CompletedTask;
+            if (block.ScheduledStartMinutes != observed.ScheduledStartMinutes)
+                throw new ArgumentException("La posición de la ausencia cambió. Revisa la semana antes de moverla.");
+            block.ScheduledStartMinutes = startMinutes;
+            return Task.CompletedTask;
+        });
+    }
+
     public Task RequestAsync(DateOnly date, AbsenceType type, decimal hours) =>
         RequestAsync(type, new Dictionary<DateOnly, decimal> { [date] = hours });
 

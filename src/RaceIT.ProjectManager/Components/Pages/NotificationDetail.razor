@@ -16,7 +16,7 @@ else if (target is null)
 else
 {
     <button type="button" class="secondary" @onclick="() => open = true">@target.Text</button>
-    <WorkDialog Open="open" Title="@(detail?.Activity.Title ?? target.Personal?.Title)" TriggerId="notification-bell"
+    <WorkDialog Open="open" Title="@(detail?.Activity.Title ?? target.Personal?.Title ?? "Días a favor")" TriggerId="notification-bell"
                 ActivityLayout="@(detail is not null)" OnCancel="() => open = false">
         @if (detail is { } work)
         {
@@ -58,6 +58,14 @@ else
                 }
             </dl>
         }
+        else if (target.LeaveCredit is { } credit)
+        {
+            <dl>
+                <dt>Tipo</dt><dd>@credit.Type</dd>
+                <dt>Abono</dt><dd>@credit.Days</dd>
+            </dl>
+            <a href="/mis-dias-libres">Mis días libres</a>
+        }
     </WorkDialog>
 }
 
@@ -82,9 +90,9 @@ else
         {
             var result = await Notifications.FindTargetAsync(current);
             var activity = result is { Kind: NotificationKind.ActivityAssigned or NotificationKind.ActivityComment }
-                ? await Work.GetDetailAsync(result.ResourceId) : null;
+                ? await Work.GetDetailAsync(checked((int)result.ResourceId)) : null;
             if (loadedId != current) return;
-            target = activity is not null || result?.Personal is not null ? result : null;
+            target = activity is not null || result?.Personal is not null || result?.LeaveCredit is not null ? result : null;
             detail = activity;
             open = target is not null;
         }

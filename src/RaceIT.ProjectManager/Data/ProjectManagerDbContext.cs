@@ -105,6 +105,8 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             absence.HasIndex(x => new { x.PersonId, x.Date }).HasFilter("[Status] IN (0, 1)");
             absence.Property(x => x.Status).IsConcurrencyToken();
             absence.Property(x => x.RemainingHours).IsConcurrencyToken();
+            absence.ToTable(table => table.HasCheckConstraint("CK_WeekAbsence_ScheduledStartMinutes",
+                "[ScheduledStartMinutes] IS NULL OR ([ScheduledStartMinutes] >= 0 AND [ScheduledStartMinutes] % 15 = 0)"));
         });
         model.Entity<PersonalActivity>(activity =>
         {

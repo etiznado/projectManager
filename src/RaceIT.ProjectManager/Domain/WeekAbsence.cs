@@ -14,6 +14,7 @@ public sealed class WeekAbsence
     public DateOnly Date { get; init; }
     public decimal Hours { get; init; }
     public decimal RemainingHours { get; set; }
+    public int? ScheduledStartMinutes { get; set; }
     public long? DayDivisorHundredths { get; set; }
     public AbsenceStatus Status { get; set; }
     public DateTime RequestedAtUtc { get; init; }

@@ -3,7 +3,7 @@ import test from "node:test";
 import { attachWeekDrag, cancelWeekDrag, consumeWeekDrop, detachWeekDrag }
     from "../src/RaceIT.ProjectManager/wwwroot/weekDrop.js";
 
-function createGesture({ prepared = false, sourceHeight = 192 } = {}) {
+function createGesture({ prepared = false, sourceHeight = 192, sameDay = false } = {}) {
     const handlers = new Map();
     const chart = { getBoundingClientRect: () => ({ top: 100, left: 20 }) };
     const guide = { parentElement: chart, hidden: true, style: {} };
@@ -19,6 +19,7 @@ function createGesture({ prepared = false, sourceHeight = 192 } = {}) {
     const source = createElement({ weekDrag: "source:1", weekPrepared: String(prepared) }, { top: 20, height: sourceHeight });
     const tuesday = createElement({ date: "2026-12-15", pixelsPerHour: "96" }, { top: 100, bottom: 1000, left: 20, right: 120, width: 100 });
     const thursday = createElement({ date: "2026-12-17", pixelsPerHour: "96" }, { top: 100, bottom: 1000, left: 120, right: 220, width: 100 });
+    if (sameDay) source.dataset.weekSameDay = tuesday.dataset.date;
     const workspace = {
         dataset: { weekVersion: "1" }, isConnected: true,
         contains: element => [source, tuesday, thursday].includes(element),
@@ -38,6 +39,24 @@ function createGesture({ prepared = false, sourceHeight = 192 } = {}) {
     dispatch("dragstart", source, { clientY: pointerY + 10 });
     return { workspace, guide, tuesday, thursday, source, dispatch, grabOffset: sourceHeight / 2 };
 }
+
+test("an absence can move to a later quarter within its day, never to another column", () => {
+    const { workspace, guide, tuesday, thursday, dispatch, grabOffset } = createGesture({ sameDay: true, sourceHeight: 384 });
+    const y = 100 + grabOffset + 384;
+    assert.equal(dispatch("dragover", tuesday, { clientX: 60, clientY: y }).prevented, true);
+    assert.equal(guide.style.top, "384px");
+    assert.equal(dispatch("dragover", thursday, { clientX: 150, clientY: y }).prevented, false);
+    assert.equal(guide.hidden, true);
+    dispatch("drop", thursday, { clientX: 150, clientY: y });
+    assert.equal(consumeWeekDrop(workspace, "source:1", thursday.dataset.date, "1", 150, y), null);
+    detachWeekDrag(workspace);
+
+    const vertical = createGesture({ sameDay: true, sourceHeight: 384 });
+    vertical.dispatch("dragover", vertical.tuesday, { clientX: 60, clientY: y });
+    vertical.dispatch("drop", vertical.tuesday, { clientX: 60, clientY: y });
+    assert.deepEqual(consumeWeekDrop(vertical.workspace, "source:1", vertical.tuesday.dataset.date, "1", 60, y), { minutes: 240 });
+    detachWeekDrag(vertical.workspace);
+});
 
 test("the same top-edge preview and stored quarter use either the pool card or planned bar offset", () => {
     for (const sourceHeight of [40, 192]) {

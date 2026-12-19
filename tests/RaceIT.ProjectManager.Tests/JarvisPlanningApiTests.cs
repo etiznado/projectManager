@@ -1173,6 +1173,10 @@ public sealed class JarvisPlanningApiTests
         Assert.Equal(2, (await db.People.SingleAsync(person => person.Id == 1)).DefaultWeekPersonId);
         Assert.Equal(37.5m, (await db.People.SingleAsync(person => person.Id == 2)).WeeklyCapacityHours);
         Assert.Equal(3, await db.LeaveDayMovements.CountAsync());
+        var credits = await db.Notifications.Where(notice => notice.Kind == NotificationKind.LeaveCredit).OrderBy(notice => notice.Id).ToListAsync();
+        Assert.All(credits, credit => Assert.Equal(2, credit.RecipientId));
+        Assert.Equal(await db.LeaveDayMovements.Where(movement => movement.Direction == LeaveDayDirection.Credit)
+            .OrderBy(movement => movement.Id).Select(movement => movement.Id).ToListAsync(), credits.Select(credit => credit.TargetId));
         Assert.Equal("Plantilla actualizada", (await db.Templates.SingleAsync(item => item.Id == template.Id)).Name);
 
         (await db.People.SingleAsync(person => person.Id == 1)).Role = PersonRole.User;

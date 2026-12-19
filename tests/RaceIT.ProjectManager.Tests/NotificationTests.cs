@@ -151,7 +151,7 @@ public sealed class NotificationTests
         var ownInbox = fixture.Inbox(Ana);
         await requester.RequestAsync(Monday, AbsenceType.Unpaid, 2);
         var absenceNotice = Assert.Single((await adminInbox.ListAsync()).Items);
-        var blockId = (await adminInbox.FindTargetAsync(absenceNotice.Id))!.ResourceId;
+        var blockId = (await adminInbox.FindTargetAsync(absenceNotice.Id))!.Request!.BlockId;
         await administrator.DecideAsync(blockId, approve: true);
         var approved = await ownInbox.FindTargetAsync(Assert.Single((await ownInbox.ListAsync()).Items).Id);
         Assert.Equal(AbsenceStatus.Approved, Assert.Single(approved!.Request!.Days).Status);
@@ -176,6 +176,153 @@ public sealed class NotificationTests
     }
 
     [Fact]
+    public async Task Resolved_action_rows_are_filtered_before_paging_and_deleted_targets_remain_generic()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var requester = new WeeklyAbsenceService(fixture, fixture.Access(Ana));
+        await requester.RequestAsync(Monday, AbsenceType.Unpaid, 2);
+        var inbox = fixture.Inbox(Admin);
+        var pending = Assert.Single((await inbox.ListAsync()).Items);
+        var pendingBlockId = (await inbox.FindTargetAsync(pending.Id))!.Request!.BlockId;
+        await using (var db = fixture.CreateDbContext())
+        {
+            var resolved = new WeekAbsence { PersonId = Ana, Date = Monday.AddDays(1), Type = AbsenceType.Unpaid,
+                Hours = 1, RemainingHours = 1, Status = AbsenceStatus.Rejected };
+            db.WeekAbsences.Add(resolved);
+            await db.SaveChangesAsync();
+            db.Notifications.AddRange(Enumerable.Range(0, 21).Select(_ => new Notification
+            {
+                RecipientId = Admin, Kind = NotificationKind.AbsenceRequested, TargetId = resolved.Id, CreatedAtUtc = DateTime.UtcNow
+            }));
+            await db.SaveChangesAsync();
+        }
+        var page = await inbox.ListAsync();
+        Assert.Null(page.MoreBefore);
+        Assert.Equal(pending.Id, Assert.Single(page.Items).Id);
+        Assert.Equal(1, await inbox.CountAsync());
+
+        await using (var db = fixture.CreateDbContext())
+            await db.WeekAbsences.Where(block => block.Id == pendingBlockId).ExecuteDeleteAsync();
+        Assert.Equal(NotificationService.Unavailable, Assert.Single((await inbox.ListAsync()).Items).Text);
+        Assert.Null(await inbox.OpenAsync(pending.Id));
+        Assert.Equal(0, await inbox.CountAsync());
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task Decision_removes_both_administrator_action_notices_and_preserves_the_requester_outcome(bool isReturn, bool approve)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var requester = new WeeklyAbsenceService(fixture, fixture.Access(Ana));
+        var approved = new WeekAbsence
+        {
+            PersonId = Ana, Type = AbsenceType.Unpaid, Date = Monday, Hours = 2, RemainingHours = 2, Status = AbsenceStatus.Approved
+        };
+        await using (var db = fixture.CreateDbContext())
+        {
+            (await db.People.SingleAsync(person => person.Id == Bruno)).Role = PersonRole.Admin;
+            if (isReturn) db.WeekAbsences.Add(approved);
+            await db.SaveChangesAsync();
+        }
+        if (isReturn) await requester.RequestReturnAsync(approved.Id, 1);
+        else await requester.RequestAsync(Monday, AbsenceType.Unpaid, 2);
+        var first = fixture.Inbox(Admin);
+        var second = fixture.Inbox(Bruno);
+        var firstNotice = Assert.Single((await first.ListAsync()).Items);
+        var secondNotice = Assert.Single((await second.ListAsync()).Items);
+        var url = $"/mi-semana?aviso={firstNotice.Id}";
+        Assert.Equal(url, await first.OpenAsync(firstNotice.Id));
+        Assert.Equal(url, await first.OpenAsync(firstNotice.Id));
+        Assert.True(Assert.Single((await first.ListAsync()).Items).IsRead);
+        Assert.Equal(0, await first.CountAsync());
+        Assert.Equal(1, await second.CountAsync());
+        var target = (await first.FindTargetAsync(firstNotice.Id))!.Request!;
+        Assert.True(target.CanDecide);
+        Assert.Equal(AbsenceStatus.Pending, target.Return?.Status ?? Assert.Single(target.Days).Status);
+
+        var administrator = new WeeklyAbsenceService(fixture, fixture.Access(Bruno));
+        if (isReturn) await administrator.DecideReturnAsync(target.BlockId, target.Return!.Id, approve);
+        else await administrator.DecideAsync(target.BlockId, approve);
+        Assert.Empty((await first.ListAsync()).Items);
+        Assert.Empty((await second.ListAsync()).Items);
+        Assert.Equal(0, await first.CountAsync());
+        Assert.Equal(0, await second.CountAsync());
+        Assert.Null(await first.OpenAsync(firstNotice.Id));
+        Assert.Null(await second.FindTargetAsync(secondNotice.Id));
+
+        var recipient = fixture.Inbox(Ana);
+        var outcome = Assert.Single((await recipient.ListAsync()).Items);
+        Assert.NotNull(await recipient.OpenAsync(outcome.Id));
+        var result = (await recipient.FindTargetAsync(outcome.Id))!.Request!;
+        Assert.False(result.CanDecide);
+        Assert.Equal(approve ? AbsenceStatus.Approved : AbsenceStatus.Rejected,
+            result.Return?.Status ?? Assert.Single(result.Days).Status);
+
+        if (isReturn && !approve)
+        {
+            await requester.RequestReturnAsync(target.BlockId, 1);
+            var next = Assert.Single((await first.ListAsync()).Items);
+            Assert.NotEqual(firstNotice.Id, next.Id);
+            Assert.NotEqual(target.Return!.Id, (await first.FindTargetAsync(next.Id))!.Request!.Return!.Id);
+            Assert.Null(await first.FindTargetAsync(firstNotice.Id));
+        }
+    }
+
+    [Fact]
+    public async Task Leave_credit_notifies_only_its_owner_and_supports_long_movement_ids()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var administrator = new LeaveDayService(fixture, fixture.Access(Admin));
+        await using (var db = fixture.CreateDbContext())
+        {
+            db.LeaveDayMovements.Add(new LeaveDayMovement { Id = int.MaxValue, PersonId = Ana,
+                Type = LeaveDayType.Vacation, Direction = LeaveDayDirection.Credit, Days = 2 });
+            await db.SaveChangesAsync();
+        }
+        await Assert.ThrowsAsync<ArgumentException>(() => administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Credit, 0));
+        await administrator.RecordMovementAsync(Admin, LeaveDayType.Vacation, LeaveDayDirection.Credit, 5);
+        await administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Used, 1);
+        await administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Credit, 5);
+
+        var owner = fixture.Inbox(Ana);
+        var notice = Assert.Single((await owner.ListAsync()).Items);
+        Assert.False(notice.IsRead);
+        Assert.Equal("Días a favor · 5 días de Vacaciones", notice.Text);
+        Assert.Empty((await fixture.Inbox(Admin).ListAsync()).Items);
+        Assert.Null(await fixture.Inbox(Admin).OpenAsync(notice.Id));
+        Assert.Equal($"/avisos/{notice.Id}", await owner.OpenAsync(notice.Id));
+        var target = (await owner.FindTargetAsync(notice.Id))!;
+        var ledger = await new LeaveDayService(fixture, fixture.Access(Ana)).ReadOwnAsync();
+        Assert.Equal(6m, ledger.Balances[LeaveDayType.Vacation]);
+        Assert.True(target.ResourceId > int.MaxValue);
+        Assert.Contains(ledger.Movements, movement => movement.Id == target.ResourceId && movement.Days == 5);
+        Assert.Equal(new NotificationService.LeaveCreditDetails("Vacaciones", "5 días"), target.LeaveCredit);
+        Assert.True(Assert.Single((await owner.ListAsync()).Items).IsRead);
+    }
+
+    [Fact]
+    public async Task Failure_to_store_a_credit_notice_rolls_back_the_manual_credit_or_race()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = fixture.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TRIGGER BlockCreditNotices BEFORE INSERT ON Notifications
+                BEGIN SELECT RAISE(ABORT, 'synthetic notification failure'); END
+                """);
+        }
+        var administrator = new LeaveDayService(fixture, fixture.Access(Admin));
+        await Assert.ThrowsAsync<DbUpdateException>(() => administrator.RecordMovementAsync(Ana, LeaveDayType.Sick, LeaveDayDirection.Credit, 5));
+        await Assert.ThrowsAsync<DbUpdateException>(() => administrator.RecordWeekendRaceAsync(Ana, "Carrera sintética", Monday.AddDays(5)));
+        var ledger = await new LeaveDayService(fixture, fixture.Access(Ana)).ReadOwnAsync();
+        Assert.Empty(ledger.Movements);
+        Assert.Equal(0, await fixture.Inbox(Ana).CountAsync());
+    }
+
+    [Fact]
     public async Task Personal_activity_notices_keep_private_title_and_description_hidden_and_survive_deletion()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -189,7 +336,7 @@ public sealed class NotificationTests
         Assert.Null(target.Personal.Description);
         Assert.Null(target.Request);
         Assert.Equal(0, await fixture.Inbox(Ana).CountAsync());
-        await owner.RemoveAsync(target.ResourceId);
+        await owner.RemoveAsync(target.Personal.Id);
         Assert.Equal(NotificationService.Unavailable, Assert.Single((await admin.ListAsync()).Items).Text);
         Assert.Null(await admin.OpenAsync(notice.Id));
         Assert.True(Assert.Single((await admin.ListAsync()).Items).IsRead);

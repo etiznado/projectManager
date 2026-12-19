@@ -648,8 +648,8 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<int>("RecipientId")
                         .HasColumnType("int");
 
-                    b.Property<int>("TargetId")
-                        .HasColumnType("int");
+                    b.Property<long>("TargetId")
+                        .HasColumnType("bigint");
 
                     b.HasKey("Id");
 
@@ -1178,6 +1178,9 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<int?>("ResolvedById")
                         .HasColumnType("int");
 
+                    b.Property<int?>("ScheduledStartMinutes")
+                        .HasColumnType("int");
+
                     b.Property<int>("Status")
                         .IsConcurrencyToken()
                         .HasColumnType("int");
@@ -1193,7 +1196,10 @@ namespace RaceIT.ProjectManager.Migrations
                     b.HasIndex("RequestGroupId", "Date")
                         .IsUnique();
 
-                    b.ToTable("WeekAbsences");
+                    b.ToTable("WeekAbsences", t =>
+                        {
+                            t.HasCheckConstraint("CK_WeekAbsence_ScheduledStartMinutes", "[ScheduledStartMinutes] IS NULL OR ([ScheduledStartMinutes] >= 0 AND [ScheduledStartMinutes] % 15 = 0)");
+                        });
                 });
 
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.WeeklyDistributionDraft", b =>

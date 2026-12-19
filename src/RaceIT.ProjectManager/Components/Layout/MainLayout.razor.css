@@ -16,7 +16,8 @@
 }
 
 .navigation-toggle { display: none; }
-.navigation-toggle svg, .logout-button svg { display: block; width: 24px; height: 24px; }
+.navigation-toggle svg { display: block; width: 24px; height: 24px; }
+.settings-toggle svg, .logout-button svg { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; }
 .logout-button, .settings-toggle { padding: .45rem .6rem; margin: 0; }
 .navigation-items { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
 .app-navigation { margin-left: auto; }
@@ -30,7 +31,9 @@
 }
 .account-options[hidden] { display: none; }
 .account-options a { padding: .45rem .6rem; }
-.account-options .logout-button, .account-options .settings-toggle { width: 100%; text-align: left; }
+.account-options .logout-button, .account-options .settings-toggle {
+    display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left;
+}
 .settings-panel {
     display: flex; align-items: center; gap: .75rem; padding: .6rem .8rem;
     border: 1px solid var(--panel-border); border-radius: 8px; white-space: nowrap;
