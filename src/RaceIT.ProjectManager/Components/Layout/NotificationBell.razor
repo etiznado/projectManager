@@ -75,6 +75,7 @@
     private ElementReference toggle, mainView;
     private bool wasOpen, initialized, busy, disposed;
     private bool canViewRecent, showRecent, focusAfterHide;
+    private long panelVersion;
     private long? moreBefore;
     private int unread;
     private string? error;
@@ -82,6 +83,7 @@
     protected override async Task OnParametersSetAsync()
     {
         var opening = Open && !wasOpen;
+        if (Open != wasOpen) panelVersion++;
         wasOpen = Open;
         if (opening)
         {
@@ -166,12 +168,16 @@
 
     private async Task LoadPageAsync(long? before, CancellationToken token)
     {
-        var page = showRecent ? await Notifications.ListRecentAsync(before, token) : await Notifications.ListAsync(before, token);
-        if (showRecent && !page.CanViewRecent)
+        var version = panelVersion;
+        var recent = showRecent;
+        var page = recent ? await Notifications.ListRecentAsync(before, token) : await Notifications.ListAsync(before, token);
+        if (!IsCurrentPanel(version)) return;
+        if (recent && !page.CanViewRecent)
         {
             showRecent = false;
             before = null;
             page = await Notifications.ListAsync(null, token);
+            if (!IsCurrentPanel(version)) return;
         }
         token.ThrowIfCancellationRequested();
         if (before is null) items.Clear();
@@ -179,6 +185,8 @@
         moreBefore = page.MoreBefore;
         canViewRecent = page.CanViewRecent;
     }
+
+    private bool IsCurrentPanel(long version) => !disposed && Open && version == panelVersion;
 
     private Task SelectViewAsync(bool recent) => ReadAsync(async token =>
     {
@@ -203,10 +211,12 @@
     private Task HideNoticeAsync(long id) => ReadAsync(async token =>
     {
         if (showRecent) return;
+        var version = panelVersion;
         await Notifications.HideAsync(id, token);
+        if (!IsCurrentPanel(version)) return;
         await LoadPageAsync(null, token);
         unread = await Notifications.CountAsync(token);
-        focusAfterHide = true;
+        focusAfterHide = IsCurrentPanel(version);
     });
 
     private Task OpenNoticeAsync(long id) => ReadAsync(async token =>

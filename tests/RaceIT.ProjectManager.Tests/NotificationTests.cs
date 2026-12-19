@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using RaceIT.ProjectManager.Components.Layout;
@@ -18,6 +19,26 @@ public sealed class NotificationTests
 {
     private const int Admin = 1, Ana = 2, Bruno = 3, Clara = 4;
     private static readonly DateOnly Monday = new(2026, 12, 14);
+
+    [Theory]
+    [InlineData(null, 15)]
+    [InlineData("3", 3)]
+    [InlineData("0", null)]
+    public void Recent_retention_keeps_the_instance_value_when_the_synthetic_profile_replaces_configuration(
+        string? configuredDays, int? expectedDays)
+    {
+        var configuration = new ConfigurationManager();
+        if (configuredDays is not null)
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Notifications:RecentDays"] = configuredDays });
+        var services = new ServiceCollection();
+        NotificationOptions.Register(services, configuration);
+        configuration.Sources.Clear();
+
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptions<NotificationOptions>>();
+        if (expectedDays is { } days) Assert.Equal(days, options.Value.RecentDays);
+        else Assert.Throws<OptionsValidationException>(() => options.Value);
+    }
 
     [Theory]
     [InlineData(null, 15, false)]
