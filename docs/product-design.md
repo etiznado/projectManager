@@ -74,6 +74,7 @@ En la vista propia y al consultar otra cuenta, «Disponibles» muestra la capaci
 - Incluye actividades de proyectos, sueltas y generadas por plantillas.
 - Tarjetas con título, proyecto si aplica, horas y puntos como indicador de arrastre.
 - Arrastrar una tarjeta al día deseado incorpora trabajo al plan semanal. Una preparación guardada conserva los días y horas elegidos al prepararla.
+- Una actividad abierta con bloques en otra semana queda fuera de disponibles. Vuelve a estar disponible al retirar el último bloque de las demás semanas, si todavía reúne los requisitos. Una preparación por sí sola permite incorporarla en otra semana.
 - Se colapsa a la izquierda dejando una pestaña pequeña con icono para restaurarlo a su tamaño original.
 - Sin texto en la pestaña y sin botón flotante adicional.
 - Los iconos de las pestañas no se repiten como iconos decorativos en las tarjetas.
@@ -84,6 +85,7 @@ En la vista propia y al consultar otra cuenta, «Disponibles» muestra la capaci
 - En horario flexible, cada columna comienza en cero y apila sus barras de trabajo de arriba abajo. El eje indica horas acumuladas y el encabezado muestra la capacidad diaria como una duración, por ejemplo «8 h». La cuadrícula vacía conserva los días y el panel de actividades disponibles.
 - La altura de cada barra corresponde a su duración. Las barras cortas muestran el nombre y la duración en un renglón, por ejemplo «Revisión · 15 min». Si falta ancho, solo se recorta el nombre con puntos suspensivos. El detalle muestra el nombre completo y el total de la actividad en esa semana. Un reparto de 15 min de lunes a viernes ocupa cinco barras y suma 1 h 15 min.
 - Arrastrar verticalmente cambia el orden en el día. Arrastrar hacia otra columna conserva la duración y cambia el día. El exceso se queda en su día: una jornada de 8 h con 10 h planeadas muestra las 10 h y avisa que hay 2 h sobre la capacidad.
+- Soltar una actividad sin preparación sobre un tramo libre del día fija su inicio en los minutos acumulados del eje. También se puede mover una barra del mismo día a un intervalo libre. Al soltar sobre una barra anclada, el bloque se coloca antes o después si cabe completo junto a ella. El hueco se conserva al recargar y queda fuera del total planeado. Si el intervalo se cruza con otra barra, la vista conserva el plan y pide elegir otra posición.
 - Los bloques consecutivos de semanas existentes pueden ocupar varios días laborales. Cada barra muestra su tramo y las horas fuera de jornada que carecen de fecha siguen identificadas aparte. Las ausencias y los periodos personales se muestran en franjas separadas.
 
 ### Comentarios y fotos
@@ -102,7 +104,7 @@ Desde el detalle de una actividad en Mi semana se pueden elegir varios días de 
 
 Los bloques ordinarios conservan su acomodo consecutivo y sus horas; los tramos con fecha no desplazan esos bloques ni pasan automáticamente al día siguiente. Un día sin jornada que tenga un tramo se muestra en el calendario. La falta de jornada, el exceso diario y el exceso de capacidad semanal se avisan y permiten guardar, conservando el día elegido. El esfuerzo pendiente sigue limitando el total planeado de esa actividad en la semana, incluidos sus bloques ordinarios. Las horas se guardan con hasta dos decimales, sin redondeo silencioso.
 
-Desde el detalle de una barra se puede quitar la planificación de ese día. Cuando la actividad está repartida, también se puede retirar toda la semana. Arrastrar una barra a disponibles o a su pestaña colapsada retira la semana y abre el panel. La retirada semanal conserva el reparto fechado como preparación. La actividad, su estimación y los registros de trabajo se conservan. Si disminuyó el esfuerzo pendiente, todavía se permite retirar la actividad. Para reincorporarla, se ajusta la preparación cuando excede ese límite. Si el reparto cambió desde su consulta, la retirada pide recargar la semana.
+Desde el detalle de una barra se puede quitar la planificación de ese día. Cuando la actividad está repartida, también se puede retirar toda la semana desde el detalle o arrastrando una barra a disponibles o a su pestaña colapsada. Al retirar su último bloque de la semana, la actividad recupera la preparación original guardada antes de incorporarla, tanto si la guardó el usuario como si proviene de una plantilla. Las ediciones de la cuadrícula pertenecen al plan activo. Una actividad incorporada sin preparación vuelve sin «Preparado», siempre que esté disponible en esa semana. La actividad, su estimación y los registros de trabajo se conservan. Para reincorporar un reparto que supere el esfuerzo pendiente, primero se ajustan sus horas.
 
 ### Detalle en modal
 
@@ -189,6 +191,8 @@ Ejemplo: Revisar loggers — Carrera X 2026.
 Las actividades generadas son copias independientes. Editar una plantilla afecta futuras generaciones, no las carreras anteriores.
 
 Cada elemento puede conservar un reparto opcional: días de lunes a domingo y una duración común por día, con el total visible antes de guardar. El total no puede superar sus horas estimadas, que se mantienen independientes. Desactivar el reparto conserva el flujo ordinario. Al generar, se copia el reparto como preparación para la semana seleccionada en Mi semana; la actividad queda en el pool hasta arrastrarla al calendario. Editar o quitar después el reparto de la plantilla no cambia las preparaciones ni los bloques de actividades ya creadas.
+
+El panel «Generar desde plantilla» está debajo de la cuadrícula y comienza plegado. Su encabezado abre el formulario.
 
 No se requieren fechas automáticas por reglas como siete días antes o dos días después. El botón genera cuando se solicita; no se acordó generación recurrente por calendario.
 

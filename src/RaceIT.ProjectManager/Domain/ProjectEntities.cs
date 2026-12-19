@@ -130,8 +130,11 @@ public sealed class PlanBlock
     public int Position { get; set; }
     public decimal PlannedHours { get; set; }
     public DateOnly? ScheduledDate { get; set; }
+    public int? ScheduledStartMinutes { get; set; }
     public bool KeepsAutomaticSlot { get; set; }
 }
+
+public enum WeeklyDistributionDraftState { Available = 0, Retained = 1, DotDerived = 2 }
 
 public sealed class WeeklyDistributionDraft
 {
@@ -144,6 +147,7 @@ public sealed class WeeklyDistributionDraft
     public decimal HoursPerDay { get; set; }
     public string? DailyHoursJson { get; set; }
     public long Revision { get; set; }
+    public WeeklyDistributionDraftState State { get; set; }
 }
 
 public sealed class WorkRecord

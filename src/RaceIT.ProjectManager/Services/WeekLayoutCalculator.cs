@@ -6,6 +6,7 @@ public sealed record WeekDayInfo(DayOfWeek DayOfWeek, DateOnly Date, decimal Wor
 public sealed record WeekBlockInfo(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, decimal StartOffset, decimal EndOffset, DateOnly? ScheduledDate = null)
 {
     public bool IsUndatedOverflow { get; init; }
+    public int? ScheduledStartMinutes { get; init; }
 }
 
 // Tramo de un bloque dentro de un carril de día: fracciones dentro del día y horas del bloque que cubre.
@@ -134,7 +135,7 @@ public static class WeekLayoutCalculator
         decimal weeklyCapacityHours,
         IReadOnlyDictionary<DayOfWeek, decimal> workdays,
         IReadOnlyList<(int BlockId, int ActivityId, string Title, string? ProjectName, decimal PlannedHours, DateOnly? ScheduledDate)> blocks,
-        IReadOnlySet<int>? automaticSlots = null)
+        IReadOnlySet<int>? automaticSlots = null, IReadOnlyDictionary<int, int>? scheduledStarts = null)
     {
         var days = new List<WeekDayInfo>();
         var acc = 0m;
@@ -155,7 +156,10 @@ public static class WeekLayoutCalculator
             var start = block.ScheduledDate is DateOnly date ? days.Single(d => d.Date == date).CumulativeStart : cursor;
             var end = start + block.PlannedHours;
             result.Add(new WeekBlockInfo(block.BlockId, block.ActivityId, block.Title, block.ProjectName, block.PlannedHours, start, end, block.ScheduledDate)
-                { IsUndatedOverflow = undatedOverflow });
+            {
+                IsUndatedOverflow = undatedOverflow,
+                ScheduledStartMinutes = scheduledStarts?.TryGetValue(block.BlockId, out var minute) == true ? minute : null
+            });
             if (!undatedOverflow && (block.ScheduledDate is null || preservesSlot)) cursor += block.PlannedHours;
         }
         return new WeekLayout(weeklyCapacityHours, blocks.Sum(b => b.PlannedHours), days, result) { AutomaticSlots = automaticSlots };

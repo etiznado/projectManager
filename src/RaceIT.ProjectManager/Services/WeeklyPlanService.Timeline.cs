@@ -6,12 +6,13 @@ namespace RaceIT.ProjectManager.Services;
 
 public sealed partial class WeeklyPlanService
 {
-    public sealed record TimelineDrop(DateOnly Date, WeekTimelineBar? Anchor = null, bool After = false);
+    public sealed record TimelineDrop(DateOnly Date, WeekTimelineBar? Anchor = null, bool After = false, int? StartMinutes = null);
 
     public async Task MoveTimelineBarAsync(DateOnly weekStart, WeekTimelineBar observed, TimelineDrop target)
     {
-        ValidateTimelineDate(weekStart, target.Date);
+        ValidateTimelineDrop(weekStart, target);
         if (target.Anchor is { } targetBar && targetBar.Date != target.Date) throw TimelineChanged();
+        if (target.StartMinutes is not null && observed.Date != target.Date) throw TimelineChanged();
         var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
@@ -22,22 +23,28 @@ public sealed partial class WeeklyPlanService
             b.Activity.PersonId == personId) ?? throw MissingBlock();
         var timeline = await ReadTimelineAsync(db, weekStart, personId, ordered);
         var destination = timeline.Days.Single(day => day.Date == target.Date).Bars;
+        if (target.Anchor == observed && destination.Contains(observed)) return;
+        var fixedReference = target.Anchor?.ScheduledStartMinutes is not null;
+        if (fixedReference) ValidateAnchor(ordered, timeline, target, personId);
+        var startMinutes = ResolveStartMinutes(target, observed.Hours);
         if (timeline.Bars.Contains(observed))
         {
             // Equal portions of one legacy block can appear on several days.
-            if (observed.Date == target.Date &&
-                (target.Anchor == observed || AtTimelineDestination(destination, observed, target))) return;
+            if (observed.Date == target.Date && AtTimelineDestination(destination, observed, target, startMinutes)) return;
         }
         else
         {
-            if (source.ScheduledDate == target.Date && AtTimelineDestination(destination, observed, target)) return;
+            if (source.ScheduledDate == target.Date && AtTimelineDestination(destination, observed, target, startMinutes)) return;
             throw TimelineChanged();
         }
-        ValidateAnchor(ordered, timeline, target, personId);
+        if (!fixedReference) ValidateAnchor(ordered, timeline, target, personId);
+        if (startMinutes is int minute)
+            ValidateFreeInterval(timeline, target.Date, minute, observed.Hours, bar => bar == observed);
 
         var mapped = MaterializeAffectedTimeline(db, ordered, timeline, [source], observed);
         var moving = mapped[observed];
         moving.ScheduledDate = target.Date;
+        moving.ScheduledStartMinutes = startMinutes;
         moving.KeepsAutomaticSlot = false;
         ordered.Remove(moving);
         var insertion = target.Anchor is { } anchor ? ordered.IndexOf(mapped[anchor]) + (target.After ? 1 : 0) : ordered.Count;
@@ -71,6 +78,8 @@ public sealed partial class WeeklyPlanService
             ordered.Remove(removed);
             db.PlanBlocks.Remove(removed);
         }
+        if (ordered.All(block => block.ActivityId != activityId))
+            await RestoreRetainedDraftAsync(db, personId, activityId, weekStart);
         UpdateBlockPositions(ordered);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -96,6 +105,43 @@ public sealed partial class WeeklyPlanService
             throw new ArgumentException("El día debe pertenecer a la semana seleccionada.");
     }
 
+    private static void ValidateTimelineDrop(DateOnly weekStart, TimelineDrop target)
+    {
+        ValidateTimelineDate(weekStart, target.Date);
+        if (target.StartMinutes < 0 || (target.StartMinutes is not null && target.Anchor is not null))
+            throw new ArgumentException("La posición debe corresponder a un intervalo libre del día.");
+    }
+
+    private static void ValidateFreeInterval(WeekTimeline timeline, DateOnly date, int startMinutes, decimal hours,
+        Func<WeekTimelineBar, bool>? excluded = null)
+    {
+        var bars = timeline.Days.Single(day => day.Date == date).Bars;
+        if (bars.Any(bar => excluded?.Invoke(bar) != true && bar.Overlaps(startMinutes, startMinutes + hours * 60m)))
+            throw new ArgumentException("El intervalo coincide con otra barra. Selecciona una posición libre del día.");
+    }
+
+    private static int? ResolveStartMinutes(TimelineDrop target, decimal hours)
+    {
+        if (target.Anchor is not { ScheduledStartMinutes: not null } anchor) return target.StartMinutes;
+        var start = target.After ? decimal.Ceiling(anchor.EndMinute) : decimal.Floor(anchor.StartMinute - hours * 60m);
+        if (start < 0m || start > int.MaxValue)
+            throw new ArgumentException("La barra no cabe en el intervalo junto al destino.");
+        return decimal.ToInt32(start);
+    }
+
+    private static async Task ValidateDistributionIntervalsAsync(ProjectManagerDbContext db, DateOnly weekStart,
+        int personId, WeeklyPlan plan, List<PlanBlock> oldBlocks, Dictionary<int, ActivityBlockSnapshot> retained, int? replacedOrdinary)
+    {
+        var changed = oldBlocks.Where(block => block.ScheduledStartMinutes is not null &&
+            retained.TryGetValue(block.Id, out var desired) && desired.PlannedHours > block.PlannedHours).ToArray();
+        if (changed.Length == 0) return;
+        var timeline = await ReadTimelineAsync(db, weekStart, personId, plan.Blocks.OrderBy(b => b.Position).ThenBy(b => b.Id).ToList());
+        var removed = oldBlocks.Where(block => !retained.ContainsKey(block.Id)).Select(block => block.Id).ToHashSet();
+        foreach (var block in changed)
+            ValidateFreeInterval(timeline, block.ScheduledDate!.Value, block.ScheduledStartMinutes!.Value, retained[block.Id].PlannedHours,
+                bar => bar.BlockId == block.Id || bar.BlockId == replacedOrdinary || removed.Contains(bar.BlockId));
+    }
+
     private static PlanBlock? ValidateAnchor(List<PlanBlock> ordered, WeekTimeline timeline, TimelineDrop target, int personId)
     {
         if (target.Anchor is not { } anchor) return null;
@@ -104,15 +150,17 @@ public sealed partial class WeeklyPlanService
         return block;
     }
 
-    private static bool AtTimelineDestination(IReadOnlyList<WeekTimelineBar> bars, WeekTimelineBar observed, TimelineDrop target)
+    private static bool AtTimelineDestination(IReadOnlyList<WeekTimelineBar> bars, WeekTimelineBar observed, TimelineDrop target, int? startMinutes)
     {
         var current = bars.FirstOrDefault(bar => bar.BlockId == observed.BlockId && bar.ActivityId == observed.ActivityId &&
             bar.Hours == observed.Hours);
         if (current is null) return false;
+        if (startMinutes is int minute) return current.ScheduledStartMinutes == minute;
+        if (current.ScheduledStartMinutes is not null) return false;
         if (target.Anchor is not { } anchor) return bars[^1] == current;
         var neighbor = bars.FirstOrDefault(bar => bar.BlockId == anchor.BlockId && bar.ActivityId == anchor.ActivityId && bar.Hours == anchor.Hours);
         return neighbor is not null && neighbor != current &&
-            (target.After ? neighbor.End == current.Start : current.End == neighbor.Start);
+            (target.After ? neighbor.EndMinute == current.StartMinute : current.EndMinute == neighbor.StartMinute);
     }
 
     private static ArgumentException TimelineChanged() =>

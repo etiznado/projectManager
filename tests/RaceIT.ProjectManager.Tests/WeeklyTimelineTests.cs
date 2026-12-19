@@ -40,6 +40,7 @@ public sealed class WeeklyTimelineTests
             (await db.PlanBlocks.FindAsync(2))!.ScheduledDate = tuesday;
             db.PlanBlocks.Add(new PlanBlock { WeeklyPlanId = 2, ActivityId = 2, Position = 2, PlannedHours = 2m, ScheduledDate = tuesday });
             (await db.Activities.FindAsync(3))!.CurrentEstimateHours = 6m;
+            db.PlanBlocks.Remove((await db.PlanBlocks.FindAsync(3))!);
             await db.SaveChangesAsync();
         }
 
@@ -77,6 +78,7 @@ public sealed class WeeklyTimelineTests
             existing.ScheduledDate = wednesday;
             existing.PlannedHours = 4m;
             (await db.Activities.FindAsync(3))!.CurrentEstimateHours = 2m;
+            db.PlanBlocks.Remove((await db.PlanBlocks.FindAsync(3))!);
             db.WeekAbsences.Add(new WeekAbsence
             {
                 PersonId = 2, Date = wednesday, Type = AbsenceType.Vacation,
@@ -179,7 +181,7 @@ public sealed class WeeklyTimelineTests
         var afterWeek = await service.GetWeekAsync(Monday);
         Assert.Empty(afterWeek.Layout.Blocks);
         Assert.Equal(.5m, afterWeek.RecordedHours.Completed);
-        Assert.Equal(4, Assert.Single(afterWeek.Preparations, draft => draft.ActivityId == 2).Dates.Count);
+        Assert.DoesNotContain(afterWeek.Preparations, draft => draft.ActivityId == 2);
         await using var checkedDb = await fixture.Factory.CreateDbContextAsync();
         Assert.Equal(8m, (await checkedDb.Activities.FindAsync(2))!.CurrentEstimateHours);
         var recorded = await checkedDb.WorkRecords.SingleAsync();

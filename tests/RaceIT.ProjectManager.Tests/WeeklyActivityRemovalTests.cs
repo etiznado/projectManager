@@ -27,11 +27,12 @@ public sealed class WeeklyActivityRemovalTests
         Assert.Equal(1, removed.PlanId);
         Assert.Equal(before.Layout.Blocks.Where(b => b.ActivityId != 1), removed.Layout.Blocks);
         Assert.Equal(2m, removed.Layout.PlannedHours);
-        var prepared = Assert.Single(removed.Preparations);
+        Assert.Empty(removed.Preparations);
+        var prepared = await ReadConnectorDraftAsync(f);
         Assert.Equal(new[] { Monday, Monday.AddDays(1) }, prepared.Dates);
         Assert.Equal(.25m, prepared.HoursPerDay);
         await f.Service.RemoveActivityFromWeekAsync(1, Monday, snapshot);
-        Assert.Equal(prepared, Assert.Single((await f.Service.GetWeekAsync(Monday)).Preparations));
+        Assert.Equal(prepared, await ReadConnectorDraftAsync(f));
         Assert.Equal(otherWeek, (await f.Service.GetWeekAsync(Monday.AddDays(7))).Layout.Blocks);
         await f.Service.AddFromPoolAsync(1, Monday, prepared.Revision);
         var reincorporated = await f.Service.GetWeekAsync(Monday);
@@ -52,7 +53,8 @@ public sealed class WeeklyActivityRemovalTests
 
         var after = await f.Service.GetWeekAsync(Monday);
         Assert.Equal(before.Layout.Blocks.Where(b => b.ActivityId != 1), after.Layout.Blocks);
-        var prepared = Assert.Single(after.Preparations);
+        Assert.Empty(after.Preparations);
+        var prepared = await ReadConnectorDraftAsync(f);
         Assert.Equal(3, prepared.DaysMask);
         Assert.Equal(.25m, prepared.HoursPerDay);
         await using var db = await f.Factory.CreateDbContextAsync();
@@ -77,7 +79,9 @@ public sealed class WeeklyActivityRemovalTests
         await f.Service.RemoveActivityFromWeekAsync(1, Monday, Snapshot(before.Layout));
         var after = await f.Service.GetWeekAsync(Monday);
         Assert.DoesNotContain(after.Layout.Blocks, b => b.ActivityId == 1);
-        Assert.Equal(before.Preparations, after.Preparations);
+        Assert.Empty(before.Preparations);
+        if (existingPreparation) Assert.Equal(100, Assert.Single(after.Preparations).Revision);
+        else Assert.Empty(after.Preparations);
         Assert.Equal(2m, after.Layout.PlannedHours);
     }
 
@@ -88,7 +92,7 @@ public sealed class WeeklyActivityRemovalTests
         var original = await f.Service.GetWeekAsync(Monday);
         var snapshot = Snapshot(original.Layout);
         await f.Service.RemoveActivityFromWeekAsync(1, Monday, snapshot);
-        var prepared = Assert.Single((await f.Service.GetWeekAsync(Monday)).Preparations);
+        var prepared = await ReadConnectorDraftAsync(f);
         await f.Service.AddFromPoolAsync(1, Monday, prepared.Revision);
         var current = await f.Service.GetWeekAsync(Monday);
         await Assert.ThrowsAsync<ArgumentException>(() => f.Service.RemoveActivityFromWeekAsync(1, Monday, snapshot));
@@ -109,10 +113,11 @@ public sealed class WeeklyActivityRemovalTests
         }
         var snapshot = Snapshot((await f.Service.GetWeekAsync(Monday)).Layout);
         await f.Service.RemoveActivityFromWeekAsync(1, Monday, snapshot);
-        var prepared = Assert.Single((await f.Service.GetWeekAsync(Monday)).Preparations);
+        var prepared = await ReadConnectorDraftAsync(f);
         await Assert.ThrowsAsync<ArgumentException>(() => f.Service.AddFromPoolAsync(1, Monday, prepared.Revision));
-        Assert.Equal(prepared, Assert.Single((await f.Service.GetWeekAsync(Monday)).Preparations));
-        var adjusted = await f.Service.PrepareDistributionAsync(1, Monday, [Monday], .25m, prepared.Revision);
+        Assert.Equal(prepared, await ReadConnectorDraftAsync(f));
+        var adjusted = await f.Service.PrepareDistributionAsync(1, Monday, [Monday], .25m, 0);
+        Assert.True(adjusted.Revision > prepared.Revision);
         await f.Service.AddFromPoolAsync(1, Monday, adjusted.Revision);
         Assert.Equal(.25m, Assert.Single((await f.Service.GetWeekAsync(Monday)).Layout.Blocks, b => b.ActivityId == 1).PlannedHours);
     }
@@ -206,7 +211,7 @@ public sealed class WeeklyActivityRemovalTests
         invalid[Monday] = 5;
         await Assert.ThrowsAsync<ArgumentException>(() => f.Service.SaveDistributionAsync(1, Monday, invalid));
         await f.Service.RemoveActivityFromWeekAsync(1, Monday, Snapshot(plan));
-        var draft = Assert.Single((await f.Service.GetWeekAsync(Monday)).Preparations);
+        var draft = await ReadConnectorDraftAsync(f);
         Assert.Equal(values, draft.HoursByDate);
         await f.Service.AddFromPoolAsync(1, Monday, draft.Revision);
         var restored = (await f.Service.GetWeekAsync(Monday)).Layout;
@@ -215,6 +220,14 @@ public sealed class WeeklyActivityRemovalTests
 
     private static IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> Snapshot(WeekLayout layout) => layout.Blocks.Where(b => b.ActivityId == 1)
         .Select(b => new WeeklyPlanService.ActivityBlockSnapshot(b.BlockId, b.ScheduledDate, b.PlannedHours)).ToArray();
+
+    private static async Task<WeeklyPlanService.DistributionPreparation> ReadConnectorDraftAsync(Fixture fixture)
+    {
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var draft = await db.WeeklyDistributionDrafts.SingleAsync(row => row.PersonId == 1 && row.ActivityId == 1 && row.WeekStart == Monday);
+        Assert.Equal(WeeklyDistributionDraftState.DotDerived, draft.State);
+        return new(draft.ActivityId, draft.WeekStart, draft.DaysMask, draft.HoursPerDay, draft.Revision, draft.DailyHoursJson);
+    }
 
     private static async Task AssertActivityUnchangedAsync(Fixture f)
     {
@@ -256,7 +269,7 @@ public sealed class WeeklyActivityRemovalTests
             db.PlanBlocks.Add(new PlanBlock { Id = 1, WeeklyPlanId = 1, ActivityId = 1, Position = 1, PlannedHours = ordinaryOnly ? 1.5m : .25m, ScheduledDate = ordinaryOnly ? null : Monday });
             if (!ordinaryOnly) db.PlanBlocks.Add(new PlanBlock { Id = 2, WeeklyPlanId = 1, ActivityId = 1, Position = 2, PlannedHours = .25m, ScheduledDate = Monday.AddDays(1) });
             db.PlanBlocks.AddRange(new PlanBlock { Id = 3, WeeklyPlanId = 1, ActivityId = 3, Position = 3, PlannedHours = 2 },
-                new PlanBlock { Id = 5, WeeklyPlanId = 2, ActivityId = 1, Position = 1, PlannedHours = .5m },
+                new PlanBlock { Id = 5, WeeklyPlanId = 2, ActivityId = mixed ? 1 : 3, Position = 1, PlannedHours = .5m },
                 new PlanBlock { Id = 6, WeeklyPlanId = 3, ActivityId = 2, Position = 1, PlannedHours = 1 });
             if (mixed) db.PlanBlocks.Add(new PlanBlock { Id = 4, WeeklyPlanId = 1, ActivityId = 1, Position = 4, PlannedHours = 1 });
             db.WorkRecords.Add(new WorkRecord { PersonId = 1, ActivityId = 1, Hours = 1, Kind = WorkRecordKind.Manual });

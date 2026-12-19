@@ -145,9 +145,9 @@
                     </div>
                     @foreach (var day in timelineDays)
                     {
-                        <div @key="day.Date" class="timeline-day" data-date="@day.Date.ToString("yyyy-MM-dd")"
-                             aria-label="@day.Date.ToString("dddd d MMMM", SpanishCulture)"
-                             @ondragover:preventDefault="@CanEditWeek" @ondrop="() => DropOnTimelineAsync(new(day.Date))">
+                        <div @key="day.Date" @ref="dayDropElements[day.Date]" class="timeline-day" data-date="@day.Date.ToString("yyyy-MM-dd")"
+                             aria-label="@TimelineDayLabel(day)" title="@TimelineDayLabel(day)"
+                             @ondragover:preventDefault="@CanEditWeek" @ondrop="e => DropOnTimelineAsync(new(day.Date), e.ClientY)">
                             <div class="timeline-capacity" style="top:@(Num(day.Capacity * TimelinePixelsPerHour))px" aria-hidden="true"></div>
                             @foreach (var bar in day.Bars)
                             {
@@ -266,8 +266,8 @@
 <PersonalActivityDialog @ref="personalDialog" IsOwner="@(!IsReadOnly)" OnClose="RefreshWeekAsync" OnSaved="OnPersonalSavedAsync" />
 @if (!IsReadOnly && view is not null)
 {
-<section class="panel">
-    <h2>Generar desde plantilla</h2>
+<details class="panel week-template-panel">
+    <summary><h2>Generar desde plantilla</h2></summary>
     <label>Plantilla
         <select @bind="templateId" disabled="@generatingTemplate">
             <option value="0">Selecciona una plantilla</option>
@@ -278,7 +278,7 @@
     <label>Año<InputNumber @bind-Value="raceYear" ParsingErrorMessage="Captura un número válido." disabled="@generatingTemplate" /></label>
     <p class="muted">El reparto de la plantilla quedará preparado en el pool para la semana seleccionada. Arrastra la actividad para incorporarla al calendario.</p>
     <button disabled="@(generatingTemplate || savingDrop)" @onclick="GenerateAsync">@(generatingTemplate ? "Creando…" : "Crear actividades")</button>
-</section>
+</details>
 
 }
 
@@ -463,6 +463,7 @@ else if (!IsReadOnly && detail is not null)
         public decimal Hours;
         public decimal Progress;
         public DateOnly? ScheduledDate;
+        public int? ScheduledStartMinutes;
         public ActivityStatus Status;
         public bool HasOpenSession;
     }
@@ -562,6 +563,7 @@ else if (!IsReadOnly && detail is not null)
     private long dropTargetVersion;
     private ElementReference poolDropElement;
     private ElementReference collapsedPoolDropElement;
+    private readonly Dictionary<DateOnly, ElementReference> dayDropElements = [];
     private IJSObjectReference? dropModule;
     private bool savingDrop;
     private bool generatingTemplate;
@@ -596,7 +598,7 @@ else if (!IsReadOnly && detail is not null)
     }
 
     private IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> CaptureActivityBlocks(int activityId) => blocks.Where(b => b.ActivityId == activityId)
-        .Select(b => new WeeklyPlanService.ActivityBlockSnapshot(b.BlockId, b.ScheduledDate, b.Hours)).ToArray();
+        .Select(b => new WeeklyPlanService.ActivityBlockSnapshot(b.BlockId, b.ScheduledDate, b.Hours, b.ScheduledStartMinutes)).ToArray();
 
     private bool CanReturnDrag => CanEditWeek && dragged?.Bar is not null && dragged.SourceWeek == weekStart;
 
@@ -631,7 +633,7 @@ else if (!IsReadOnly && detail is not null)
 
     private void OnWorkspaceKeyDown(KeyboardEventArgs e) { if (e.Key == "Escape") EndDrag(); }
 
-    private async Task DropOnTimelineAsync(WeeklyPlanService.TimelineDrop target)
+    private async Task DropOnTimelineAsync(WeeklyPlanService.TimelineDrop target, double? clientY = null)
     {
         var payload = dragged;
         EndDrag();
@@ -640,6 +642,15 @@ else if (!IsReadOnly && detail is not null)
         error = null;
         try
         {
+            if (clientY is double point && (payload.Bar is null || payload.Bar.Date == target.Date))
+            {
+                var scale = TimelinePixelsPerHour;
+                var element = dayDropElements[target.Date];
+                dropModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./weekDrop.js");
+                var minutes = await dropModule.InvokeAsync<int?>("elapsedMinuteAt", element, point, scale);
+                if (minutes is null) throw new ArgumentException("Ya no está disponible la posición seleccionada.");
+                target = target with { StartMinutes = minutes };
+            }
             if (payload.Bar is { } bar)
                 await Plan.MoveTimelineBarAsync(payload.SourceWeek, bar, target);
             else
@@ -662,6 +673,7 @@ else if (!IsReadOnly && detail is not null)
     }
 
     private static string TimelineDate(DateOnly? date) => date?.ToString("dddd d MMMM", SpanishCulture) ?? "Fuera de jornada sin fecha";
+    private static string TimelineDayLabel(WeekTimelineDay day) => $"{TimelineDate(day.Date)} · {Duration(day.PlannedHours)} planeadas";
     private static string TimelineLabel(WeekTimelineBar bar, BlockVm block) =>
         $"{block.Title} · {TimelineDate(bar.Date)} · {Duration(bar.Hours)} planeadas";
     private decimal WeeklyTotal(int activityId) => blocks.Where(block => block.ActivityId == activityId).Sum(block => block.Hours);
@@ -704,7 +716,7 @@ else if (!IsReadOnly && detail is not null)
             blocks = layout.Blocks.Select(b => new BlockVm
             {
                 BlockId = b.BlockId, ActivityId = b.ActivityId, Title = b.Title, Hours = b.PlannedHours,
-                ScheduledDate = b.ScheduledDate, Status = view.ActivityStatuses[b.ActivityId]
+                ScheduledDate = b.ScheduledDate, ScheduledStartMinutes = b.ScheduledStartMinutes, Status = view.ActivityStatuses[b.ActivityId]
             }).ToList();
             blocksById.Clear();
             foreach (var block in blocks) blocksById.Add(block.BlockId, block);
@@ -722,7 +734,8 @@ else if (!IsReadOnly && detail is not null)
                         ? Math.Clamp(row.RecordedHours / row.Activity.CurrentEstimateHours, 0m, 1m) : 0m;
             }
             var plannedActivityIds = blocks.Select(b => b.ActivityId).ToHashSet();
-            pool = allRows.Where(r => r.Activity.Status != ActivityStatus.Completed && !plannedActivityIds.Contains(r.Activity.Id)).ToList();
+            pool = allRows.Where(r => r.Activity.Status != ActivityStatus.Completed &&
+                !plannedActivityIds.Contains(r.Activity.Id) && !view.ActivityIdsPlannedElsewhere.Contains(r.Activity.Id)).ToList();
             poolGroups = PoolGrouping.Group(pool);
             templates = await Templates.ListAsync();
         }
@@ -739,7 +752,11 @@ else if (!IsReadOnly && detail is not null)
         {
             await Plan.RemoveTimelineActivityFromWeekAsync(activityId, sourceWeek, snapshot);
             await RefreshWeekAsync();
-            RevealPoolActivity(activityId);
+            if (!RevealPoolActivity(activityId))
+            {
+                if (selectedId == activityId) CloseDetail();
+                return;
+            }
             if (selectedId == activityId)
             {
                 ApplySelectedBar(null);
@@ -768,7 +785,11 @@ else if (!IsReadOnly && detail is not null)
             await RefreshWeekAsync();
             ApplySelectedBar(timeline?.Bars.FirstOrDefault(bar => bar.ActivityId == activityId));
             distributionIsPreparation = selectedBlockId is null;
-            if (distributionIsPreparation) RevealPoolActivity(activityId);
+            if (distributionIsPreparation && !RevealPoolActivity(activityId))
+            {
+                CloseDetail();
+                return;
+            }
             showBlockHours = false;
             statusActions?.CloseManual();
             await LoadDetailAsync(activityId);
@@ -778,11 +799,13 @@ else if (!IsReadOnly && detail is not null)
         finally { removingDetailBlock = false; }
     }
 
-    private void RevealPoolActivity(int activityId)
+    private bool RevealPoolActivity(int activityId)
     {
-        accordion.SetExpanded(AccordionGroup.WeeklyPool, null, true);
         var returned = pool.FirstOrDefault(row => row.Activity.Id == activityId);
-        if (returned is not null) accordion.SetExpanded(AccordionGroup.WeeklyPoolProject, returned.Activity.ProjectId, true);
+        if (returned is null) return false;
+        accordion.SetExpanded(AccordionGroup.WeeklyPool, null, true);
+        accordion.SetExpanded(AccordionGroup.WeeklyPoolProject, returned.Activity.ProjectId, true);
+        return true;
     }
 
     private void ApplySelectedBar(WeekTimelineBar? bar)
@@ -855,6 +878,8 @@ else if (!IsReadOnly && detail is not null)
             showBlockHours = false;
             // Read the server before capturing the mode and revision for this modal session.
             await RefreshWeekAsync();
+            if (selectedBar is null && view!.ActivityIdsPlannedElsewhere.Contains(id))
+                throw new ArgumentException("La actividad ya está planificada en otra semana.");
             var currentBar = selectedBar is null ? null : timeline?.Bars.FirstOrDefault(bar =>
                 bar.BlockId == selectedBar.BlockId && bar.Date == selectedBar.Date);
             if (selectedBar is not null && currentBar is null)

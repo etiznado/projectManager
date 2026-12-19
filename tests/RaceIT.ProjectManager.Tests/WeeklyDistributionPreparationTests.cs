@@ -57,7 +57,11 @@ public sealed class WeeklyDistributionPreparationTests
         Assert.Equal(2, edited.Blocks.Count(b => b.ActivityId == 1));
         Assert.Equal(first.Blocks.Single(b => b.BlockId == 1), edited.Blocks.Single(b => b.BlockId == 1));
         await using var db = await f.Factory.CreateDbContextAsync();
-        Assert.Empty(await db.WeeklyDistributionDrafts.ToListAsync());
+        var retained = await db.WeeklyDistributionDrafts.SingleAsync();
+        Assert.Equal(WeeklyDistributionDraftState.Retained, retained.State);
+        Assert.Equal(prepared.Revision, retained.Revision);
+        Assert.Equal(prepared.DaysMask, retained.DaysMask);
+        Assert.Empty((await f.Service.GetWeekAsync(Monday)).Preparations);
         Assert.Equal(7, (await db.PlanBlocks.SingleAsync(b => b.Id == 1)).Position);
         await AssertActivityUnchangedAsync(db);
         Assert.Empty((await f.Service.GetWeekAsync(Monday.AddDays(7))).Layout.Blocks);
@@ -108,7 +112,10 @@ public sealed class WeeklyDistributionPreparationTests
         await Assert.ThrowsAsync<ArgumentException>(() => f.Service.SaveDistributionAsync(1, Monday, [Monday], 1m));
         await Assert.ThrowsAsync<ArgumentException>(() => f.Service.AddFromPoolAsync(1, Monday, current.Revision));
         Assert.Empty((await f.Service.GetWeekAsync(Monday)).Layout.Blocks);
-        var recreated = await f.Service.PrepareDistributionAsync(1, Monday, [Monday], 1m, 0);
+        var recovered = Assert.Single((await f.Service.GetWeekAsync(Monday)).Preparations);
+        Assert.True(recovered.Revision > current.Revision);
+        Assert.Equal(current.HoursByDate, recovered.HoursByDate);
+        var recreated = await f.Service.PrepareDistributionAsync(1, Monday, [Monday], 1m, recovered.Revision);
         Assert.NotEqual(current.Revision, recreated.Revision);
         await Assert.ThrowsAsync<ArgumentException>(() => f.Service.AddFromPoolAsync(1, Monday, current.Revision));
     }
