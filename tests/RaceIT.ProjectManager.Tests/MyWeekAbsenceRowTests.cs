@@ -209,6 +209,50 @@ public sealed class MyWeekAbsenceRowTests
             new() { RecipientId = recipientId, Kind = kind, TargetId = targetId, CreatedAtUtc = DateTime.UtcNow };
     }
 
+    [Fact]
+    public async Task Notice_for_another_person_keeps_their_week_read_only_after_the_viewer_becomes_an_administrator()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        long noticeId;
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            var viewer = await db.People.SingleAsync(person => person.Id == 1);
+            viewer.Role = PersonRole.User;
+            var absence = new WeekAbsence { PersonId = 2, Type = AbsenceType.Unpaid, Date = DefaultWeekPreferenceTests.Monday,
+                Status = AbsenceStatus.Pending, Hours = 2, RemainingHours = 2, RequestGroupId = Guid.NewGuid() };
+            db.WeekAbsences.Add(absence);
+            await db.SaveChangesAsync();
+            var notice = new Notification { RecipientId = 1, Kind = NotificationKind.AbsenceRequested, TargetId = absence.Id,
+                CreatedAtUtc = DateTime.UtcNow };
+            db.Notifications.Add(notice);
+            await db.SaveChangesAsync();
+            noticeId = notice.Id;
+        }
+
+        var navigation = new NoticeNavigation("/mi-semana");
+        var services = Services(fixture).AddSingleton<NavigationManager>(navigation).AddSupplyValueFromQueryProvider();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = renderer.BeginRenderingComponent(renderer.CreateWeek(), ParameterView.Empty);
+            await page.QuiescenceTask;
+            Assert.Contains("id=\"week-request-absence\"", page.ToHtmlString());
+
+            await using var db = await fixture.Factory.CreateDbContextAsync();
+            var viewer = await db.People.SingleAsync(person => person.Id == 1);
+            viewer.Role = PersonRole.Admin;
+            await db.SaveChangesAsync();
+
+            navigation.NavigateTo($"/mi-semana?aviso={noticeId}");
+            var html = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Contains("Actividades en solo lectura", html);
+            Assert.Contains("Aprobar ausencia", html);
+            Assert.DoesNotContain("id=\"week-request-absence\"", html);
+            Assert.DoesNotContain("id=\"week-new-personal\"", html);
+        });
+    }
+
     private static IServiceCollection Services(Fixture fixture) =>
         new ServiceCollection().AddLogging().AddMemoryCache().AddSingleton(fixture.Factory).AddSingleton<AuthenticationStateProvider, AdminSession>()
             .AddScoped<WorkAccess>().AddScoped<WeeklyPlanService>().AddScoped<UserPreferencesService>().AddScoped<ActivityService>()

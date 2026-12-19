@@ -532,12 +532,12 @@ else if (!IsReadOnly && detail is not null)
     };
     private UserPreferencesService.WeekPreference? weekPreference;
     private WeeklyPlanService.PlannedBlockDetail? readOnlyDetail;
-    private int? selectedPersonId;
+    private int? ownPersonId, selectedPersonId;
     private bool changingContext = true;
     private long weekContextVersion;
     private bool loadingDetail;
     private bool savingBlockHours;
-    private bool IsReadOnly => weekPreference is not null && selectedPersonId != weekPreference.OwnPersonId;
+    private bool IsReadOnly => selectedPersonId is int personId && personId != ownPersonId;
     private bool CanEditWeek => !IsReadOnly && !changingContext && !openingNotice && view is not null;
     private bool ContextBusy => personalDialog?.IsOpen == true || absenceDialog?.IsOpen == true || changingContext || openingNotice || loadingDetail || savingDrop || removingDetailBlock
         || savingDistribution || savingBlockHours || generatingTemplate || showCreateActivity;
@@ -749,7 +749,9 @@ else if (!IsReadOnly && detail is not null)
         weekStart = StartOfWeek(DateOnly.FromDateTime(DateTime.Today));
         try
         {
-            if (await Access.IsAdminAsync())
+            var actor = await Access.UserAsync();
+            ownPersonId = WorkAccess.PersonIdOf(actor);
+            if (WorkAccess.IsAdmin(actor))
             {
                 weekPreference = await Preferences.GetWeekPreferenceAsync();
                 selectedPersonId = weekPreference.EffectivePersonId;
@@ -795,6 +797,12 @@ else if (!IsReadOnly && detail is not null)
             var requestWeek = StartOfWeek(block.Date);
             var requestedView = await Plan.GetWeekAsync(requestWeek, request.PersonId);
             if (!IsCurrentNotice(version)) return;
+            var preference = weekPreference;
+            if (preference is null && request.PersonId != ownPersonId)
+            {
+                preference = await Preferences.GetWeekPreferenceAsync();
+                if (!IsCurrentNotice(version)) return;
+            }
             var refreshed = (await Notifications.FindTargetAsync(id, dayRefresh.Token))?.Request;
             if (!IsCurrentNotice(version)) return;
             if (refreshed is null || refreshed.PersonId != request.PersonId || refreshed.BlockId != request.BlockId ||
@@ -812,6 +820,7 @@ else if (!IsReadOnly && detail is not null)
                 noticeUnavailable = true;
                 return;
             }
+            weekPreference ??= preference;
             noticeRequest = refreshed;
         }
         catch (OperationCanceledException) when (disposed) { }
