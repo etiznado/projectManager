@@ -1,6 +1,9 @@
 export function containsPoint(element, x, y) {
     if (!element?.isConnected) return false;
-    const rect = element.getBoundingClientRect();
+    return rectContainsPoint(element.getBoundingClientRect(), x, y);
+}
+
+function rectContainsPoint(rect, x, y) {
     return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
 }
 
@@ -46,7 +49,7 @@ export function attachWeekDrag(workspace) {
         }
         const rect = lane.getBoundingClientRect();
         const scale = Number(lane.dataset.pixelsPerHour);
-        if (!(scale > 0) || !containsPoint(lane, event.clientX, event.clientY)) {
+        if (!(scale > 0) || !rectContainsPoint(rect, event.clientX, event.clientY)) {
             clearGuide(workspace, state);
             return;
         }
@@ -54,7 +57,7 @@ export function attachWeekDrag(workspace) {
         event.preventDefault();
         const quarter = Math.max(0, Math.round((event.clientY - rect.top - active.offset) * 4 / scale));
         const minutes = quarter * 15;
-        state.preview = { lane, active, minutes: active.prepared ? null : minutes };
+        state.preview = { lane, active, scale, minutes: active.prepared ? null : minutes };
         if (!active.prepared) {
             const guide = workspace.querySelector("[data-week-drop-guide]");
             if (guide) {
@@ -76,7 +79,8 @@ export function attachWeekDrag(workspace) {
         const preview = state.preview;
         if (lane && state.active) event.preventDefault();
         state.released = lane && preview?.lane === lane && preview.active === state.active &&
-            preview.active.version === workspace.dataset.weekVersion
+            preview.active.version === workspace.dataset.weekVersion &&
+            preview.scale === Number(lane.dataset.pixelsPerHour) && containsPoint(lane, event.clientX, event.clientY)
             ? { ...preview, x: event.clientX, y: event.clientY }
             : null;
         clearGuide(workspace, state);

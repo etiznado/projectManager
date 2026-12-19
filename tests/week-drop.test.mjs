@@ -83,6 +83,21 @@ test("wrong lane, context change and cancel cannot reuse a preview", () => {
     }
 });
 
+test("a release outside the lane or after its scale changes cannot commit the previous guide", () => {
+    for (const reason of ["outside", "rescaled"]) {
+        const { workspace, guide, tuesday, source, dispatch } = createGesture();
+        dispatch("dragover", tuesday, { clientX: 60, clientY: 300 });
+        assert.equal(guide.hidden, false);
+        if (reason === "rescaled") tuesday.dataset.pixelsPerHour = "72";
+        const x = reason === "outside" ? 130 : 60;
+        dispatch("drop", tuesday, { clientX: x, clientY: 300 });
+        dispatch("dragend", source);
+        assert.equal(guide.hidden, true);
+        assert.equal(consumeWeekDrop(workspace, "source:1", tuesday.dataset.date, "1", x, 300), null);
+        detachWeekDrag(workspace);
+    }
+});
+
 test("prepared cards can be released on a lane without suggesting a position", () => {
     const { workspace, guide, tuesday, dispatch } = createGesture({ prepared: true });
     assert.equal(dispatch("dragover", tuesday, { clientX: 60, clientY: 300 }).prevented, true);
