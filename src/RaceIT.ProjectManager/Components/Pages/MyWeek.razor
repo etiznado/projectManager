@@ -644,11 +644,14 @@ else if (!IsReadOnly && detail is not null)
         {
             if (clientY is double point && (payload.Bar is null || payload.Bar.Date == target.Date))
             {
+                var contextVersion = weekContextVersion;
                 var scale = TimelinePixelsPerHour;
-                var element = dayDropElements[target.Date];
+                if (!dayDropElements.TryGetValue(target.Date, out var element))
+                    throw new ArgumentException("Ya no está disponible la posición seleccionada.");
                 dropModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./weekDrop.js");
                 var minutes = await dropModule.InvokeAsync<int?>("elapsedMinuteAt", element, point, scale);
-                if (minutes is null) throw new ArgumentException("Ya no está disponible la posición seleccionada.");
+                if (minutes is null || contextVersion != weekContextVersion)
+                    throw new ArgumentException("Ya no está disponible la posición seleccionada.");
                 target = target with { StartMinutes = minutes };
             }
             if (payload.Bar is { } bar)
@@ -713,6 +716,8 @@ else if (!IsReadOnly && detail is not null)
             timeline = WeekTimeline.Build(layout);
             var dates = layout.VisibleDays.Select(day => day.Date).ToHashSet();
             timelineDays = timeline.Days.Where(day => dates.Count == 0 || dates.Contains(day.Date)).ToList();
+            foreach (var date in dayDropElements.Keys.Where(date => !timelineDays.Any(day => day.Date == date)).ToArray())
+                dayDropElements.Remove(date);
             blocks = layout.Blocks.Select(b => new BlockVm
             {
                 BlockId = b.BlockId, ActivityId = b.ActivityId, Title = b.Title, Hours = b.PlannedHours,

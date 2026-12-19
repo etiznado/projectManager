@@ -40,7 +40,9 @@ public sealed class WeeklyTimelineStartTests
         Assert.Equal(2.75m, afterMove.PlannedHours);
         Assert.Equal(beforeMove.Bars.Where(bar => bar.ActivityId != activity), afterMove.Bars.Where(bar => bar.ActivityId != activity));
         await using var check = await fixture.Factory.CreateDbContextAsync();
-        Assert.Equal(120, (await check.PlanBlocks.SingleAsync(block => block.ActivityId == activity)).ScheduledStartMinutes);
+        var stored = await check.PlanBlocks.Where(block => block.WeeklyPlanId == 2).OrderBy(block => block.Position).ToListAsync();
+        Assert.Equal(new[] { 2, activity, 4 }, stored.Select(block => block.ActivityId));
+        Assert.Equal(120, stored[1].ScheduledStartMinutes);
     }
 
     [Fact]

@@ -41,15 +41,19 @@ public sealed partial class WeeklyPlanService
         if (startMinutes is int minute)
             ValidateFreeInterval(timeline, target.Date, minute, observed.Hours, bar => bar == observed);
 
+        var originalBlockCount = ordered.Count;
         var mapped = MaterializeAffectedTimeline(db, ordered, timeline, [source], observed);
         var moving = mapped[observed];
         moving.ScheduledDate = target.Date;
         moving.ScheduledStartMinutes = startMinutes;
         moving.KeepsAutomaticSlot = false;
-        ordered.Remove(moving);
-        var insertion = target.Anchor is { } anchor ? ordered.IndexOf(mapped[anchor]) + (target.After ? 1 : 0) : ordered.Count;
-        ordered.Insert(insertion, moving);
-        UpdateBlockPositions(ordered);
+        if (target.StartMinutes is null)
+        {
+            ordered.Remove(moving);
+            var insertion = target.Anchor is { } anchor ? ordered.IndexOf(mapped[anchor]) + (target.After ? 1 : 0) : ordered.Count;
+            ordered.Insert(insertion, moving);
+        }
+        if (target.StartMinutes is null || ordered.Count != originalBlockCount) UpdateBlockPositions(ordered);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
     }
