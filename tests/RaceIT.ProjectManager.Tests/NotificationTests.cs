@@ -1,7 +1,12 @@
+using System.Net;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using RaceIT.ProjectManager.Components.Layout;
 using RaceIT.ProjectManager.Data;
 using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
@@ -12,6 +17,79 @@ public sealed class NotificationTests
 {
     private const int Admin = 1, Ana = 2, Bruno = 3, Clara = 4;
     private static readonly DateOnly Monday = new(2026, 12, 14);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Bell_buttons_open_read_and_unread_requests_from_initiatives_and_allow_paging(bool startWithReadAbsence)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var approved = new WeekAbsence
+        {
+            PersonId = Ana, Date = Monday.AddDays(1), Type = AbsenceType.Unpaid, Hours = 2,
+            RemainingHours = 2, Status = AbsenceStatus.Approved
+        };
+        await using (var db = fixture.CreateDbContext())
+        {
+            var previousActivity = new Activity { PersonId = Admin, Title = "Trabajo anterior" };
+            db.AddRange(approved, previousActivity);
+            await db.SaveChangesAsync();
+            db.Notifications.AddRange(Enumerable.Range(0, 19).Select(_ => new Notification
+            {
+                RecipientId = Admin, Kind = NotificationKind.ActivityAssigned, TargetId = previousActivity.Id,
+                CreatedAtUtc = DateTime.UtcNow, ReadAtUtc = DateTime.UtcNow
+            }));
+            await db.SaveChangesAsync();
+        }
+        var requester = new WeeklyAbsenceService(fixture, fixture.Access(Ana));
+        await requester.RequestAsync(Monday, AbsenceType.Unpaid, 2);
+        await requester.RequestReturnAsync(approved.Id, 1);
+        var inbox = fixture.Inbox(Admin);
+        const string absenceLabel = "Solicitud de ausencia · Ana";
+        const string returnLabel = "Solicitud de devolución · Ana";
+        var items = (await inbox.ListAsync()).Items;
+        var absence = Assert.Single(items, item => item.Text == absenceLabel);
+        var refund = Assert.Single(items, item => item.Text == returnLabel);
+        await inbox.OpenAsync(startWithReadAbsence ? absence.Id : refund.Id);
+        var noticeNavigation = new BellNavigation();
+        await using var provider = new ServiceCollection().AddLogging().AddSingleton(inbox)
+            .AddSingleton<NavigationManager>(noticeNavigation).BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var bell = renderer.CreateBell();
+            var page = renderer.BeginRenderingComponent(bell,
+                ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(NotificationBell.Open)] = true }));
+            await page.QuiescenceTask;
+            string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
+            Match EnabledButton(string label)
+            {
+                var button = Assert.Single(Regex.Matches(Html(), @"<button\b(?<attributes>[^>]*)>(?<text>.*?)</button>", RegexOptions.Singleline),
+                    match => match.Groups["text"].Value.Contains(label, StringComparison.Ordinal));
+                Assert.DoesNotMatch(@"\bdisabled\b", button.Groups["attributes"].Value);
+                return button;
+            }
+
+            Assert.Contains(startWithReadAbsence ? "Leída" : "Sin leer", EnabledButton(absenceLabel).Value);
+            Assert.Contains(startWithReadAbsence ? "Sin leer" : "Leída", EnabledButton(returnLabel).Value);
+            EnabledButton("Cargar más");
+            await renderer.ClickAsync(bell, "Cargar más");
+            Assert.DoesNotContain("Cargar más", Html());
+
+            await renderer.ClickAsync(bell, absenceLabel);
+            Assert.Equal($"/mi-semana?aviso={absence.Id}", new Uri(noticeNavigation.Uri).PathAndQuery);
+            noticeNavigation.NavigateTo("/initiatives");
+            await renderer.ClickAsync(bell, returnLabel);
+            Assert.Equal($"/mi-semana?aviso={refund.Id}", new Uri(noticeNavigation.Uri).PathAndQuery);
+        });
+
+        Assert.Equal(0, await inbox.CountAsync());
+        var absenceTarget = Assert.IsType<NotificationService.RequestDetails>((await inbox.FindTargetAsync(absence.Id))?.Request);
+        Assert.Equal(AbsenceStatus.Pending, Assert.Single(absenceTarget.Days).Status);
+        var returnTarget = Assert.IsType<NotificationService.RequestDetails>((await inbox.FindTargetAsync(refund.Id))?.Request);
+        Assert.Equal(approved.Id, returnTarget.BlockId);
+        Assert.Equal(AbsenceStatus.Pending, returnTarget.Return!.Status);
+    }
 
     [Fact]
     public async Task Opening_and_marking_notifications_are_private_and_independent_of_request_resolution()
@@ -256,5 +334,12 @@ public sealed class NotificationTests
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
             new ClaimsPrincipal(new ClaimsIdentity([new Claim("PersonId", id.ToString()),
                 new Claim("auth_source", "selector")], "Cookies"))));
+    }
+
+    private sealed class BellNavigation : NavigationManager
+    {
+        public BellNavigation() => Initialize("https://pm.invalid/", "https://pm.invalid/initiatives");
+
+        protected override void NavigateToCore(string uri, NavigationOptions options) => Uri = ToAbsoluteUri(uri).AbsoluteUri;
     }
 }

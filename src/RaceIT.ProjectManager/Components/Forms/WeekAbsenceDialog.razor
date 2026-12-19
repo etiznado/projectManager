@@ -1,4 +1,7 @@
+@implements IDisposable
 @inject WeeklyAbsenceService AbsenceService
+@inject LeaveDayService LeaveDays
+@inject ILogger<WeekAbsenceDialog> Logger
 
 <WorkDialog Open="@IsOpen" Title="@(block is null ? "Solicitar ausencia" : shownNotice?.Return is not null ? "Detalle de devolución" : "Detalle de ausencia")"
             TriggerId="@triggerId" FallbackId="week-this-week" OnCancel="CloseAsync">
@@ -15,6 +18,24 @@
                     @foreach (var kind in Kinds) { <option value="@kind">@TypeName(kind)</option> }
                 </select>
             </label>
+            @if (IsOwner)
+            {
+                <p class="muted" role="status">
+                    @if (type == AbsenceType.Unpaid)
+                    {
+                        <span>Permiso no consume saldo.</span>
+                    }
+                    else if (leaveLedger is { } ledger)
+                    {
+                        var balance = ledger.DisplayBalance((LeaveDayType)type);
+                        <span>Saldo disponible de @TypeName(type): <strong>@balance @(balance is "1" or "-1" ? "día" : "días")</strong></span>
+                    }
+                    else
+                    {
+                        @(balanceUnavailable ? "No se pudo consultar el saldo disponible." : "Consultando saldo disponible…")
+                    }
+                </p>
+            }
             <fieldset class="absence-dates" disabled="@busy">
                 <legend>Fechas de ausencia</legend>
                 <div class="absence-navigation">
@@ -167,6 +188,8 @@
     private AbsenceType type;
     private WeekAbsence? block;
     private NotificationService.RequestDetails? lastNotice, shownNotice;
+    private LeaveDayLedger? leaveLedger;
+    private bool balanceUnavailable;
     private long dialogVersion;
 
     private AbsenceReturn? DecisionReturn => shownNotice is null
@@ -205,6 +228,8 @@
         hours = null;
         error = null;
         askingReturn = false;
+        leaveLedger = null;
+        balanceUnavailable = false;
         busy = false;
         IsOpen = true;
     }
@@ -215,7 +240,11 @@
         Prepare(entry, trigger);
         var version = dialogVersion;
         StateHasChanged();
-        if (entry is null) return;
+        if (entry is null)
+        {
+            if (IsOwner) await LoadBalanceAsync(version);
+            return;
+        }
         busy = true;
         try
         {
@@ -227,6 +256,23 @@
         catch (UnauthorizedAccessException) { if (version == dialogVersion) error = "Ya no tienes acceso a esta solicitud."; }
         catch (Exception) { if (version == dialogVersion) error = "No se pudo consultar la solicitud. Cierra el detalle y vuelve a abrirlo."; }
         finally { if (version == dialogVersion) busy = false; }
+        StateHasChanged();
+    }
+
+    private async Task LoadBalanceAsync(long version)
+    {
+        try
+        {
+            var ledger = await LeaveDays.ReadOwnAsync();
+            if (version != dialogVersion) return;
+            leaveLedger = ledger;
+        }
+        catch (Exception ex)
+        {
+            if (version != dialogVersion) return;
+            Logger.LogWarning(ex, "Unable to read the absence request balance.");
+            balanceUnavailable = true;
+        }
         StateHasChanged();
     }
 
@@ -304,7 +350,10 @@
     private async Task CloseAsync()
     {
         if (busy || !IsOpen) return;
+        dialogVersion++;
         IsOpen = false;
         await OnClose.InvokeAsync();
     }
+
+    public void Dispose() => dialogVersion++;
 }

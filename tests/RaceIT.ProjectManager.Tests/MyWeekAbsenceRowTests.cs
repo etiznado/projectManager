@@ -257,7 +257,7 @@ public sealed class MyWeekAbsenceRowTests
         new ServiceCollection().AddLogging().AddMemoryCache().AddSingleton(fixture.Factory).AddSingleton<AuthenticationStateProvider, AdminSession>()
             .AddScoped<WorkAccess>().AddScoped<WeeklyPlanService>().AddScoped<UserPreferencesService>().AddScoped<ActivityService>()
             .AddScoped<TemplateService>().AddScoped<WorkRecordService>().AddScoped<AccordionSessions>().AddScoped<NotificationService>()
-            .AddScoped<WeeklyAbsenceService>().AddScoped<PersonalActivityService>().AddSingleton<IJSRuntime, StaticJs>();
+            .AddScoped<WeeklyAbsenceService>().AddScoped<PersonalActivityService>().AddScoped<LeaveDayService>().AddSingleton<IJSRuntime, StaticJs>();
 
     private sealed class NoticeNavigation : NavigationManager
     {

@@ -227,7 +227,7 @@ Desde el menú de su nombre, **Mis días libres** permite a cada persona consult
 
 ### Solicitar ausencias desde Mi semana
 
-Desde «Solicitar ausencia» se elige un tipo y una o más fechas, incluso de semanas diferentes. Cada fecha propone la jornada programada de la persona y permite editar las horas. Las solicitudes nuevas admiten horas enteras positivas. Vacaciones, Enfermedad y Descanso compensatorio usan sus saldos respectivos.
+Desde «Solicitar ausencia» se elige un tipo y una o más fechas, incluso de semanas diferentes. Cada fecha propone la jornada programada de la persona y permite editar las horas. Las solicitudes nuevas admiten horas enteras positivas. Vacaciones, Enfermedad y Descanso compensatorio muestran el saldo disponible de la persona en días, incluido el cero y las fracciones exactas. Al cambiar de tipo se actualiza el indicador y se conservan las fechas y las horas capturadas. Permiso indica que no consume saldo.
 
 El selector ofrece los días con jornada positiva, incluidos los domingos que cumplan esa condición. Varias solicitudes pueden compartir una fecha cuando la suma de sus horas cabe en la jornada. El servidor comprueba la capacidad de cada día y el saldo exigido por la solicitud completa al recibirla y al aprobarla.
 

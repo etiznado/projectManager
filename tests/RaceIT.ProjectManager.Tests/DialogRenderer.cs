@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 using RaceIT.ProjectManager.Components.Forms;
+using RaceIT.ProjectManager.Components.Layout;
 using RaceIT.ProjectManager.Components.Pages;
 
 namespace RaceIT.ProjectManager.Tests;
@@ -16,6 +17,7 @@ internal sealed class DialogRenderer(IServiceProvider services)
 {
     public PersonalActivityDialog CreateDialog() => (PersonalActivityDialog)InstantiateComponent(typeof(PersonalActivityDialog));
     public WeekAbsenceDialog CreateAbsenceDialog() => (WeekAbsenceDialog)InstantiateComponent(typeof(WeekAbsenceDialog));
+    public NotificationBell CreateBell() => (NotificationBell)InstantiateComponent(typeof(NotificationBell));
     public MyWeek CreateWeek() => (MyWeek)InstantiateComponent(typeof(MyWeek));
     public WeekAbsenceDialog AbsenceDialogOf(MyWeek week)
     {
@@ -29,6 +31,9 @@ internal sealed class DialogRenderer(IServiceProvider services)
 
     public Task SetHoursAsync(WeekAbsenceDialog dialog, int field, string hours) =>
         DispatchEventAsync(Events(dialog, "oninput", "number").ElementAt(field), null, new ChangeEventArgs { Value = hours });
+
+    public Task ChangeAbsenceTypeAsync(WeekAbsenceDialog dialog, string choice) =>
+        DispatchEventAsync(Events(dialog, "onchange", null, "select").Single(), null, new ChangeEventArgs { Value = choice });
 
     public Task ClickAsync(IComponent dialog, string label) =>
         DispatchEventAsync(Events(dialog, "onclick", null, "button", label).Single(), null, new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
@@ -48,7 +53,7 @@ internal sealed class DialogRenderer(IServiceProvider services)
     private IEnumerable<ulong> Events(IComponent dialog, string eventName, string? inputType, string? element = null, string? label = null, string? id = null)
     {
         var root = GetCurrentRenderTreeFrames(GetComponentState(dialog).ComponentId);
-        var tree = dialog is MyWeek ? root : GetCurrentRenderTreeFrames(root.Array.Take(root.Count)
+        var tree = dialog is MyWeek or NotificationBell ? root : GetCurrentRenderTreeFrames(root.Array.Take(root.Count)
             .Single(f => f.FrameType == RenderTreeFrameType.Component && f.Component is WorkDialog).ComponentId);
         for (var i = 0; i < tree.Count; i++)
         {
