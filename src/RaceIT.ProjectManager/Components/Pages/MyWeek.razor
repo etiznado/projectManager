@@ -497,6 +497,7 @@ else if (!IsReadOnly && detail is not null)
     private string? handledNoticeQuery;
     private long noticeVersion;
     private bool openingNotice, noticeUnavailable, disposed;
+    private Task? initializeWeek;
     private PersonalActivityDialog? personalDialog;
     private string? personalFeedback;
 
@@ -740,7 +741,9 @@ else if (!IsReadOnly && detail is not null)
     private static decimal BarProgress(WeekTimelineBar bar, BlockVm block) =>
         Math.Clamp((block.Progress * block.Hours - bar.FromBlockHours) / bar.Hours, 0m, 1m);
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => initializeWeek = InitializeWeekAsync();
+
+    private async Task InitializeWeekAsync()
     {
         accordion = Accordions.For((await AuthenticationStateProvider.GetAuthenticationStateAsync()).User);
         weekStart = StartOfWeek(DateOnly.FromDateTime(DateTime.Today));
@@ -759,6 +762,8 @@ else if (!IsReadOnly && detail is not null)
 
     protected override async Task OnParametersSetAsync()
     {
+        if (initializeWeek is not null) await initializeWeek;
+        if (disposed) return;
         var query = NoticeQuery;
         if (string.Equals(handledNoticeQuery, query, StringComparison.Ordinal)) return;
         handledNoticeQuery = query;

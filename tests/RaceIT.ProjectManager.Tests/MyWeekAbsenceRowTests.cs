@@ -140,14 +140,19 @@ public sealed class MyWeekAbsenceRowTests
             await db.SaveChangesAsync();
         }
 
-        var navigation = new NoticeNavigation($"/mi-semana?aviso={absenceNotice.Id}");
-        var services = Services(fixture).AddSingleton<NavigationManager>(navigation).AddSupplyValueFromQueryProvider();
+        var navigation = new NoticeNavigation("/mi-semana");
+        var session = new AdminSession();
+        session.PauseInitialRead();
+        var services = Services(fixture).AddSingleton<AuthenticationStateProvider>(session)
+            .AddSingleton<NavigationManager>(navigation).AddSupplyValueFromQueryProvider();
         await using var provider = services.BuildServiceProvider();
         await using var renderer = new DialogRenderer(provider);
         await renderer.Dispatcher.InvokeAsync(async () =>
         {
             var week = renderer.CreateWeek();
             var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
+            navigation.NavigateTo($"/mi-semana?aviso={absenceNotice.Id}");
+            session.ResumeInitialRead();
             await page.QuiescenceTask;
             string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
             void Field(string name, string expected) =>
@@ -223,7 +228,21 @@ public sealed class MyWeekAbsenceRowTests
 
     private sealed class AdminSession : AuthenticationStateProvider
     {
-        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim("PersonId", "1"), new Claim("auth_source", "selector")], "Synthetic"))));
+        private TaskCompletionSource? pause;
+        private bool first = true;
+
+        public void PauseInitialRead() => pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void ResumeInitialRead() => pause?.SetResult();
+
+        public override async Task<AuthenticationState> GetAuthenticationStateAsync()
+        {
+            if (first)
+            {
+                first = false;
+                if (pause is not null) await pause.Task;
+            }
+            return new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("PersonId", "1"), new Claim("auth_source", "selector")], "Synthetic")));
+        }
     }
 }
