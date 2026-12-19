@@ -219,10 +219,16 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
     public Task AddFromPoolOnDayAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, TimelineDrop target) =>
         AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, null, target);
 
-    private async Task AddFromPoolCoreAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, int? beforeBlockId, TimelineDrop? targetDay)
+    public Task PlaceFromPoolAtQuarterHourAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision,
+        DateOnly day, int startMinutes, decimal observedHours) =>
+        AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, null, new(day, StartMinutes: startMinutes), observedHours);
+
+    private async Task AddFromPoolCoreAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision,
+        int? beforeBlockId, TimelineDrop? targetDay, decimal? observedHours = null)
     {
         await access.RequireAuthenticatedAsync();
         if (targetDay is not null) ValidateTimelineDrop(weekStart, targetDay);
+        if (observedHours is not null) ValidateQuarterHour(targetDay!.StartMinutes!.Value);
         if (expectedPreparationRevision < 0) throw new ArgumentException("La revisión de la preparación no es válida.");
         var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
@@ -266,23 +272,36 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         var insertion = beforeBlockId is int targetId ? ordered.FindIndex(b => b.Id == targetId) : ordered.Count;
         if (insertion < 0) throw new ArgumentException("El bloque de destino ya no existe en este plan.");
         var hours = pending > 0m ? pending : 1m;
+        if (distribution is null && observedHours is decimal expected && hours != expected) throw TimelineChanged();
         var startMinutes = distribution is null && targetDay is not null ? ResolveStartMinutes(targetDay, hours) : null;
+        WeekTimeline? original = null;
         if (targetDay is not null && (targetDay.Anchor is not null || startMinutes is not null))
         {
             var timeline = await ReadTimelineAsync(db, weekStart, personId, ordered);
             var anchorBlock = ValidateAnchor(ordered, timeline, targetDay, personId);
             if (anchorBlock is not null) insertion = ordered.IndexOf(anchorBlock) + (targetDay.After ? 1 : 0);
             if (startMinutes is int minute) ValidateFreeInterval(timeline, targetDay.Date, minute, hours);
+            if (observedHours is not null) original = timeline;
         }
-        for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index < insertion ? index + 1 : index + count + 1;
+        if (original is null)
+            for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index < insertion ? index + 1 : index + count + 1;
+        var firstPosition = original is null ? insertion + 1 : ordered.Select(block => block.Position).DefaultIfEmpty(0).Max() + 1;
+        var added = new List<PlanBlock>(count);
         for (var index = 0; index < count; index++)
-            db.PlanBlocks.Add(new PlanBlock { WeeklyPlan = plan, ActivityId = activityId, PlannedHours = distribution is null ? hours : distribution[dates[index]],
-                Position = insertion + index + 1, ScheduledDate = distribution is null ? targetDay?.Date : dates[index], ScheduledStartMinutes = startMinutes });
+        {
+            var block = new PlanBlock { WeeklyPlan = plan, Activity = activity, PlannedHours = distribution is null ? hours : distribution[dates[index]],
+                Position = firstPosition + index, ScheduledDate = distribution is null ? targetDay?.Date : dates[index], ScheduledStartMinutes = startMinutes };
+            db.PlanBlocks.Add(block);
+            added.Add(block);
+        }
         if (draft?.State == WeeklyDistributionDraftState.Available)
             draft.State = WeeklyDistributionDraftState.Retained;
         else if (draft is not null)
             db.WeeklyDistributionDrafts.Remove(draft);
         await db.SaveChangesAsync();
+        if (original is not null)
+            await RequireStableTimelineAsync(db, weekStart, personId, plan, original.Bars.Select(bar => RenderedInterval.From(bar)),
+                new(added[0].Id, targetDay!.Date, startMinutes!.Value, hours));
         await transaction.CommitAsync();
     }
 

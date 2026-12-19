@@ -12,7 +12,7 @@
 @inject UserPreferencesService Preferences
 
 <PageTitle>Mi semana | RaceIT</PageTitle>
-<div class="week-workspace" @onkeydown="OnWorkspaceKeyDown">
+<div class="week-workspace" @ref="dragWorkspace" data-week-version="@DragVersion" @onkeydown="OnWorkspaceKeyDownAsync">
 @if (error is not null) { <p role="alert">@error</p> }
 
 <div class="week-toolbar">
@@ -99,7 +99,9 @@
                         <div class="pool-group-items">
                             @foreach (var row in group.Rows)
                             {
-                                <div @key="row.Activity.Id" class="pool-card" draggable="true" @ondragstart="() => BeginPoolDrag(row.Activity.Id)" @ondragend="EndDrag">
+                                <div @key="row.Activity.Id" class="pool-card" draggable="@CanDrag"
+                                     data-week-drag="@PoolDragKey(row.Activity.Id)" data-week-prepared="@(preparations.ContainsKey(row.Activity.Id) ? "true" : "false")"
+                                     @ondragstart="() => BeginPoolDrag(row)" @ondragend="EndDrag">
                                     <div class="pool-card-heading">
                                         <span class="drag-grip" aria-hidden="true">⠿</span>
                                         <div class="link" @onclick="() => SelectAsync(row.Activity.Id)"><strong>@row.Activity.Title</strong></div>
@@ -126,7 +128,7 @@
                     {
                         <div @key="day.Date" class="timeline-date @(day.Date == WeeklyAbsenceService.ColoradoToday ? "today" : null)"
                              aria-current="@(day.Date == WeeklyAbsenceService.ColoradoToday ? "date" : null)"
-                             @ondragover:preventDefault="@CanEditWeek" @ondrop="() => DropOnTimelineAsync(new(day.Date))">
+                             @ondragover:preventDefault="@CanDropPreparedOnHeader" @ondrop="() => DropOnHeaderAsync(day.Date)">
                             <strong>@day.Date.ToString("ddd d", SpanishCulture)</strong>
                             <span>@Duration(day.Capacity)</span>
                             @if (day.Excess > 0m)
@@ -137,6 +139,7 @@
                     }
                 </div>
                 <div class="timeline-chart" aria-label="Horas acumuladas por día">
+                    <div class="timeline-drop-guide" data-week-drop-guide hidden aria-hidden="true"></div>
                     <div class="timeline-axis">
                         @foreach (var hour in HourMarks())
                         {
@@ -145,9 +148,9 @@
                     </div>
                     @foreach (var day in timelineDays)
                     {
-                        <div @key="day.Date" @ref="dayDropElements[day.Date]" class="timeline-day" data-date="@day.Date.ToString("yyyy-MM-dd")"
+                        <div @key="day.Date" class="timeline-day" data-date="@DragDate(day.Date)" data-pixels-per-hour="@Num(TimelinePixelsPerHour)"
                              aria-label="@TimelineDayLabel(day)" title="@TimelineDayLabel(day)"
-                             @ondragover:preventDefault="@CanEditWeek" @ondrop="e => DropOnTimelineAsync(new(day.Date), e.ClientY)">
+                             @ondrop="e => DropOnTimelineAsync(day.Date, e)">
                             <div class="timeline-capacity" style="top:@(Num(day.Capacity * TimelinePixelsPerHour))px" aria-hidden="true"></div>
                             @foreach (var bar in day.Bars)
                             {
@@ -155,14 +158,15 @@
                                 var label = TimelineLabel(bar, block);
                                 var contextVersion = weekContextVersion;
                                 var shortBar = bar.Hours * TimelinePixelsPerHour < 38m;
+                                var progress = BarProgress(bar, block);
+                                var partialProgress = progress is > 0m and < 1m && block.Status != ActivityStatus.Completed;
                                 <button @key="bar.BlockId" type="button" class="timeline-bar @BarClass(block) @(shortBar ? "short-bar" : null)"
                                         style="top:@(Num(bar.Start * TimelinePixelsPerHour))px;height:@(Num(bar.Hours * TimelinePixelsPerHour))px"
                                         aria-label="@label" title="@label" draggable="@CanDrag" disabled="@ContextBusy"
+                                        data-week-drag="@BarDragKey(bar)"
                                         @ondragstart="() => BeginBarDrag(bar)" @ondragend="EndDrag"
-                                        @ondragover:preventDefault="@CanEditWeek" @ondrop:stopPropagation="@CanEditWeek"
-                                        @ondrop="e => DropOnTimelineAsync(new(day.Date, bar, (decimal)e.OffsetY > bar.Hours * TimelinePixelsPerHour / 2m))"
                                         @onclick="() => SelectCalendarBlockAsync(bar, contextVersion)">
-                                    <span class="timeline-progress" style="height:@Pct(BarProgress(bar, block), 1m)%" aria-hidden="true"></span>
+                                    <span class="timeline-progress @(partialProgress ? "partial-progress" : null)" style="height:@Pct(progress, 1m)%" aria-hidden="true"></span>
                                     <strong class="bar-title">@block.Title</strong>
                                     <span class="bar-duration">@Duration(bar.Hours)</span>
                                 </button>
@@ -175,7 +179,7 @@
                     <div class="timeline-other-days" aria-label="Días sin jornada">
                         @foreach (var day in timeline.Days.Where(day => !timelineDays.Contains(day)))
                         {
-                            <span @ondragover:preventDefault @ondrop="() => DropOnTimelineAsync(new(day.Date))">@day.Date.ToString("ddd d", SpanishCulture)</span>
+                            <span @ondragover:preventDefault @ondrop="() => DropOnTimelineAsync(day.Date)">@day.Date.ToString("ddd d", SpanishCulture)</span>
                         }
                     </div>
                 }
@@ -188,6 +192,7 @@
                             var block = blocksById[bar.BlockId];
                             var contextVersion = weekContextVersion;
                             <button @key="bar.BlockId" type="button" class="secondary timeline-undated @BarClass(block)"
+                                    data-week-drag="@BarDragKey(bar)"
                                     draggable="@CanDrag" disabled="@ContextBusy" @ondragstart="() => BeginBarDrag(bar)" @ondragend="EndDrag"
                                     @onclick="() => SelectCalendarBlockAsync(bar, contextVersion)">
                                 <strong>@block.Title</strong> · @Duration(bar.Hours)
@@ -556,38 +561,58 @@ else if (!IsReadOnly && detail is not null)
     private int raceYear = DateTime.Today.Year;
     private List<Continuation> continuations = [];
     private string? error;
-    private sealed record WeekDrag(int ActivityId, DateOnly SourceWeek, WeekTimelineBar? Bar,
-        IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> Snapshot, long PreparationRevision = 0);
+    private sealed record WeekDrag(int ActivityId, DateOnly SourceWeek, long ContextVersion, WeekTimelineBar? Bar,
+        IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> Snapshot, long PreparationRevision = 0, decimal Hours = 0m)
+    {
+        public string SourceKey => Bar is { } bar ? BarDragKey(bar) : PoolDragKey(ActivityId);
+    }
+    private sealed record WeekDropPreview(int? Minutes);
     private WeekDrag? dragged;
     private bool poolDropActive;
     private long dropTargetVersion;
     private ElementReference poolDropElement;
     private ElementReference collapsedPoolDropElement;
-    private readonly Dictionary<DateOnly, ElementReference> dayDropElements = [];
+    private ElementReference dragWorkspace;
     private IJSObjectReference? dropModule;
     private bool savingDrop;
     private bool generatingTemplate;
     private bool PoolCollapsed => !accordion.IsExpanded(AccordionGroup.WeeklyPool);
+    private bool CanDropPreparedOnHeader => CanEditWeek && dragged is { Bar: null, PreparationRevision: > 0 };
+    private string DragVersion => weekContextVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static string DragDate(DateOnly date) => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    private static string PoolDragKey(int activityId) => FormattableString.Invariant($"pool:{activityId}");
+    private static string BarDragKey(WeekTimelineBar bar) =>
+        FormattableString.Invariant($"bar:{bar.BlockId}:{(bar.Date is { } date ? DragDate(date) : "")}");
 
-    private void BeginPoolDrag(int activityId)
+    private void BeginPoolDrag(ActivityService.ActivityRow row)
     {
         if (!CanEditWeek || ContextBusy) return;
         EndDrag();
-        dragged = new(activityId, weekStart, null, [], preparations.GetValueOrDefault(activityId)?.Revision ?? 0);
+        var activityId = row.Activity.Id;
+        dragged = new(activityId, weekStart, weekContextVersion, null, [], preparations.GetValueOrDefault(activityId)?.Revision ?? 0,
+            row.RemainingHours > 0m ? row.RemainingHours : 1m);
     }
 
     private void BeginBarDrag(WeekTimelineBar bar)
     {
         if (!CanEditWeek || ContextBusy) return;
         EndDrag();
-        dragged = new(bar.ActivityId, weekStart, bar, CaptureActivityBlocks(bar.ActivityId));
+        dragged = new(bar.ActivityId, weekStart, weekContextVersion, bar, CaptureActivityBlocks(bar.ActivityId));
     }
 
     public async ValueTask DisposeAsync()
     {
         await dayRefresh.CancelAsync();
         dayRefresh.Dispose();
-        if (dropModule is not null) { try { await dropModule.DisposeAsync(); } catch (JSDisconnectedException) { } }
+        if (dropModule is not null)
+        {
+            try
+            {
+                await dropModule.InvokeVoidAsync("detachWeekDrag", dragWorkspace);
+                await dropModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+        }
     }
 
     private void EndDrag()
@@ -627,37 +652,59 @@ else if (!IsReadOnly && detail is not null)
     {
         var payload = dragged;
         EndDrag();
-        if (payload?.Bar is null || payload.SourceWeek != weekStart) return;
+        if (payload?.Bar is null || payload.SourceWeek != weekStart || payload.ContextVersion != weekContextVersion) return;
         await ReturnActivityToPoolAsync(payload.ActivityId, payload.SourceWeek, payload.Snapshot);
     }
 
-    private void OnWorkspaceKeyDown(KeyboardEventArgs e) { if (e.Key == "Escape") EndDrag(); }
+    private async Task OnWorkspaceKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape") return;
+        EndDrag();
+        await CancelNativeDragAsync();
+    }
 
-    private async Task DropOnTimelineAsync(WeeklyPlanService.TimelineDrop target, double? clientY = null)
+    private async Task CancelNativeDragAsync()
+    {
+        if (dropModule is null) return;
+        try { await dropModule.InvokeVoidAsync("cancelWeekDrag", dragWorkspace); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private Task DropOnHeaderAsync(DateOnly date) =>
+        CanDropPreparedOnHeader ? DropOnTimelineAsync(date) : Task.CompletedTask;
+
+    private async Task DropOnTimelineAsync(DateOnly date, DragEventArgs? release = null)
     {
         var payload = dragged;
         EndDrag();
-        if (!CanEditWeek || ContextBusy || payload is null || payload.SourceWeek != weekStart) return;
+        if (!CanEditWeek || ContextBusy || payload is null || payload.SourceWeek != weekStart ||
+            payload.ContextVersion != weekContextVersion) return;
         savingDrop = true;
         error = null;
         try
         {
-            if (clientY is double point && (payload.Bar is null || payload.Bar.Date == target.Date))
+            if (release is not null)
             {
-                var contextVersion = weekContextVersion;
-                var scale = TimelinePixelsPerHour;
-                if (!dayDropElements.TryGetValue(target.Date, out var element))
+                var preview = dropModule is null ? null : await dropModule.InvokeAsync<WeekDropPreview?>("consumeWeekDrop",
+                    dragWorkspace, payload.SourceKey, DragDate(date), DragVersion, release.ClientX, release.ClientY);
+                if (preview is null || payload.ContextVersion != weekContextVersion)
                     throw new ArgumentException("Ya no está disponible la posición seleccionada.");
-                dropModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./weekDrop.js");
-                var minutes = await dropModule.InvokeAsync<int?>("elapsedMinuteAt", element, point, scale);
-                if (minutes is null || contextVersion != weekContextVersion)
+                if (preview.Minutes is int minute)
+                {
+                    if (payload.Bar is { } placed)
+                        await Plan.MoveTimelineBarAtQuarterHourAsync(payload.SourceWeek, placed, date, minute);
+                    else
+                        await Plan.PlaceFromPoolAtQuarterHourAsync(payload.ActivityId, payload.SourceWeek, payload.PreparationRevision,
+                            date, minute, payload.Hours);
+                    return;
+                }
+                if (payload is not { Bar: null, PreparationRevision: > 0 })
                     throw new ArgumentException("Ya no está disponible la posición seleccionada.");
-                target = target with { StartMinutes = minutes };
             }
             if (payload.Bar is { } bar)
-                await Plan.MoveTimelineBarAsync(payload.SourceWeek, bar, target);
+                await Plan.MoveTimelineBarAsync(payload.SourceWeek, bar, new(date));
             else
-                await Plan.AddFromPoolOnDayAsync(payload.ActivityId, payload.SourceWeek, payload.PreparationRevision, target);
+                await Plan.AddFromPoolOnDayAsync(payload.ActivityId, payload.SourceWeek, payload.PreparationRevision, new(date));
         }
         catch (Exception ex) { error = ex.Message; }
         finally
@@ -716,8 +763,6 @@ else if (!IsReadOnly && detail is not null)
             timeline = WeekTimeline.Build(layout);
             var dates = layout.VisibleDays.Select(day => day.Date).ToHashSet();
             timelineDays = timeline.Days.Where(day => dates.Count == 0 || dates.Contains(day.Date)).ToList();
-            foreach (var date in dayDropElements.Keys.Where(date => !timelineDays.Any(day => day.Date == date)).ToArray())
-                dayDropElements.Remove(date);
             blocks = layout.Blocks.Select(b => new BlockVm
             {
                 BlockId = b.BlockId, ActivityId = b.ActivityId, Title = b.Title, Hours = b.PlannedHours,
@@ -837,6 +882,7 @@ else if (!IsReadOnly && detail is not null)
         changingContext = true;
         weekContextVersion++;
         EndDrag();
+        await CancelNativeDragAsync();
         CloseDetail();
         focusWeekViewer = false;
         error = null;
@@ -901,7 +947,16 @@ else if (!IsReadOnly && detail is not null)
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender) _ = RefreshAtMidnightAsync(dayRefresh.Token);
+        if (firstRender)
+        {
+            _ = RefreshAtMidnightAsync(dayRefresh.Token);
+            try
+            {
+                dropModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./weekDrop.js");
+                await dropModule.InvokeVoidAsync("attachWeekDrag", dragWorkspace);
+            }
+            catch (JSDisconnectedException) { }
+        }
         if (focusCreateActivityModal)
         {
             focusCreateActivityModal = false;
