@@ -58,6 +58,18 @@
 .fronts-needs-decision { --tone: #ffc977; --tone-bg: #493820; }
 .fronts-waiting { --tone: #a9b8ff; --tone-bg: #2c3354; }
 .fronts-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.fronts-card-head .fronts-context { min-width: 0; }
+.fronts-card-meta { display: flex; flex-direction: column; align-items: flex-end; flex: none; gap: 4px; }
+.fronts-monitor-review {
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    padding: 2px 5px; color: #b8c8d6; border: 1px solid #385062; border-radius: 5px;
+    font-size: .7rem; line-height: 1.2; font-variant-numeric: tabular-nums;
+}
+.fronts-monitor-review svg { width: .8rem; height: .8rem; flex: none; }
+.fronts-monitor-review-label {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 .fronts-context { margin: 0; color: #aebecb; font-size: clamp(11px, .72vw, 14px); font-weight: 730; letter-spacing: .06em; text-transform: uppercase; }
 .fronts-status { flex: none; color: var(--tone); background: var(--tone-bg); border: 1px solid var(--tone); padding: 7px 12px; border-radius: 999px; font-size: clamp(14px, .85vw, 16px); font-weight: 800; white-space: nowrap; }
 .fronts-card h2 { margin: 14px 0 17px; font-size: clamp(22px, 1.36vw, 27px); line-height: 1.15; letter-spacing: -.025em; }
@@ -112,7 +124,6 @@
     .fronts-refresh { grid-row: 3; grid-column: 1 / -1; justify-self: center; }
     .fronts-advance-heading .fronts-detail-label { font-size: 11px; letter-spacing: .03em; }
     .fronts-advance-heading time { font-size: 11px; }
-    .fronts-card-head { flex-wrap: wrap; }
     .fronts-filter { padding: 9px 14px; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -694,6 +694,135 @@ public sealed class JarvisOpenFrontApiTests
         Assert.Empty(await check.OpenFrontChanges.ToListAsync());
     }
 
+    [Fact]
+    public async Task Monitor_reviews_update_only_the_verified_cards_and_preserve_progress()
+    {
+        await using var fixture = await Fixture.CreateAsync([1, 2]);
+        const string route = JarvisOpenFrontEndpoints.Prefix;
+        var originalProgress = await fixture.Client.PostAsJsonAsync(route + "/1/advances", new { expectedRevision = 0, text = "Avance guardado" });
+        Assert.Equal(HttpStatusCode.OK, originalProgress.StatusCode);
+        var originalFronts = await fixture.Client.GetFromJsonAsync<OpenFrontDto[]>(route);
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            Assert.All(await db.OpenFronts.ToListAsync(), front => Assert.Null(front.LastMonitorReviewAtUtc));
+            Assert.Equal(1, await db.OpenFrontChanges.CountAsync());
+        }
+
+        var firstReview = new DateTimeOffset(2026, 1, 1, 12, 30, 0, TimeSpan.Zero);
+        var laterReview = firstReview.AddDays(1).AddMilliseconds(125);
+        Assert.Equal(HttpStatusCode.NoContent, (await fixture.Client.PutAsJsonAsync(route + "/1/monitor-review",
+            new { reviewedAtUtc = "2026-01-01T12:30:00Z" })).StatusCode);
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+            Assert.Equal(firstReview, (await db.OpenFronts.FindAsync(1))!.LastMonitorReviewAtUtc);
+        Assert.Equal(HttpStatusCode.NoContent, (await fixture.Client.PutAsJsonAsync(route + "/2/monitor-review",
+            new { reviewedAtUtc = firstReview })).StatusCode);
+
+        foreach (var observation in new[] { laterReview, laterReview, firstReview })
+            Assert.Equal(HttpStatusCode.NoContent, (await fixture.Client.PutAsJsonAsync(route + "/1/monitor-review",
+                new { reviewedAtUtc = observation })).StatusCode);
+
+        Assert.Equal(originalFronts, await fixture.Client.GetFromJsonAsync<OpenFrontDto[]>(route));
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            Assert.Equal(laterReview, (await db.OpenFronts.FindAsync(1))!.LastMonitorReviewAtUtc);
+            Assert.Equal(firstReview, (await db.OpenFronts.FindAsync(2))!.LastMonitorReviewAtUtc);
+            Assert.Null((await db.OpenFronts.FindAsync(3))!.LastMonitorReviewAtUtc);
+            var history = Assert.Single(await db.OpenFrontChanges.ToListAsync());
+            Assert.Equal("Avance guardado", history.NewValue);
+            Assert.Equal(originalFronts![0].UpdatedAtUtc, history.AtUtc);
+        }
+
+        var nextProgress = await fixture.Client.PostAsJsonAsync(route + "/1/advances",
+            new { expectedRevision = originalFronts![0].Revision, text = "Otro avance" });
+        Assert.Equal(HttpStatusCode.OK, nextProgress.StatusCode);
+        await using var after = await fixture.Factory.CreateDbContextAsync();
+        var card = await after.OpenFronts.FindAsync(1);
+        Assert.Equal("Otro avance", card!.LastAdvance);
+        Assert.Equal(originalFronts[0].Revision + 1, card.Revision);
+        Assert.Equal(laterReview, card.LastMonitorReviewAtUtc);
+    }
+
+    [Fact]
+    public async Task Monitor_reviews_require_a_valid_utc_instant_and_the_current_connector_grant()
+    {
+        await using var fixture = await Fixture.CreateAsync([1, 3]);
+        const string prefix = JarvisOpenFrontEndpoints.Prefix;
+        const string route = prefix + "/1/monitor-review";
+        var valid = new { reviewedAtUtc = "2026-01-01T12:30:00Z" };
+        fixture.Client.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client.PutAsJsonAsync(route, valid)).StatusCode);
+        fixture.Client.DefaultRequestHeaders.Authorization = new("Bearer", fixture.Token);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.Client.PutAsJsonAsync("http://localhost" + route, valid)).StatusCode);
+        foreach (var id in new[] { 2, 3, 999 })
+            Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.PutAsJsonAsync(prefix + $"/{id}/monitor-review", valid)).StatusCode);
+
+        var invalid = new[]
+        {
+            """{}""",
+            """{"reviewedAtUtc":null}""",
+            """{"reviewedAtUtc":123}""",
+            """{"reviewedAtUtc":"2026-01-01"}""",
+            """{"reviewedAtUtc":"2026-01-01T12:30:00"}""",
+            """{"reviewedAtUtc":"2026-01-01T12:30:00-07:00"}""",
+            """{"reviewedAtUtc":"0001-01-01T00:00:00Z"}""",
+            """{"reviewedAtUtc":"9999-01-01T00:00:00Z"}""",
+            """{"reviewedAtUtc":"2026-01-01T12:30:00Z","personId":2}"""
+        };
+        foreach (var json in invalid)
+        {
+            using var body = new StringContent(json, Encoding.UTF8, "application/json");
+            Assert.Equal(HttpStatusCode.BadRequest, (await fixture.Client.PutAsync(route, body)).StatusCode);
+        }
+
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        Assert.All(await db.OpenFronts.ToListAsync(), front => Assert.Null(front.LastMonitorReviewAtUtc));
+        Assert.Empty(await db.OpenFrontChanges.ToListAsync());
+        var owner = (await db.People.FindAsync(1))!;
+        owner.IsActive = false;
+        await db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Client.PutAsJsonAsync(route, valid)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Monitor_review_does_not_acknowledge_an_unapplied_write()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        // Model a zero-row update followed by a read that can see the eligible card.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER skip_review_update BEFORE UPDATE OF LastMonitorReviewAtUtc ON OpenFronts
+            BEGIN
+                SELECT RAISE(IGNORE);
+            END;
+            """);
+
+        var response = await fixture.Client.PutAsJsonAsync(JarvisOpenFrontEndpoints.Prefix + "/1/monitor-review",
+            new { reviewedAtUtc = "2026-01-01T12:30:00Z" });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Null((await db.OpenFronts.FindAsync(1))!.LastMonitorReviewAtUtc);
+    }
+
+    [Fact]
+    public async Task Monitor_review_is_visible_to_a_collaborator_under_existing_radar_permissions()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var service = new OpenFrontService(fixture.Factory);
+        await service.AddCollaboratorsAsync(Fixture.Person(), 1, [2]);
+        var reviewedAtUtc = new DateTimeOffset(2026, 1, 1, 12, 30, 0, TimeSpan.Zero);
+        var response = await fixture.Client.PutAsJsonAsync(JarvisOpenFrontEndpoints.Prefix + "/1/monitor-review", new { reviewedAtUtc });
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            db.People.Add(new Person { Id = 3, Name = "Synthetic unshared", IsActive = true });
+            await db.SaveChangesAsync();
+        }
+
+        var visible = await service.ListAsync(Fixture.Person(2));
+        Assert.Equal(reviewedAtUtc, Assert.Single(visible, front => front.Id == 1).LastMonitorReviewAtUtc);
+        Assert.Empty(await service.ListAsync(Fixture.Person(3)));
+    }
+
     private static async Task<OpenFrontDto> ObserveAsync(HttpClient client, string route, string phase, string? title = null)
     {
         using var response = await client.PutAsJsonAsync(route, new { phase, title });
@@ -732,8 +861,9 @@ public sealed class JarvisOpenFrontApiTests
         }.Concat(grants.Select((id, index) => new KeyValuePair<string, string?>("Authentication:Jarvis:AllowedFrontIds:" + index, id.ToString())))
             .ToDictionary(x => x.Key, x => x.Value);
 
-        public static ClaimsPrincipal Person() => new(new ClaimsIdentity([
-            new Claim("PersonId", "1"), new Claim("auth_source", "google"), new Claim(ClaimTypes.Role, "Administrador")], "Cookies"));
+        public static ClaimsPrincipal Person(int id = 1) => new(new ClaimsIdentity([
+            new Claim("PersonId", id.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new Claim("auth_source", "google"), new Claim(ClaimTypes.Role, "Administrador")], "Cookies"));
 
         public string BrowserCookie()
         {

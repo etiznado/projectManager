@@ -50,20 +50,37 @@
             {
                 var front = card.Front;
                 var isOwner = front.PersonId == currentPersonId;
+                var showStatus = !isOwner || (front.GitHubRepository is not null && front.GitHubIssueNumber.HasValue);
                 <article class="fronts-card @OpenFrontPresentation.StatusClass(front.Status)" @key="front.Id">
                     <div class="fronts-card-head">
                         @if (front.GitHubRepository is { } repository && front.GitHubIssueNumber is { } issueNumber)
                         {
                             <a class="fronts-context" href="@($"https://github.com/{repository}/issues/{issueNumber}")">Race Control · @repository #@issueNumber</a>
-                            <span class="fronts-status">@OpenFrontPresentation.Label(front.Status)</span>
                         }
                         else
                         {
                             <p class="fronts-context">@(front.Context ?? "Frente independiente")</p>
-                            @if (!isOwner)
-                            {
-                                <span class="fronts-status">@OpenFrontPresentation.Label(front.Status)</span>
-                            }
+                        }
+                        @if (front.LastMonitorReviewAtUtc.HasValue || showStatus)
+                        {
+                            <div class="fronts-card-meta">
+                                @if (front.LastMonitorReviewAtUtc is { } reviewedAtUtc)
+                                {
+                                    <span class="fronts-monitor-review" title="Última revisión del monitor">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                                             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="3" y="3" width="18" height="13" rx="2" />
+                                            <path d="M12 16v5m-4 0h8" />
+                                        </svg>
+                                        <span class="fronts-monitor-review-label">Última revisión del monitor </span>
+                                        <time datetime="@reviewedAtUtc.ToString("O")">@reviewedAtUtc.ToLocalTime().ToString("dd/MM/yy")</time>
+                                    </span>
+                                }
+                                @if (showStatus)
+                                {
+                                    <span class="fronts-status">@OpenFrontPresentation.Label(front.Status)</span>
+                                }
+                            </div>
                         }
                     </div>
                     <h2><span class="fronts-id">#@front.Id</span> · @front.Title</h2>

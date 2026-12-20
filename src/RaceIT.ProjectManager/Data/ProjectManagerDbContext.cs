@@ -240,6 +240,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
                 value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero));
             model.Entity<WorkRecord>().Property(record => record.Start).HasConversion(instant);
             model.Entity<WorkRecord>().Property(record => record.End).HasConversion(instant);
+            model.Entity<OpenFront>().Property(front => front.LastMonitorReviewAtUtc).HasConversion(instant);
         }
 
         // Cuenta administradora inicial; jornada por defecto repartida de lunes a sábado.

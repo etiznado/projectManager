@@ -186,6 +186,21 @@ public sealed partial class OpenFrontService(IDbContextFactory<ProjectManagerDbC
     public Task<OpenFront> UpdateNextStepForConnectorAsync(ClaimsPrincipal actor, int frontId, string text, long expectedRevision) =>
         MutateAsync(actor, frontId, expectedRevision, "nextStep", null, text, true);
 
+    public async Task RecordMonitorReviewAsync(ClaimsPrincipal actor, int frontId, DateTimeOffset reviewedAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var personId = await RequireConnectorAsync(db, actor);
+        if (reviewedAtUtc.Offset != TimeSpan.Zero || reviewedAtUtc == DateTimeOffset.MinValue || reviewedAtUtc > DateTimeOffset.UtcNow)
+            throw new ArgumentException("El instante de revisión no es válido.");
+
+        var eligible = ConnectorFronts(db, personId).Where(front => front.Id == frontId && front.Person.IsActive);
+        var updated = await eligible.Where(front => front.LastMonitorReviewAtUtc == null || front.LastMonitorReviewAtUtc < reviewedAtUtc)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(front => front.LastMonitorReviewAtUtc, reviewedAtUtc), cancellationToken);
+        if (updated == 0 && !await eligible.AnyAsync(front => front.LastMonitorReviewAtUtc >= reviewedAtUtc, cancellationToken))
+            throw new OpenFrontUnavailableException();
+    }
+
     private async Task<OpenFront> MutateAsync(ClaimsPrincipal actor, int frontId, long expectedRevision, string field,
         OpenFrontStatus? status, string? text, bool isConnector)
     {

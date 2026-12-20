@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using RaceIT.ProjectManager.Domain;
@@ -91,6 +92,18 @@ public static class JarvisOpenFrontEndpoints
             Results.Ok(OpenFrontDto.From(await service.RecordAdvanceForConnectorAsync(user, frontId, request.Text, request.ExpectedRevision))));
         group.MapPut("/{frontId:int}/next-step", async (int frontId, TextRequest request, ClaimsPrincipal user, OpenFrontService service) =>
             Results.Ok(OpenFrontDto.From(await service.UpdateNextStepForConnectorAsync(user, frontId, request.Text, request.ExpectedRevision))));
+        group.MapPut("/{frontId:int}/monitor-review", async (int frontId, MonitorReviewRequest request, ClaimsPrincipal user,
+            OpenFrontService service, CancellationToken cancellationToken) =>
+        {
+            if (request.ReviewedAtUtc.ValueKind != JsonValueKind.String ||
+                !request.ReviewedAtUtc.TryGetDateTimeOffset(out var reviewedAtUtc) ||
+                request.ReviewedAtUtc.GetString() is not { } timestamp ||
+                !(timestamp.EndsWith('Z') || timestamp.EndsWith("+00:00", StringComparison.Ordinal)))
+                throw new ArgumentException("La revisión requiere un instante en UTC.");
+
+            await service.RecordMonitorReviewAsync(user, frontId, reviewedAtUtc, cancellationToken);
+            return Results.NoContent();
+        });
         group.MapJarvisRadarOperations();
         return endpoints;
     }
@@ -118,6 +131,12 @@ public sealed record StatusRequest
 {
     public required long ExpectedRevision { get; init; }
     public required OpenFrontStatus Status { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record MonitorReviewRequest
+{
+    public required JsonElement ReviewedAtUtc { get; init; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
