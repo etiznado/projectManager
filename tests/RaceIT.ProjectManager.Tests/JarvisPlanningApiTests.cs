@@ -88,6 +88,45 @@ public sealed class JarvisPlanningApiTests
     }
 
     [Fact]
+    public async Task Search_combines_kind_and_exact_initiative_or_project_names_and_ids()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await using (var db = await f.Factory.CreateDbContextAsync())
+        {
+            db.Initiatives.AddRange(
+                new Initiative { Id = 10, Name = "Project Manager" },
+                new Initiative { Id = 11, Name = "Otra iniciativa" });
+            db.Projects.AddRange(
+                new Project { Id = 10, Name = "Mantenimiento", InitiativeId = 10, PersonId = 2 },
+                new Project { Id = 11, Name = "Mantenimiento", InitiativeId = 11 },
+                new Project { Id = 12, Name = "Mantenimiento" });
+            db.Activities.AddRange(
+                new Activity { Id = 10, Title = "Revisar alertas", ProjectId = 10, PersonId = 2 },
+                new Activity { Id = 11, Title = "Revisar alertas", ProjectId = 11 },
+                new Activity { Id = 12, Title = "Revisar alertas", ProjectId = 12 },
+                new Activity { Id = 13, Title = "Revisar alertas" });
+            await db.SaveChangesAsync();
+        }
+
+        var initiative = new PlanningPathSegmentDto("initiative", 10, "Project Manager");
+        var project = new PlanningPathSegmentDto("project", 10, "Mantenimiento");
+        var activity = new PlanningPathSegmentDto("activity", 10, "Revisar alertas");
+        AssertSearchResult(Assert.Single(await f.Search("Mantenimiento", ("kind", " PROJECT "),
+            ("initiative", " project manager "))), "Open", initiative, project);
+        AssertSearchResult(Assert.Single(await f.Search("Project Manager", ("kind", "initiative"),
+            ("initiativeId", "10"))), "Open", initiative);
+        AssertSearchResult(Assert.Single(await f.Search("Revisar alertas", ("kind", "activity"),
+            ("initiativeId", "10"), ("project", "mantenimiento"))), "Pending", initiative, project, activity);
+        AssertSearchResult(Assert.Single(await f.Search("Revisar alertas", ("kind", "activity"),
+            ("initiativeId", "10"), ("projectId", "10"))), "Pending", initiative, project, activity);
+        Assert.Equal(new[] { 10, 11, 12 }, (await f.Search("Revisar alertas", ("project", "Mantenimiento"))).Select(x => x.Id));
+        Assert.Empty(await f.Search("Revisar alertas", ("initiativeId", "10"), ("projectId", "11")));
+        Assert.Empty(await f.Search("Mantenimiento", ("initiative", "Manager")));
+        Assert.Empty(await f.Search("Mantenimiento", ("initiative", "Project Manager"), ("initiativeId", "11")));
+        Assert.Empty(await f.Search("Revisar alertas", ("project", "Mantenimiento"), ("projectId", "999")));
+    }
+
+    [Fact]
     public async Task Search_includes_independent_and_other_owners_records()
     {
         await using var f = await Fixture.CreateAsync();
@@ -114,7 +153,7 @@ public sealed class JarvisPlanningApiTests
     public async Task Search_requires_the_existing_https_bearer_and_an_active_person()
     {
         await using var f = await Fixture.CreateAsync();
-        var path = Fixture.Path("search") + "?q=radio";
+        var path = Fixture.Path("search") + "?q=radio&kind=activity&initiativeId=10&project=Radio";
         var insecureUri = new UriBuilder(new Uri(f.Client.BaseAddress!, path)) { Scheme = "http", Port = -1 }.Uri;
         using (var insecure = await f.Client.GetAsync(insecureUri))
             Assert.Equal(HttpStatusCode.Unauthorized, insecure.StatusCode);
@@ -134,7 +173,7 @@ public sealed class JarvisPlanningApiTests
         Assert.Equal(HttpStatusCode.Forbidden, inactive.StatusCode);
         using var body = JsonDocument.Parse(await inactive.Content.ReadAsStringAsync());
         Assert.Equal("forbidden", body.RootElement.GetProperty("error").GetString());
-        using var inactiveWithInvalidQuery = await f.Client.GetAsync(Fixture.Path("search"));
+        using var inactiveWithInvalidQuery = await f.Client.GetAsync(path + "&projectId=invalid");
         Assert.Equal(HttpStatusCode.Forbidden, inactiveWithInvalidQuery.StatusCode);
     }
 
@@ -152,6 +191,22 @@ public sealed class JarvisPlanningApiTests
             Assert.Equal("invalid_input", body.RootElement.GetProperty("error").GetString());
         }
         Assert.Empty(await f.Search(" " + new string('x', 200) + " "));
+    }
+
+    [Theory]
+    [InlineData("kind=activities")]
+    [InlineData("initiative=%20")]
+    [InlineData("project=")]
+    [InlineData("initiativeId=0")]
+    [InlineData("projectId=2147483648")]
+    [InlineData("projectId=Mantenimiento")]
+    public async Task Search_rejects_malformed_filters(string filter)
+    {
+        await using var f = await Fixture.CreateAsync();
+        using var response = await f.Client.GetAsync(Fixture.Path("search") + "?q=radio&" + filter);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_input", body.RootElement.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -1231,9 +1286,12 @@ public sealed class JarvisPlanningApiTests
         public IDbContextFactory<ProjectManagerDbContext> Factory => app.Services.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
         public static string Path(string collection, int? id = null) => JarvisPlanningEndpoints.Prefix + "/" + collection + (id is null ? "" : "/" + id);
         public void Authenticate() => Client.DefaultRequestHeaders.Authorization = new("Bearer", token);
-        public async Task<PlanningSearchResultDto[]> Search(string query)
+        public async Task<PlanningSearchResultDto[]> Search(string query, params (string Key, string Value)[] filters)
         {
-            using var response = await Client.GetAsync(Path("search") + "?q=" + Uri.EscapeDataString(query));
+            var path = Path("search") + "?q=" + Uri.EscapeDataString(query);
+            foreach (var (key, value) in filters)
+                path += "&" + key + "=" + Uri.EscapeDataString(value);
+            using var response = await Client.GetAsync(path);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
             return (await response.Content.ReadFromJsonAsync<PlanningSearchResultDto[]>())!;

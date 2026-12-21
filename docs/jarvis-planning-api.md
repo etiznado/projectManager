@@ -87,6 +87,18 @@ Cada resultado contiene `kind`, `id`, `name`, `status` y `path`. El orden es ini
 
 `path` es un arreglo de segmentos con `kind`, `id` y `name`, desde el ancestro disponible hasta el propio resultado. Para un registro sin padre contiene solo su propio segmento. En una actividad de proyecto independiente contiene el proyecto y la actividad. Para mostrar una ruta pueden unirse los nombres como «Tracking → S25 satelital → Probar SMS manual por satélite». Los IDs de los segmentos distinguen jerarquías cuyos nombres coinciden.
 
+La consulta `q` se puede combinar con cualquiera de estos filtros opcionales.
+
+| Parámetros | Coincidencia |
+| --- | --- |
+| `kind` | Tipo del resultado. Admite `initiative`, `project` y `activity` |
+| `initiative`, `initiativeId` | Nombre exacto o ID de la iniciativa de la ruta, incluida la propia iniciativa |
+| `project`, `projectId` | Nombre exacto o ID del proyecto de la ruta, incluido el propio proyecto |
+
+Todos los filtros enviados deben cumplirse, incluso si se envían nombre e ID del mismo tipo. Los nombres de filtro admiten entre 1 y 200 caracteres después de recortar espacios y distinguen acentos. Tanto los nombres como `kind` ignoran diferencias de mayúsculas y minúsculas. Los IDs deben ser enteros positivos. Un filtro inválido obtiene `400 invalid_input`. Un filtro válido sin coincidencias, incluso si el tipo o los ancestros se contradicen, obtiene `200` con `[]`.
+
+`GET /api/jarvis/v1/search?q=Mantenimiento&kind=project&initiative=Project%20Manager` distingue el proyecto «Project Manager → Mantenimiento» de otros proyectos «Mantenimiento». Para buscar actividades en ese mismo proyecto, se puede usar `q=alertas&kind=activity&initiative=Project%20Manager&project=Mantenimiento`. Si se conocen los IDs, se pueden enviar en `initiativeId` y `projectId`.
+
 La búsqueda usa la autorización de las lecturas globales de planificación. Incluye registros independientes, cerrados y de otros responsables. Proyecta nombres, relaciones y estados en una transacción de lectura y devuelve únicamente las coincidencias. Para editar el resultado, consultar el detalle por tipo e ID para obtener la revisión y el fingerprint vigentes y usar la operación de escritura correspondiente.
 
 ## Consistencia, historial y errores
