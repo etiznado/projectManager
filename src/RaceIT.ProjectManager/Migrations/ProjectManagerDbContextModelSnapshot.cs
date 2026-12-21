@@ -687,6 +687,9 @@ namespace RaceIT.ProjectManager.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
 
+                    b.Property<DateTimeOffset?>("LastMonitorReviewAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("NextStep")
                         .IsRequired()
                         .HasMaxLength(2000)

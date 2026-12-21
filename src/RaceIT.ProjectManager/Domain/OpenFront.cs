@@ -15,6 +15,7 @@ public sealed class OpenFront
     public string LastAdvance { get; set; } = "";
     public string NextStep { get; set; } = "";
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? LastMonitorReviewAtUtc { get; set; }
     public long Revision { get; set; }
     public string? GitHubRepository { get; set; }
     public int? GitHubIssueNumber { get; set; }

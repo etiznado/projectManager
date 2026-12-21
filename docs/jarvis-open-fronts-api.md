@@ -6,6 +6,8 @@ Contrato para un conector de Jarvis. Se ejecuta dentro de Project Manager y perm
 
 El estado `3` (Archivado) requiere además la migración `WeeklyDistributionAndArchivedFronts`, que amplía `CK_OpenFront_Status`; revisar y aplicar el delta solo al destino permitido antes de usar la revisión nueva. El rollback rechaza bases que ya tengan repartos fechados o frentes archivados. No se convierten ni borran esos registros automáticamente.
 
+La migración `OpenFrontMonitorReview` agrega una fecha opcional independiente a `OpenFronts`. Las filas existentes conservan sus datos y quedan sin fecha de monitor hasta recibir una revisión real. Aplicar la migración al destino autorizado antes de usar la aplicación con este esquema. Su reversión elimina esa columna y sus marcas.
+
 El modelo agrega `OpenFrontChanges`, el historial de cambios. La migración `20261126001849_JarvisOpenFrontHistory` y su snapshot están preparados. Edgar autorizó después una base local nueva y sintética de QA; allí se verificaron la actualización con datos previos, la API HTTPS, el historial y la pantalla. Evidencia y límites en [QA del issue #16](https://github.com/etiznado/projectManager/issues/16#issuecomment-7179486840). **Esta prueba no autoriza aplicar migraciones ni usar la base habitual del dueño.** No arrancar esta versión contra otra base existente antes de revisar/aplicar el esquema al destino expresamente autorizado: también los cambios de estado desde la pantalla guardan historial. No hay migración automática ni carga de datos de ejemplo al arrancar.
 
 La publicación, conexión de Jarvis y configuración de credenciales reales se autorizan y realizan por separado. No se abre un endpoint de emisión de credenciales ni una pantalla de permisos.
@@ -44,6 +46,7 @@ Prefijo: `/api/jarvis/v1/fronts`.
 | `PUT /{frontId}/status` | `{"expectedRevision":0,"status":2}` | `200`, ficha guardada |
 | `POST /{frontId}/advances` | `{"expectedRevision":0,"text":"Prueba terminada"}` | `200`, ficha guardada |
 | `PUT /{frontId}/next-step` | `{"expectedRevision":0,"text":"Revisar resultado"}` | `200`, ficha guardada |
+| `PUT /{frontId}/monitor-review` | `{"reviewedAtUtc":"2026-12-19T20:15:00Z"}` | `204`, sin cuerpo |
 
 Estados numéricos: `0` En curso, `1` Necesita decisión, `2` En espera, `3` Archivado. Cada actualización cambia un solo campo y conserva los demás. Un avance reemplaza el último avance visible; el historial conserva todos los valores anteriores. El próximo paso puede vaciarse con `""`. Registrar un avance posterior requiere texto no blanco; ambos textos admiten hasta 2000 caracteres y se conservan sin truncamiento. Todos los campos indicados para las actualizaciones son obligatorios; las propiedades JSON adicionales se rechazan.
 
@@ -82,7 +85,13 @@ Ficha de salida:
 }
 ```
 
-Los IDs/valores del ejemplo son ilustrativos. Jarvis debe consultar la lista, identificar el frente y enviar su revisión actual. Cada comando aceptado incrementa la revisión una vez, incluso si repite el valor. Un reintento con revisión vieja devuelve conflicto; consultar de nuevo antes de decidir el siguiente cambio. Frentes abiertos actualiza sus fichas con una lectura cada 30 segundos mientras está abierto, sin recargar el navegador. Si hay una operación local en curso se omite ese turno; un fallo conserva las fichas válidas y se reintenta después. El [perfil local de prueba](local-test.md) permite usar la aplicación real con la configuración privada ya aprobada.
+Los IDs/valores del ejemplo son ilustrativos. Para actualizar el estado, el avance o el próximo paso, Jarvis debe consultar la lista, identificar el frente y enviar su revisión actual. Cada uno de esos comandos aceptados incrementa la revisión una vez, incluso si repite el valor. Un reintento con revisión vieja devuelve conflicto; consultar de nuevo antes de decidir el siguiente cambio. Frentes abiertos actualiza sus fichas con una lectura cada 30 segundos mientras está abierto, sin recargar el navegador. Si hay una operación local en curso se omite ese turno; un fallo conserva las fichas válidas y se reintenta después. El [perfil local de prueba](local-test.md) permite usar la aplicación real con la configuración privada ya aprobada.
+
+### Registrar una revisión del monitor
+
+El productor llama a `PUT /api/jarvis/v1/fronts/{frontId}/monitor-review` después de verificar con éxito la fuente específica de esa tarjeta. Envía `reviewedAtUtc` con el instante real de verificación en formato ISO 8601 UTC explícito (`Z` o `+00:00`), aunque no haya novedades. Leer el tablero, omitir la fuente o tener un error de consulta deja la marca como estaba. Las observaciones de Race Control y las escrituras de avance siguen siendo operaciones independientes.
+
+El conector usa la credencial Bearer HTTPS y los permisos de tarjeta existentes. Un reintento envía el mismo instante. Se registra el más reciente y una entrega repetida o anterior también devuelve `204` para una tarjeta autorizada. La marca de monitor es el único valor que puede cambiar. Se conservan la revisión de escritura, el historial, el avance y su fecha, el orden de Radar y el contrato de lectura del conector. Una fecha inválida, futura o sin UTC explícito provoca `400`. La integración del productor se activa por separado.
 
 ## Seguimiento de issues de Race Control
 
@@ -109,6 +118,6 @@ Errores JSON con propiedad `error`, sin redirección al login ni detalles de SQL
 | `409` | Revisión obsoleta o carrera de actualización; requiere recarga |
 | `503` | No se pudo guardar/leer; no se informa éxito ni se exponen detalles internos |
 
-Cada cambio exitoso conserva frente, propietario, clase/ID de actor (`connector` o `person`), campo, valor anterior/nuevo, fecha UTC del servidor y revisión resultante. El cambio del frente y el evento se guardan juntos en una transacción. Un rechazo o una operación fallida no agrega un evento exitoso ni aplica una parte del cambio. No se almacenan credenciales en el historial. Esta API no añade visor ni endpoint de historial.
+Los cambios de creación, estado, avance, próximo paso y fase de Race Control conservan frente, propietario, clase/ID de actor (`connector` o `person`), campo, valor anterior/nuevo, fecha UTC del servidor y revisión resultante. El cambio del frente y el evento se guardan juntos en una transacción. Un rechazo o una operación fallida no agrega un evento exitoso ni aplica una parte del cambio. No se almacenan credenciales en el historial. Esta API no añade visor ni endpoint de historial.
 
 Las pruebas automatizadas usan datos sintéticos en memoria; la integración adicional de SQL Server y pantalla se verificó en una base local nueva de QA. La base habitual del dueño y la conexión externa real de Jarvis siguen sujetas a sus autorizaciones; pasar estas pruebas no activa el conector.
