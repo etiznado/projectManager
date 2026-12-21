@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Data.Sqlite;
@@ -55,6 +56,66 @@ public sealed class InitiativeDeliveryServiceTests
         Assert.DoesNotContain("plan-new-project-", memberHtml);
         Assert.DoesNotContain("plan-new-activity-", adminHtml);
         Assert.DoesNotContain("plan-new-activity-", memberHtml);
+    }
+
+    [Fact]
+    public async Task Progress_view_requires_a_visible_activity_explicitly_in_progress()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            db.WorkRecords.Remove(await db.WorkRecords.SingleAsync());
+            db.Initiatives.AddRange(
+                new Initiative { Id = 3, Name = "Horas y pendiente" },
+                new Initiative { Id = 4, Name = "Horas y terminada" },
+                new Initiative { Id = 5, Name = "Sin actividades" },
+                new Initiative { Id = 6, Name = "Solo pendiente" },
+                new Initiative { Id = 7, Name = "Iniciada fuera de alcance" },
+                new Initiative { Id = 8, Name = "Proyecto ajeno en progreso" });
+            db.Projects.AddRange(
+                new Project { Id = 4, InitiativeId = 3, PersonId = 1, Name = "Con horas pendientes" },
+                new Project { Id = 5, InitiativeId = 4, PersonId = 1, Name = "Con horas completadas" },
+                new Project { Id = 6, InitiativeId = 5, PersonId = 1, Name = "Sin trabajo" },
+                new Project { Id = 7, InitiativeId = 6, PersonId = 1, Name = "Pendiente" },
+                new Project { Id = 8, InitiativeId = 7, PersonId = 1, Name = "Con actividad ajena" },
+                new Project { Id = 9, InitiativeId = 8, PersonId = 2, Name = "Fuera de Mi vista" },
+                new Project { Id = 10, InitiativeId = 1, PersonId = 1, Name = "Otro proyecto en el detalle" });
+            db.Activities.AddRange(
+                new Activity { Id = 6, ProjectId = 4, PersonId = 1, Title = "Pendiente con horas", Status = ActivityStatus.Pending },
+                new Activity { Id = 7, ProjectId = 5, PersonId = 1, Title = "Terminada con horas", Status = ActivityStatus.Completed },
+                new Activity { Id = 8, ProjectId = 7, PersonId = 1, Title = "Sin iniciar", Status = ActivityStatus.Pending },
+                new Activity { Id = 9, ProjectId = 8, PersonId = 2, Title = "Iniciada ajena", Status = ActivityStatus.InProgress },
+                new Activity { Id = 10, ProjectId = 9, PersonId = 1, Title = "Iniciada en proyecto ajeno", Status = ActivityStatus.InProgress },
+                new Activity { Id = 11, ProjectId = 10, PersonId = 1, Title = "Pendiente en el detalle", Status = ActivityStatus.Pending },
+                new Activity { Id = 12, ProjectId = 10, PersonId = 1, Title = "Terminada en el detalle", Status = ActivityStatus.Completed });
+            db.WorkRecords.AddRange(
+                new WorkRecord { Id = 2, ActivityId = 6, PersonId = 1, Kind = WorkRecordKind.Manual, Hours = 2 },
+                new WorkRecord { Id = 3, ActivityId = 7, PersonId = 1, Kind = WorkRecordKind.Manual, Hours = 2 });
+            await db.SaveChangesAsync();
+        }
+
+        var navigation = new InitiativeNavigation(ProjectManagerHome.ForRole(PersonRole.Admin));
+        await using var provider = InitiativeServices(fixture, 1, navigation).BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = await renderer.RenderComponentAsync<Initiatives>();
+            var progress = System.Net.WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Contains("Vista actual: En progreso. Cambiar a Todas", progress);
+            Assert.Matches("""class="initiative-count"[^>]*><span[^>]*aria-hidden="true"[^>]*>[^<]+</span>\s*1</span>""", progress);
+            Assert.Contains("id=\"initiative-1\"", progress);
+            Assert.Contains("Otro proyecto en el detalle", progress);
+            Assert.DoesNotContain("Iniciada ajena", progress);
+            foreach (var id in Enumerable.Range(2, 7))
+                Assert.DoesNotContain($"id=\"initiative-{id}\"", progress);
+
+            navigation.NavigateTo("/initiatives");
+            var all = System.Net.WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Contains("Vista actual: Todas. Cambiar a En progreso", all);
+            foreach (var id in Enumerable.Range(1, 7))
+                Assert.Contains($"id=\"plan-projects-{id}\"", all);
+            Assert.DoesNotContain("id=\"plan-projects-8\"", all);
+        });
     }
 
     [Fact]
@@ -416,12 +477,21 @@ public sealed class InitiativeDeliveryServiceTests
     }
 
     [Theory]
-    [InlineData(PersonRole.Admin, "/initiatives")]
+    [InlineData(PersonRole.Admin, "/initiatives?view=in-progress")]
     [InlineData(PersonRole.User, "/mi-semana")]
     public void Default_entry_is_selected_by_current_role(PersonRole role, string destination) =>
         Assert.Equal(destination, ProjectManagerHome.ForRole(role));
 
     private static async Task<string> RenderInitiatives(Fixture fixture, int personId = 1, bool decode = true)
+    {
+        await using var provider = InitiativeServices(fixture, personId, new InitiativeNavigation("/initiatives")).BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<Initiatives>()).ToHtmlString());
+        return decode ? System.Net.WebUtility.HtmlDecode(html) : html;
+    }
+
+    private static IServiceCollection InitiativeServices(Fixture fixture, int personId, NavigationManager navigation)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -434,11 +504,19 @@ public sealed class InitiativeDeliveryServiceTests
         services.AddScoped<InitiativeDeliveryService>();
         services.AddScoped<ProjectService>();
         services.AddSingleton<IJSRuntime>(new NonInteractiveJS());
-        await using var provider = services.BuildServiceProvider();
-        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
-        var html = await renderer.Dispatcher.InvokeAsync(async () =>
-            (await renderer.RenderComponentAsync<Initiatives>()).ToHtmlString());
-        return decode ? System.Net.WebUtility.HtmlDecode(html) : html;
+        services.AddSingleton(navigation).AddSupplyValueFromQueryProvider();
+        return services;
+    }
+
+    private sealed class InitiativeNavigation : NavigationManager
+    {
+        public InitiativeNavigation(string path) => Initialize("https://pm.invalid/", "https://pm.invalid" + path);
+
+        protected override void NavigateToCore(string uri, NavigationOptions options)
+        {
+            Uri = ToAbsoluteUri(uri).AbsoluteUri;
+            NotifyLocationChanged(isInterceptedLink: false);
+        }
     }
 
     private static ClaimsPrincipal Actor(int id, string source = "google") => new(new ClaimsIdentity(

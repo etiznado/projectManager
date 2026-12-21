@@ -278,6 +278,9 @@
         WorkForm.Activity => "Nueva actividad",
         _ => null
     };
+    [SupplyParameterFromQuery(Name = ProjectManagerHome.InitiativeViewParameter)]
+    private string? ViewFromQuery { get; set; }
+    private InitiativeFilter? appliedQueryFilter;
     private InitiativeFilter filter;
     private int? selectedId;
     private DeliveryInitiative? Selected => visibleInitiatives.FirstOrDefault(initiative => initiative.Id == selectedId);
@@ -297,7 +300,21 @@
     private IJSObjectReference? module;
     private DotNetObjectReference<Initiatives>? dragCallback;
 
-    protected override Task OnInitializedAsync() => Refresh();
+    protected override Task OnParametersSetAsync()
+    {
+        var queryFilter = ViewFromQuery == ProjectManagerHome.InProgressView
+            ? InitiativeFilter.InProgress
+            : InitiativeFilter.All;
+        if (appliedQueryFilter == queryFilter) return Task.CompletedTask;
+
+        var firstLoad = appliedQueryFilter is null;
+        appliedQueryFilter = queryFilter;
+        filter = queryFilter;
+        if (firstLoad) return Refresh();
+
+        UpdateVisibleInitiatives();
+        return Task.CompletedTask;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -385,7 +402,8 @@
     private void UpdateVisibleInitiatives()
     {
         visibleInitiatives = filter == InitiativeFilter.InProgress
-            ? initiatives.Where(initiative => initiative.Projects.Count > 0).ToArray()
+            ? initiatives.Where(initiative => initiative.Projects.Any(project =>
+                project.Activities.Any(activity => activity.Status == ActivityStatus.InProgress))).ToArray()
             : initiatives;
 
         if (filter == InitiativeFilter.InProgress && Selected is null)
