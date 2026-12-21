@@ -122,6 +122,8 @@ Los frentes nuevos son privados. El dueño puede abrir **Compartir** en una tarj
 
 Archivado es el cuarto estado, disponible en el selector y en un botón con icono Archivar. La tarjeta se retira de la vista principal solo tras guardar, permanece fuera al recargar y conserva su historial. No hay borrado ni una vista nueva de restauración. En móvil, el menú principal se abre y se cierra con una transición y se pliega al elegir un destino. En escritorio permanecen disponibles los enlaces según los permisos. El engranaje Configuración abre el interruptor Modo oscuro. El cierre de sesión usa un icono con nombre accesible Cerrar sesión.
 
+Project Manager intenta reconectar automáticamente al volver a una pestaña activa. Si tarda, aparece un aviso discreto con el tema actual y la vista permanece visible. Al recuperar la sesión, desaparece el aviso y se conservan la vista y los cambios sin guardar. Un fallo temporal ofrece **Reintentar**. Si la sesión se pierde, **Recargar** inicia una nueva sesión de la página al pulsarlo.
+
 ## Registro de trabajo
 
 - Iniciar guarda el inicio real de una sesión; pausar la cierra y reanudar abre otra.

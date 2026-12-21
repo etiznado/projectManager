@@ -1,0 +1,31 @@
+.connection-notice {
+    position: fixed;
+    z-index: 1100;
+    inset-inline-end: max(.75rem, env(safe-area-inset-right));
+    inset-block-end: max(.75rem, env(safe-area-inset-bottom));
+    max-inline-size: calc(100% - 1.5rem);
+    pointer-events: none;
+}
+
+.connection-notice[data-visible] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    padding: .5rem .65rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: .5rem;
+    box-shadow: 0 .25rem .75rem var(--modal-shadow);
+    font-size: .875rem;
+}
+
+.connection-notice p {
+    margin: 0;
+}
+
+.connection-notice button {
+    margin: 0;
+    pointer-events: auto;
+}

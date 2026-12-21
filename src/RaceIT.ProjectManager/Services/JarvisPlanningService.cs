@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -32,17 +33,26 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         return result;
     }
 
-    public async Task<IReadOnlyList<PlanningSearchResultDto>> SearchAsync(ClaimsPrincipal actor, string? query, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PlanningSearchResultDto>> SearchAsync(ClaimsPrincipal actor, PlanningSearchRequest search,
+        CancellationToken cancellationToken)
     {
         connector.RequireIdentity(actor);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         await ActiveAsync(db, cancellationToken);
 
-        query = query?.Trim();
+        var query = search.Q?.Trim();
         ValidateName(query);
         var terms = query!.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        bool Matches(string name) => terms.All(term => name.Contains(term, StringComparison.OrdinalIgnoreCase));
+        var kind = search.Kind?.Trim().ToLowerInvariant();
+        if (kind is not (null or "initiative" or "project" or "activity"))
+            throw new ArgumentException("Tipo inválido.");
+        var initiativeName = SearchFilterName(search.Initiative);
+        var projectName = SearchFilterName(search.Project);
+        var initiativeId = SearchFilterId(search.InitiativeId);
+        var projectId = SearchFilterId(search.ProjectId);
+        bool Matches(string name, string itemKind) =>
+            (kind is null || kind == itemKind) && terms.All(term => name.Contains(term, StringComparison.OrdinalIgnoreCase));
 
         var initiatives = await db.Initiatives.AsNoTracking()
             .Select(item => new PlanningPathSegmentDto("initiative", item.Id, item.Name))
@@ -71,25 +81,55 @@ public sealed class JarvisPlanningService(IDbContextFactory<ProjectManagerDbCont
         }
 
         var results = new List<PlanningSearchResultDto>();
-        foreach (var initiative in initiatives.Values.Where(item => Matches(item.Name)).OrderBy(item => item.Id))
+        void AddResult(string status, PlanningPathSegmentDto[] path)
         {
-            results.Add(new(initiative.Kind, initiative.Id, initiative.Name, ClosureStatus(initiative), [initiative]));
+            if (!MatchesSearchSegment(path, "initiative", initiativeName, initiativeId) ||
+                !MatchesSearchSegment(path, "project", projectName, projectId))
+                return;
+
+            var item = path[^1];
+            results.Add(new(item.Kind, item.Id, item.Name, status, path));
         }
-        foreach (var project in projects.Values.Where(item => Matches(item.Name)).OrderBy(item => item.Id))
+
+        foreach (var initiative in initiatives.Values.Where(item => Matches(item.Name, "initiative")).OrderBy(item => item.Id))
+        {
+            AddResult(ClosureStatus(initiative), [initiative]);
+        }
+        foreach (var project in projects.Values.Where(item => Matches(item.Name, "project")).OrderBy(item => item.Id))
         {
             var path = ProjectPath(project.Id, project.Name, project.InitiativeId);
-            results.Add(new("project", project.Id, project.Name, ClosureStatus(path[^1]), path));
+            AddResult(ClosureStatus(path[^1]), path);
         }
-        foreach (var activity in activities.Where(item => Matches(item.Title)).OrderBy(item => item.Id))
+        foreach (var activity in activities.Where(item => Matches(item.Title, "activity")).OrderBy(item => item.Id))
         {
             var segment = new PlanningPathSegmentDto("activity", activity.Id, activity.Title);
             PlanningPathSegmentDto[] path = activity.ProjectId is int parentId && projects.TryGetValue(parentId, out var project)
                 ? [.. ProjectPath(project.Id, project.Name, project.InitiativeId), segment]
                 : [segment];
-            results.Add(new(segment.Kind, segment.Id, segment.Name, activity.Status.ToString(), path));
+            AddResult(activity.Status.ToString(), path);
         }
         return results;
     }
+
+    private static string? SearchFilterName(string? value)
+    {
+        if (value is null) return null;
+        var name = value.Trim();
+        ValidateName(name);
+        return name;
+    }
+
+    private static int? SearchFilterId(string? value)
+    {
+        if (value is null) return null;
+        if (int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0)
+            return id;
+        throw new ArgumentException("Identificador inválido.");
+    }
+
+    private static bool MatchesSearchSegment(PlanningPathSegmentDto[] path, string kind, string? name, int? id) =>
+        name is null && id is null || path.Any(segment => segment.Kind == kind &&
+            (id is null || segment.Id == id) && (name is null || string.Equals(segment.Name, name, StringComparison.OrdinalIgnoreCase)));
 
     public async Task<PlanningItemDto> GetAsync(ClaimsPrincipal actor, string kind, int id)
     {

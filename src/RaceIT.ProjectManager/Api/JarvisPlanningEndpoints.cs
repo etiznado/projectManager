@@ -24,8 +24,8 @@ public static class JarvisPlanningEndpoints
 
     public static IEndpointRouteBuilder MapJarvisPlanning(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet(Prefix + "/search", async (string? q, ClaimsPrincipal user, JarvisPlanningService service, CancellationToken cancellationToken) =>
-            await service.ResultAsync(() => service.SearchAsync(user, q, cancellationToken))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+        endpoints.MapGet(Prefix + "/search", async ([AsParameters] PlanningSearchRequest search, ClaimsPrincipal user, JarvisPlanningService service, CancellationToken cancellationToken) =>
+            await service.ResultAsync(() => service.SearchAsync(user, search, cancellationToken))).RequireAuthorization(JarvisConnectorAccess.Scheme);
 
         foreach (var (collection, kind) in new[] { ("initiatives", "initiative"), ("projects", "project"), ("activities", "activity") })
         {
@@ -99,6 +99,9 @@ public static class JarvisPlanningEndpoints
     private static int? Parent(JsonElement value) => value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null :
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var id) && id > 0 ? id : throw new ArgumentException("Relación inválida.");
 }
+
+public sealed record PlanningSearchRequest(string? Q, string? Kind, string? Initiative, string? InitiativeId,
+    string? Project, string? ProjectId);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateInitiativeRequest { public string? PlanId { get; init; } public required string Name { get; init; } public string? Description { get; init; } public DateOnly? TargetDate { get; init; } }
