@@ -15,6 +15,44 @@ namespace RaceIT.ProjectManager.Tests;
 public sealed class MyWeekAbsenceRowTests
 {
     [Fact]
+    public async Task Administrator_sees_the_selected_owners_pool_and_anonymous_personal_periods()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Preferences(1).SaveWeekPreferenceAsync(2);
+        var monday = DateTime.Today.AddDays(-(((int)DateTime.Today.DayOfWeek + 6) % 7));
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            db.Activities.AddRange(
+                new Activity { PersonId = 1, Title = "Actividad del administrador", CurrentEstimateHours = 2m },
+                new Activity { PersonId = 2, Title = "Actividad disponible del titular", CurrentEstimateHours = 3m });
+            db.PersonalActivities.Add(new PersonalActivity
+            {
+                PersonId = 2, Title = "Título privado", Description = "Descripción privada",
+                Start = monday.AddHours(9), End = monday.AddHours(10)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using var provider = Services(fixture).BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = renderer.BeginRenderingComponent(renderer.CreateWeek(), ParameterView.Empty);
+            await page.QuiescenceTask;
+            var html = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Contains("Actividades disponibles", html);
+            Assert.Contains("Actividad disponible del titular", html);
+            Assert.Contains("draggable=\"true\"", html);
+            Assert.DoesNotContain("Actividad del administrador", html);
+            Assert.DoesNotContain("Nueva actividad", html);
+            Assert.DoesNotContain("Generar desde plantilla", html);
+            Assert.Contains("Ocupado", html);
+            Assert.DoesNotContain("Título privado", html);
+            Assert.DoesNotContain("Descripción privada", html);
+        });
+    }
+
+    [Fact]
     public async Task Own_week_renders_template_generation_inside_a_closed_disclosure_below_the_plan()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -157,7 +195,8 @@ public sealed class MyWeekAbsenceRowTests
                 Assert.Matches($@"<dt[^>]*>{Regex.Escape(name)}</dt>\s*<dd[^>]*>{Regex.Escape(expected)}</dd>", Html());
             var date = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
             Assert.Contains(monday.AddDays(7).ToString("ddd d MMM", date), Html());
-            Assert.Contains("Actividades en solo lectura", Html());
+            Assert.Contains("Actividades disponibles", Html());
+            Assert.DoesNotContain("id=\"week-request-absence\"", Html());
             Assert.Contains("Detalle de ausencia", Html());
             Field("Solicitante", "Otro usuario");
             Field("Horas solicitadas", "3 h");
@@ -208,7 +247,7 @@ public sealed class MyWeekAbsenceRowTests
     }
 
     [Fact]
-    public async Task Notice_for_another_person_keeps_their_week_read_only_after_the_viewer_becomes_an_administrator()
+    public async Task Notice_for_another_person_keeps_personal_actions_owner_only_after_the_viewer_becomes_an_administrator()
     {
         await using var fixture = await Fixture.CreateAsync();
         long noticeId;
@@ -244,7 +283,7 @@ public sealed class MyWeekAbsenceRowTests
 
             navigation.NavigateTo($"/mi-semana?aviso={noticeId}");
             var html = WebUtility.HtmlDecode(page.ToHtmlString());
-            Assert.Contains("Actividades en solo lectura", html);
+            Assert.Contains("Actividades disponibles", html);
             Assert.Contains("Aprobar ausencia", html);
             Assert.DoesNotContain("id=\"week-request-absence\"", html);
             Assert.DoesNotContain("id=\"week-new-personal\"", html);

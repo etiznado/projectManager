@@ -159,6 +159,12 @@ internal static class JarvisOperationEndpoints
             await service.SaveWeekPreferenceAsync(input.PersonId);
             return Results.NoContent();
         });
+        group.MapPost("/weekly-plan/activities", async (HttpContext http, WeeklyPlanService service) =>
+        {
+            var input = await ReadAsync<WeeklyActivityPlacement>(http);
+            await service.PlaceForJarvisAsync(input.PersonId, input.ActivityId, input.Date, input.StartMinutes, input.PlannedHours);
+            return Results.NoContent();
+        });
     }
 
     private static async ValueTask<object?> AuthorizeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -231,6 +237,7 @@ internal static class JarvisOperationEndpoints
     private sealed record LeaveDays(LeaveDayType Type, LeaveDayDirection Direction, decimal Days);
     private sealed record WorkedRace(string RaceReference, DateOnly WorkDate);
     private sealed record DefaultWeek(int PersonId);
+    private sealed record WeeklyActivityPlacement(int PersonId, int ActivityId, DateOnly Date, int StartMinutes, decimal PlannedHours);
 
     private sealed record Workday(DayOfWeek DayOfWeek, decimal WorkingHours);
 

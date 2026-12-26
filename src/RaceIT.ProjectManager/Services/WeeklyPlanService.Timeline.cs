@@ -8,19 +8,20 @@ public sealed partial class WeeklyPlanService
 {
     public sealed record TimelineDrop(DateOnly Date, WeekTimelineBar? Anchor = null, bool After = false, int? StartMinutes = null);
 
-    public async Task MoveTimelineBarAsync(DateOnly weekStart, WeekTimelineBar observed, TimelineDrop target)
+    public async Task MoveTimelineBarAsync(DateOnly weekStart, WeekTimelineBar observed, TimelineDrop target,
+        int? targetPersonId = null, ActivityBlockSnapshot? observedBlock = null)
     {
         ValidateTimelineDrop(weekStart, target);
         if (target.Anchor is { } targetBar && targetBar.Date != target.Date) throw TimelineChanged();
         if (target.StartMinutes is not null && observed.Date != target.Date) throw TimelineChanged();
-        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        await RequireActiveTimelinePersonAsync(db, personId);
-        var plan = await LoadTimelinePlanAsync(db, weekStart, personId) ?? throw MissingBlock();
+        var personId = await RequirePlanningOwnerAsync(db, targetPersonId);
+        var plan = await LoadTimelinePlanAsync(db, weekStart, personId) ?? throw TimelineChanged();
         var ordered = plan.Blocks.OrderBy(b => b.Position).ThenBy(b => b.Id).ToList();
         var source = ordered.SingleOrDefault(b => b.Id == observed.BlockId && b.ActivityId == observed.ActivityId &&
-            b.Activity.PersonId == personId) ?? throw MissingBlock();
+            b.Activity.PersonId == personId) ?? throw TimelineChanged();
+        if (observedBlock is not null && !MatchesSnapshot([source], [observedBlock], includeStart: true)) throw TimelineChanged();
         var timeline = await ReadTimelineAsync(db, weekStart, personId, ordered);
         var destination = timeline.Days.Single(day => day.Date == target.Date).Bars;
         if (target.Anchor == observed && destination.Contains(observed)) return;
@@ -34,7 +35,7 @@ public sealed partial class WeeklyPlanService
         }
         else
         {
-            if (source.ScheduledDate == target.Date && AtTimelineDestination(destination, observed, target, startMinutes)) return;
+            if (targetPersonId is null && source.ScheduledDate == target.Date && AtTimelineDestination(destination, observed, target, startMinutes)) return;
             throw TimelineChanged();
         }
         if (!fixedReference) ValidateAnchor(ordered, timeline, target, personId);
@@ -59,22 +60,29 @@ public sealed partial class WeeklyPlanService
     }
 
     public async Task RemoveActivityFromDayAsync(int activityId, DateOnly weekStart, DateOnly? date,
-        IReadOnlyCollection<WeekTimelineBar> observedBars)
+        IReadOnlyCollection<WeekTimelineBar> observedBars, int? targetPersonId = null,
+        IReadOnlyCollection<ActivityBlockSnapshot>? observedBlocks = null)
     {
         if (date is { } day) ValidateTimelineDate(weekStart, day);
-        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        await RequireActiveTimelinePersonAsync(db, personId);
+        var personId = await RequirePlanningOwnerAsync(db, targetPersonId);
         await OwnedActivityAsync(db, activityId, personId);
         var plan = await LoadTimelinePlanAsync(db, weekStart, personId);
-        if (plan is null) return;
+        if (plan is null)
+        {
+            if (targetPersonId is not null && observedBars.Count != 0) throw TimelineChanged();
+            return;
+        }
         var ordered = plan.Blocks.OrderBy(b => b.Position).ThenBy(b => b.Id).ToList();
         var timeline = await ReadTimelineAsync(db, weekStart, personId, ordered);
         var current = timeline.Bars.Where(b => b.ActivityId == activityId && b.Date == date).ToArray();
-        if (current.Length == 0) return;
+        if (current.Length == 0 && targetPersonId is null) return;
         if (!current.SequenceEqual(observedBars)) throw TimelineChanged();
+        if (current.Length == 0) return;
         var affected = current.Select(bar => ordered.Single(b => b.Id == bar.BlockId)).ToArray();
+        if (observedBlocks is not null && !MatchesSnapshot(affected.DistinctBy(b => b.Id), observedBlocks, includeStart: true))
+            throw TimelineChanged();
         var mapped = MaterializeAffectedTimeline(db, ordered, timeline, affected);
         foreach (var bar in current)
         {
@@ -89,12 +97,6 @@ public sealed partial class WeeklyPlanService
         await transaction.CommitAsync();
     }
 
-    private static async Task RequireActiveTimelinePersonAsync(ProjectManagerDbContext db, int personId)
-    {
-        if (!await db.People.AnyAsync(person => person.Id == personId && person.IsActive))
-            throw new UnauthorizedAccessException("La cuenta ya no está activa.");
-    }
-
     private static Task<WeeklyPlan?> LoadTimelinePlanAsync(ProjectManagerDbContext db, DateOnly weekStart, int personId) =>
         db.WeeklyPlans.Include(plan => plan.Blocks).ThenInclude(block => block.Activity)
             .SingleOrDefaultAsync(plan => plan.PersonId == personId && plan.WeekStart == weekStart);
@@ -105,7 +107,7 @@ public sealed partial class WeeklyPlanService
 
     private static void ValidateTimelineDate(DateOnly weekStart, DateOnly date)
     {
-        if (date < weekStart || date > weekStart.AddDays(6))
+        if (weekStart > DateOnly.MaxValue.AddDays(-6) || date < weekStart || date > weekStart.AddDays(6))
             throw new ArgumentException("El día debe pertenecer a la semana seleccionada.");
     }
 

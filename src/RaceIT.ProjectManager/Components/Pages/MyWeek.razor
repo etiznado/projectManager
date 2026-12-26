@@ -30,7 +30,6 @@
                 <option value="@person.Id">@(person.Id == weekPreference.OwnPersonId ? "Mi semana" : person.Name)</option>
             }
         </select>
-        @if (IsReadOnly) { <span class="badge">Actividades en solo lectura</span> }
     </div>
 }
 <div class="week-nav">
@@ -38,7 +37,7 @@
     <strong>@weekStart.ToString("ddd d MMM", SpanishCulture) – @weekStart.AddDays(6).ToString("ddd d MMM yyyy", SpanishCulture)</strong>
     <button class="secondary" disabled="@ContextBusy" @onclick="NextWeek">Siguiente →</button>
     <button id="week-this-week" class="secondary" disabled="@ContextBusy" @onclick="ThisWeek">Esta semana</button>
-    @if (CanEditWeek)
+    @if (CanEditOwnWeek)
     {
         <button id="week-request-absence" class="secondary" disabled="@ContextBusy" @onclick="OpenAbsenceRequestAsync">Solicitar ausencia</button>
         <button class="secondary" id="week-new-personal" disabled="@ContextBusy" @onclick="OpenPersonalActivityAsync">Actividad personal</button>
@@ -64,8 +63,8 @@
 {
     @if (personalFeedback is not null) { <p role="status">@personalFeedback</p> }
     @if (view.Layout.FreeHours < 0m) { <p class="planning-warning" role="status">⚠ Exceso de capacidad semanal de @Duration(-view.Layout.FreeHours).</p> }
-    <div class="week-layout @(IsReadOnly ? "week-read-only" : "")">
-        @if (!IsReadOnly && PoolCollapsed)
+    <div class="week-layout">
+        @if (PoolCollapsed)
         {
             <div class="pool-collapsed-drop @(CanReturnDrag ? "pool-can-return" : "") @(poolDropActive ? "pool-return-active" : "")"
                  title="Devolver actividad y conservar reparto" @ref="collapsedPoolDropElement"
@@ -75,13 +74,16 @@
                 </button>
             </div>
         }
-        else if (!IsReadOnly)
+        else
         {
         <section class="panel pool @(poolDropActive ? "pool-return-active" : "")" @ref="poolDropElement"
                  @ondragover:preventDefault @ondragenter="EnterPoolDrop" @ondragleave="e => LeavePoolDropAsync(poolDropElement, e)" @ondrop="DropToPoolAsync" @ondrop:stopPropagation>
             <div class="pool-heading">
                 <h2>Actividades disponibles</h2>
-                <button class="secondary pool-create" title="Nueva actividad" aria-label="Nueva actividad" @onclick="OpenCreateActivity">+</button>
+                @if (!IsForeignWeek)
+                {
+                    <button class="secondary pool-create" title="Nueva actividad" aria-label="Nueva actividad" @onclick="OpenCreateActivity">+</button>
+                }
                 <button class="pool-collapse" aria-label="Colapsar actividades disponibles" aria-expanded="true" @onclick="() => accordion.SetExpanded(AccordionGroup.WeeklyPool, null, false)">
                     <svg class="pool-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 6-6 6 6 6M18 6l-6 6 6 6" /></svg>
                 </button>
@@ -106,7 +108,8 @@
                                      @ondragstart="() => BeginPoolDrag(row)" @ondragend="EndDrag">
                                     <div class="pool-card-heading">
                                         <span class="drag-grip" aria-hidden="true">⠿</span>
-                                        <div class="link" @onclick="() => SelectAsync(row.Activity.Id)"><strong>@row.Activity.Title</strong></div>
+                                        @if (IsForeignWeek) { <strong>@row.Activity.Title</strong> }
+                                        else { <div class="link" @onclick="() => SelectAsync(row.Activity.Id)"><strong>@row.Activity.Title</strong></div> }
                                     </div>
                                     <div class="muted">@Format(row.Activity.CurrentEstimateHours) · quedan @Format(row.RemainingHours)</div>
                                     @if (preparations.TryGetValue(row.Activity.Id, out var prepared))
@@ -167,7 +170,7 @@
                                 var partialProgress = progress is > 0m and < 1m && block.Status != ActivityStatus.Completed;
                                 <button @key="bar.BlockId" type="button" class="timeline-bar @BarClass(block) @(shortBar ? "short-bar" : null)"
                                         style="top:@(Num(bar.Start * TimelinePixelsPerHour))px;height:@(Num(bar.Hours * TimelinePixelsPerHour))px"
-                                        aria-label="@label" title="@label" draggable="@CanDrag" disabled="@ContextBusy"
+                                        aria-label="@label" title="@label" draggable="@CanDragBlock(block)" disabled="@ContextBusy"
                                         data-week-drag="@BarDragKey(bar)"
                                         @ondragstart="() => BeginBarDrag(bar)" @ondragend="EndDrag"
                                         @onclick="() => SelectCalendarBlockAsync(bar, contextVersion)">
@@ -189,7 +192,7 @@
                                     var shortBar = absence.RemainingHours * TimelinePixelsPerHour < 38m;
                                     <button @key="trigger" id="@trigger" type="button"
                                             class="timeline-bar absence-card @absence.Type.ToString().ToLowerInvariant() @(absence.Status == AbsenceStatus.Pending ? "pending" : null) @(shortBar ? "short-bar" : null)"
-                                            aria-label="@label" title="@label" draggable="@CanDrag" disabled="@ContextBusy"
+                                            aria-label="@label" title="@label" draggable="@(!IsForeignWeek ? CanDrag : "false")" disabled="@ContextBusy"
                                             style="top:@(Num(AbsenceStart(absence) * TimelinePixelsPerHour))px;height:@(Num(absence.RemainingHours * TimelinePixelsPerHour))px;--absence-track:@card.Track"
                                             data-request-group="@absence.RequestGroupId" data-week-drag="@AbsenceDragKey(absence.Id, absence.Date)"
                                             data-week-same-day="@DragDate(absence.Date)"
@@ -228,7 +231,7 @@
                             var contextVersion = weekContextVersion;
                             <button @key="bar.BlockId" type="button" class="secondary timeline-undated @BarClass(block)"
                                     data-week-drag="@BarDragKey(bar)"
-                                    draggable="@CanDrag" disabled="@ContextBusy" @ondragstart="() => BeginBarDrag(bar)" @ondragend="EndDrag"
+                                    draggable="@CanDragBlock(block)" disabled="@ContextBusy" @ondragstart="() => BeginBarDrag(bar)" @ondragend="EndDrag"
                                     @onclick="() => SelectCalendarBlockAsync(bar, contextVersion)">
                                 <strong>@block.Title</strong> · @Duration(bar.Hours)
                             </button>
@@ -273,10 +276,10 @@
 }
 
 </div>
-<WeekAbsenceDialog @ref="absenceDialog" WeekStart="weekStart" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsReadOnly)" IsAdmin="@(weekPreference is not null)"
+<WeekAbsenceDialog @ref="absenceDialog" WeekStart="weekStart" WorkingDays="@(view?.Layout.WorkingDays ?? [])" IsOwner="@(!IsForeignWeek)" IsAdmin="@(weekPreference is not null)"
                    NoticeRequest="noticeRequest" OnClose="RefreshWeekAsync" />
-<PersonalActivityDialog @ref="personalDialog" IsOwner="@(!IsReadOnly)" OnClose="RefreshWeekAsync" OnSaved="OnPersonalSavedAsync" />
-@if (!IsReadOnly && view is not null)
+<PersonalActivityDialog @ref="personalDialog" IsOwner="@(!IsForeignWeek)" OnClose="RefreshWeekAsync" OnSaved="OnPersonalSavedAsync" />
+@if (!IsForeignWeek && view is not null)
 {
 <details class="panel week-template-panel">
     <summary><h2>Generar desde plantilla</h2></summary>
@@ -294,7 +297,7 @@
 
 }
 
-@if (!IsReadOnly && showCreateActivity)
+@if (!IsForeignWeek && showCreateActivity)
 {
     <div class="modal-backdrop" tabindex="-1" @ref="createActivityModal" @onkeydown="OnCreateActivityKeyDown" @onclick="CloseCreateActivity">
         <section class="modal" role="dialog" aria-modal="true" aria-labelledby="create-activity-title" @onclick:stopPropagation>
@@ -309,77 +312,67 @@
     </div>
 }
 
-@if (readOnlyDetail is { } foreignBlock && selectedPersonId is int foreignPersonId)
+@if (selectedId is int activityId && detailSelection is { } selection && (detail is not null || foreignDetail is not null))
 {
-    <div class="modal-backdrop" tabindex="-1" @ref="detailModal" @onkeydown="OnDetailKeyDown" @onclick="CloseDetailAsync">
-        <section class="modal activity-detail-modal" role="dialog" aria-modal="true" aria-labelledby="planned-block-title" @onclick:stopPropagation>
-            <div class="modal-head">
-                <h2 id="planned-block-title">@foreignBlock.Title</h2>
-                <span class="badge @BadgeClass(foreignBlock.Status)">@Status(foreignBlock.Status)</span>
-                <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
-            </div>
-            <div class="modal-body">
-                <ActivityCollaborationPanel @key="foreignBlock.ActivityId" ActivityId="foreignBlock.ActivityId" Context="collaboration"
-                                    ChecklistContext="@(new ActivityChecklistContext.ForeignWeek(weekStart, foreignPersonId, foreignBlock.BlockId))">
-                    @collaboration.PhotoActions
-                    @collaboration.PhotosAndChecklist
-                    @if (!string.IsNullOrEmpty(foreignBlock.Description))
-                    {
-                        <p class="work-description">@foreignBlock.Description</p>
-                    }
-                    <p>@TimelineDate(selectedBlockDate) · @Duration(selectedBarHours) planeadas</p>
-                    <p><strong>@Duration(WeeklyTotal(foreignBlock.ActivityId)) planeadas en la semana</strong></p>
-                </ActivityCollaborationPanel>
-            </div>
-        </section>
-    </div>
-}
-else if (!IsReadOnly && detail is not null)
-{
+    var ownDetail = detail;
+    var title = ownDetail?.Activity.Title ?? foreignDetail!.Title;
+    var status = ownDetail?.Activity.Status ?? foreignDetail!.Status;
+    var description = ownDetail is null ? foreignDetail!.Description : ownDetail.Activity.Description;
+    ActivityChecklistContext checklist = foreignDetail is { } foreignBlock
+        ? new ActivityChecklistContext.ForeignWeek(selection.Week, selection.PersonId, foreignBlock.BlockId)
+        : new ActivityChecklistContext.OwnWeek();
     <div class="modal-backdrop" tabindex="-1" @ref="detailModal" @onkeydown="OnDetailKeyDown" @onclick="CloseDetailAsync">
         <section class="modal activity-detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" @onclick:stopPropagation>
             <div class="modal-head">
-                <h2 id="detail-title">@detail.Activity.Title</h2>
-                <span class="badge @BadgeClass(detail.Activity.Status)">@Status(detail.Activity.Status)</span>
+                <h2 id="detail-title">@title</h2>
+                <span class="badge @BadgeClass(status)">@Status(status)</span>
                 <button class="modal-close" aria-label="Cerrar detalle" @onclick="CloseDetailAsync">✕</button>
             </div>
             <div class="modal-body">
                 @if (error is not null) { <p role="alert">@error</p> }
-                <ActivityCollaborationPanel @key="detail.Activity.Id" ActivityId="detail.Activity.Id" Context="collaboration"
-                                    ChecklistContext="@(new ActivityChecklistContext.OwnWeek())">
-                    <WorkStatusActions @key="detail.Activity.Id" @ref="statusActions" Detail="detail" OnChanged="OnWorkChangedAsync"
-                                       ManualDays="manualDays" WeekStart="weekStart"
-                                       OtherWriteInProgress="() => !CanEditWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
+                <ActivityCollaborationPanel @key="(activityId, checklist)" ActivityId="activityId" Context="collaboration" ChecklistContext="checklist">
+                    @if (ownDetail is not null)
+                    {
+                        <WorkStatusActions @key="activityId" @ref="statusActions" Detail="ownDetail" OnChanged="OnWorkChangedAsync"
+                                           ManualDays="manualDays" WeekStart="selection.Week"
+                                           OtherWriteInProgress="() => !CanEditOwnWeek || removingDetailBlock || savingDrop || savingDistribution || savingBlockHours" />
+                    }
                     @collaboration.PhotoActions
                     @collaboration.PhotosAndChecklist
-                    @if (!string.IsNullOrEmpty(detail.Activity.Description))
+                    @if (!string.IsNullOrEmpty(description))
                     {
-                        <p class="work-description">@detail.Activity.Description</p>
+                        <p class="work-description">@description</p>
                     }
-                    <p class="muted">@Format(detail.Activity.CurrentEstimateHours) estimación · @Format(detail.RecordedHours) registradas · @Format(detail.RemainingHours) pendientes @if (detail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
+                    @if (ownDetail is not null)
+                    {
+                        <p class="muted">@Format(ownDetail.Activity.CurrentEstimateHours) estimación · @Format(ownDetail.RecordedHours) registradas · @Format(ownDetail.RemainingHours) pendientes @if (ownDetail.NeedsReestimate) { <span class="badge risk">Revisar estimación</span> }</p>
+                    }
 
                     @if (selectedBlockId is not null)
                     {
-                        var activityId = detail.Activity.Id;
-                        var sourceWeek = weekStart;
                         var sourceDate = selectedBlockDate;
-                        var weekSnapshot = CaptureActivityBlocks(activityId);
-                        var daySnapshot = timeline!.Bars.Where(bar => bar.ActivityId == activityId && bar.Date == sourceDate).ToArray();
+                        var weekSnapshot = detailBlocks;
+                        var daySnapshot = detailBars.Where(bar => bar.Date == sourceDate).ToArray();
+                        var dayBlockIds = daySnapshot.Select(bar => bar.BlockId).ToHashSet();
+                        var dayBlocks = weekSnapshot.Where(block => dayBlockIds.Contains(block.BlockId)).ToArray();
                         <div class="planned-blocks">
                             <p>@TimelineDate(sourceDate) · @Duration(selectedBarHours) planeadas</p>
                             <p><strong>@Duration(WeeklyTotal(activityId)) planeadas en la semana</strong></p>
-                            <div class="timeline-plan-actions">
-                                <button type="button" class="secondary" disabled="@PlanActionsBusy"
-                                        @onclick="() => RemoveDetailDayAsync(activityId, sourceWeek, sourceDate, daySnapshot)">@(sourceDate is null ? "Quitar planificación sin fecha" : "Quitar planificación de ese día")</button>
-                                @if (timeline.Bars.Any(bar => bar.ActivityId == activityId && bar.Date != sourceDate))
-                                {
+                            @if (CanPlanDetail)
+                            {
+                                <div class="timeline-plan-actions">
                                     <button type="button" class="secondary" disabled="@PlanActionsBusy"
-                                            @onclick="() => ReturnActivityToPoolAsync(activityId, sourceWeek, weekSnapshot)">Quitar planificación de toda la semana</button>
-                                }
-                            </div>
+                                            @onclick="() => RemoveDetailDayAsync(activityId, selection, sourceDate, daySnapshot, dayBlocks)">@(sourceDate is null ? "Quitar planificación sin fecha" : "Quitar planificación de ese día")</button>
+                                    @if (detailBars.Any(bar => bar.Date != sourceDate))
+                                    {
+                                        <button type="button" class="secondary" disabled="@PlanActionsBusy"
+                                                @onclick="() => ReturnActivityToPoolAsync(activityId, selection, weekSnapshot)">Quitar planificación de toda la semana</button>
+                                    }
+                                </div>
+                            }
                         </div>
                     }
-                    @if (detailBlockId is not null)
+                    @if (CanPlanDetail && detailBlockId is not null)
                     {
                         <div class="block-hours">
                             <h3>Horas planeadas del bloque</h3>
@@ -406,6 +399,8 @@ else if (!IsReadOnly && detail is not null)
                         </div>
                     }
 
+                    @if (CanPlanDetail)
+                    {
                     <div class="block-hours distribution-editor">
                         <h3>@(distributionIsPreparation ? "Preparar reparto para esta semana" : "Repartir en días de esta semana")</h3>
                         <p class="muted">Disponible para repartir: @Format(DistributionLimit).</p>
@@ -416,7 +411,7 @@ else if (!IsReadOnly && detail is not null)
                             <div class="distribution-days">
                                 @for (var i = 0; i < 7; i++)
                                 {
-                                    var date = weekStart.AddDays(i);
+                                    var date = selection.Week.AddDays(i);
                                     <label><input type="checkbox" checked="@distributionDays.ContainsKey(date)" @onchange="e => ToggleDistributionDay(date, (bool)(e.Value ?? false))" /> @date.ToString("ddd d", SpanishCulture)</label>
                                 }
                             </div>
@@ -437,12 +432,13 @@ else if (!IsReadOnly && detail is not null)
                         </EditForm>
                         @if (distributionFeedback is not null) { <p role="status">@distributionFeedback</p> }
                     </div>
+                    }
 
-                    @if (detail.Records.Count > 0)
+                    @if (ownDetail?.Records.Count > 0)
                     {
                         <h3>Registros recientes</h3>
                         <ul>
-                            @foreach (var record in detail.Records)
+                            @foreach (var record in ownDetail.Records)
                             {
                                 <li>@RecordText(record)</li>
                             }
@@ -478,6 +474,7 @@ else if (!IsReadOnly && detail is not null)
         public int? ScheduledStartMinutes;
         public ActivityStatus Status;
         public bool HasOpenSession;
+        public bool AssignedToWeekOwner;
     }
     private List<ActivityService.ActivityRow> pool = [];
     private IReadOnlyList<ActivityPoolGroup> poolGroups = [];
@@ -493,7 +490,8 @@ else if (!IsReadOnly && detail is not null)
     private decimal TimelinePixelsPerHour => Math.Min(88m, 4400m / timelineChartHours);
     private int AbsenceColumnMinimum => timelineDays.Select(day =>
         (absenceTracks.GetValueOrDefault(day.Date)?.Count ?? 0) * (day.Bars.Count > 0 ? 8 : 4)).DefaultIfEmpty().Max();
-    private string CanDrag => CanEditWeek && !ContextBusy ? "true" : "false";
+    private string CanDrag => CanPlanWeek && !ContextBusy ? "true" : "false";
+    private string CanDragBlock(BlockVm block) => !IsForeignWeek || block.AssignedToWeekOwner ? CanDrag : "false";
     private bool PlanActionsBusy => ContextBusy || statusActions?.IsBusy == true;
     private DateOnly? selectedBlockDate;
     private decimal selectedBarHours;
@@ -511,7 +509,7 @@ else if (!IsReadOnly && detail is not null)
 
     private async Task OpenPersonalActivityAsync()
     {
-        if (!CanEditWeek || ContextBusy || personalDialog is null) return;
+        if (!CanEditOwnWeek || ContextBusy || personalDialog is null) return;
         personalFeedback = null;
         await personalDialog.OpenNewAsync(weekStart, "week-new-personal");
     }
@@ -531,25 +529,31 @@ else if (!IsReadOnly && detail is not null)
         await RefreshWeekAsync();
     }
     private readonly CancellationTokenSource dayRefresh = new();
-    private Task OpenAbsenceRequestAsync() => CanEditWeek ? OpenAbsenceAsync(null, "week-request-absence") : Task.CompletedTask;
+    private Task OpenAbsenceRequestAsync() => CanEditOwnWeek ? OpenAbsenceAsync(null, "week-request-absence") : Task.CompletedTask;
     private Task OpenAbsenceAsync(WeekAbsence? entry, string trigger) =>
         !ContextBusy && absenceDialog is not null ? absenceDialog.OpenAsync(entry, trigger) : Task.CompletedTask;
     private Task OpenCalendarAbsenceAsync(WeekAbsence entry, string trigger, long contextVersion) =>
         contextVersion == weekContextVersion ? OpenAbsenceAsync(entry, trigger) : Task.CompletedTask;
     private UserPreferencesService.WeekPreference? weekPreference;
-    private WeeklyPlanService.PlannedBlockDetail? readOnlyDetail;
+    private WeeklyPlanService.PlannedBlockDetail? foreignDetail;
     private int? ownPersonId, selectedPersonId;
     private bool changingContext = true;
     private long weekContextVersion;
     private bool loadingDetail;
     private bool savingBlockHours;
-    private bool IsReadOnly => selectedPersonId is int personId && personId != ownPersonId;
-    private bool CanEditWeek => !IsReadOnly && !changingContext && !openingNotice && view is not null;
+    private bool IsForeignWeek => selectedPersonId is int personId && personId != ownPersonId;
+    private bool CanPlanWeek => !changingContext && !openingNotice && view is not null && WeekOwnerId is not null;
+    private bool CanEditOwnWeek => !IsForeignWeek && CanPlanWeek;
+    private int? WeekOwnerId => selectedPersonId ?? ownPersonId;
+    private bool CanPlanDetail => detail is not null || foreignDetail?.CanPlan == true;
     private bool ContextBusy => personalDialog?.IsOpen == true || absenceDialog?.IsOpen == true || changingContext || openingNotice || loadingDetail || savingDrop || removingDetailBlock
         || savingDistribution || savingBlockHours || generatingTemplate || showCreateActivity;
     private WorkRecordService.ActivityDetail? detail;
     private int? selectedId;
     private int? selectedBlockId;
+    private WeekSelection? detailSelection;
+    private IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> detailBlocks = [];
+    private IReadOnlyList<WeekTimelineBar> detailBars = [];
     private IReadOnlyList<PlannedWorkDay>? manualDays;
     private sealed class DayHoursInput { public decimal Hours { get; set; } }
     private Dictionary<DateOnly, DayHoursInput> distributionDays = [];
@@ -577,7 +581,11 @@ else if (!IsReadOnly && detail is not null)
     private int raceYear = DateTime.Today.Year;
     private List<Continuation> continuations = [];
     private string? error;
-    private sealed record WeekDrag(int ActivityId, DateOnly SourceWeek, long ContextVersion, WeekTimelineBar? Bar,
+    private sealed record WeekSelection(int PersonId, DateOnly Week, long Version);
+    private WeekSelection CaptureSelection(int personId) => new(personId, weekStart, weekContextVersion);
+    private bool SelectionIsCurrent(WeekSelection selection) =>
+        !disposed && selection.Version == weekContextVersion && selection.Week == weekStart && selection.PersonId == WeekOwnerId;
+    private sealed record WeekDrag(int ActivityId, WeekSelection Selection, WeekTimelineBar? Bar,
         IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> Snapshot, long PreparationRevision = 0, decimal Hours = 0m)
     {
         public string SourceKey => Bar is { } bar ? BarDragKey(bar) : PoolDragKey(ActivityId);
@@ -598,7 +606,7 @@ else if (!IsReadOnly && detail is not null)
     private bool savingDrop;
     private bool generatingTemplate;
     private bool PoolCollapsed => !accordion.IsExpanded(AccordionGroup.WeeklyPool);
-    private bool CanDropPreparedOnHeader => CanEditWeek && dragged is { Bar: null, PreparationRevision: > 0 };
+    private bool CanDropPreparedOnHeader => CanPlanWeek && dragged is { Bar: null, PreparationRevision: > 0 };
     private string DragVersion => weekContextVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
     private static string DragDate(DateOnly date) => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     private static string PoolDragKey(int activityId) => FormattableString.Invariant($"pool:{activityId}");
@@ -608,23 +616,24 @@ else if (!IsReadOnly && detail is not null)
 
     private void BeginPoolDrag(ActivityService.ActivityRow row)
     {
-        if (!CanEditWeek || ContextBusy) return;
+        if (!CanPlanWeek || ContextBusy || WeekOwnerId is not int ownerId) return;
         EndDrag();
         var activityId = row.Activity.Id;
-        dragged = new(activityId, weekStart, weekContextVersion, null, [], preparations.GetValueOrDefault(activityId)?.Revision ?? 0,
+        dragged = new(activityId, CaptureSelection(ownerId), null, [], preparations.GetValueOrDefault(activityId)?.Revision ?? 0,
             row.RemainingHours > 0m ? row.RemainingHours : 1m);
     }
 
     private void BeginBarDrag(WeekTimelineBar bar)
     {
-        if (!CanEditWeek || ContextBusy) return;
+        if (!CanPlanWeek || ContextBusy || WeekOwnerId is not int ownerId ||
+            !blocksById.TryGetValue(bar.BlockId, out var block) || (IsForeignWeek && !block.AssignedToWeekOwner)) return;
         EndDrag();
-        dragged = new(bar.ActivityId, weekStart, weekContextVersion, bar, CaptureActivityBlocks(bar.ActivityId));
+        dragged = new(bar.ActivityId, CaptureSelection(ownerId), bar, CaptureActivityBlocks(bar.ActivityId));
     }
 
     private void BeginAbsenceDrag(WeekAbsence block, long contextVersion)
     {
-        if (!CanEditWeek || ContextBusy || contextVersion != weekContextVersion) return;
+        if (!CanEditOwnWeek || ContextBusy || contextVersion != weekContextVersion) return;
         EndDrag();
         draggedAbsence = new(contextVersion,
             new(block.Id, block.Date, block.Status, block.RemainingHours, block.ScheduledStartMinutes));
@@ -657,7 +666,7 @@ else if (!IsReadOnly && detail is not null)
     private IReadOnlyList<WeeklyPlanService.ActivityBlockSnapshot> CaptureActivityBlocks(int activityId) => blocks.Where(b => b.ActivityId == activityId)
         .Select(b => new WeeklyPlanService.ActivityBlockSnapshot(b.BlockId, b.ScheduledDate, b.Hours, b.ScheduledStartMinutes)).ToArray();
 
-    private bool CanReturnDrag => CanEditWeek && dragged?.Bar is not null && dragged.SourceWeek == weekStart;
+    private bool CanReturnDrag => CanPlanWeek && dragged is { Bar: not null } pending && SelectionIsCurrent(pending.Selection);
 
     private void EnterPoolDrop()
     {
@@ -669,7 +678,7 @@ else if (!IsReadOnly && detail is not null)
     {
         // Leaving the pool clears its highlight and lets the same drag reach another target.
         if (!poolDropActive || dragged?.Bar is null) return;
-        if (!CanEditWeek) return;
+        if (!CanPlanWeek) return;
         var version = dropTargetVersion;
         try
         {
@@ -684,8 +693,8 @@ else if (!IsReadOnly && detail is not null)
     {
         var payload = dragged;
         EndDrag();
-        if (payload?.Bar is null || payload.SourceWeek != weekStart || payload.ContextVersion != weekContextVersion) return;
-        await ReturnActivityToPoolAsync(payload.ActivityId, payload.SourceWeek, payload.Snapshot);
+        if (payload?.Bar is null || !SelectionIsCurrent(payload.Selection)) return;
+        await ReturnActivityToPoolAsync(payload.ActivityId, payload.Selection, payload.Snapshot);
     }
 
     private async Task OnWorkspaceKeyDownAsync(KeyboardEventArgs e)
@@ -710,10 +719,10 @@ else if (!IsReadOnly && detail is not null)
         var payload = dragged;
         var absence = draggedAbsence;
         EndDrag();
-        if (!CanEditWeek || ContextBusy) return;
+        if (!CanPlanWeek || ContextBusy) return;
         if (absence is not null)
         {
-            if (date != absence.Observed.Date || absence.ContextVersion != weekContextVersion || release is null) return;
+            if (!CanEditOwnWeek || date != absence.Observed.Date || absence.ContextVersion != weekContextVersion || release is null) return;
             await SaveTimelineDropAsync(async () =>
             {
                 var preview = await ReadDropPreviewAsync(absence.SourceKey, absence.ContextVersion, date, release);
@@ -722,28 +731,32 @@ else if (!IsReadOnly && detail is not null)
             });
             return;
         }
-        if (payload is null || payload.SourceWeek != weekStart || payload.ContextVersion != weekContextVersion) return;
+        if (payload is null || !SelectionIsCurrent(payload.Selection)) return;
+        var selection = payload.Selection;
         await SaveTimelineDropAsync(async () =>
         {
             if (release is not null)
             {
-                var preview = await ReadDropPreviewAsync(payload.SourceKey, payload.ContextVersion, date, release);
+                var preview = await ReadDropPreviewAsync(payload.SourceKey, selection.Version, date, release);
+                if (!SelectionIsCurrent(selection)) return;
                 if (preview.Minutes is int minute)
                 {
                     if (payload.Bar is { } placed)
-                        await Plan.MoveTimelineBarAtQuarterHourAsync(payload.SourceWeek, placed, date, minute);
+                        await Plan.MoveTimelineBarAtQuarterHourAsync(selection.Week, placed, date, minute, selection.PersonId,
+                            payload.Snapshot.Single(block => block.BlockId == placed.BlockId));
                     else
-                        await Plan.PlaceFromPoolAtQuarterHourAsync(payload.ActivityId, payload.SourceWeek, payload.PreparationRevision,
-                            date, minute, payload.Hours);
+                        await Plan.PlaceFromPoolAtQuarterHourAsync(payload.ActivityId, selection.Week, payload.PreparationRevision,
+                            date, minute, payload.Hours, selection.PersonId);
                     return;
                 }
                 if (payload is not { Bar: null, PreparationRevision: > 0 })
                     throw new ArgumentException("Ya no está disponible la posición seleccionada.");
             }
             if (payload.Bar is { } bar)
-                await Plan.MoveTimelineBarAsync(payload.SourceWeek, bar, new(date));
+                await Plan.MoveTimelineBarAsync(selection.Week, bar, new(date), selection.PersonId,
+                    payload.Snapshot.Single(block => block.BlockId == bar.BlockId));
             else
-                await Plan.AddFromPoolOnDayAsync(payload.ActivityId, payload.SourceWeek, payload.PreparationRevision, new(date));
+                await Plan.AddFromPoolOnDayAsync(payload.ActivityId, selection.Week, payload.PreparationRevision, new(date), selection.PersonId);
         });
     }
 
@@ -923,11 +936,12 @@ else if (!IsReadOnly && detail is not null)
 
     private async Task RefreshWeekAsync(WeeklyPlanService.WeekView? preloaded)
     {
-        var version = weekContextVersion;
+        if (WeekOwnerId is not int ownerId) return;
+        var selection = CaptureSelection(ownerId);
         try
         {
-            var loaded = preloaded ?? await Plan.GetWeekAsync(weekStart, selectedPersonId);
-            if (disposed || version != weekContextVersion) return;
+            var loaded = preloaded ?? await Plan.GetWeekAsync(selection.Week, ownerId);
+            if (!SelectionIsCurrent(selection)) return;
             view = loaded;
             preparations = view.Preparations.ToDictionary(p => p.ActivityId);
             var layout = view.Layout;
@@ -947,15 +961,16 @@ else if (!IsReadOnly && detail is not null)
             }).ToList();
             blocksById.Clear();
             foreach (var block in blocks) blocksById.Add(block.BlockId, block);
-            if (IsReadOnly) return;
-            var personId = await Access.PersonIdAsync();
-            var allRows = await Activities.ListRowsAsync(personId);
+            var allRows = await Activities.ListWeekRowsAsync(ownerId);
+            if (!SelectionIsCurrent(selection)) return;
+            var openSessionIds = IsForeignWeek ? null : await Time.ListOpenSessionActivityIdsAsync();
+            if (!SelectionIsCurrent(selection)) return;
             var rowsById = allRows.ToDictionary(r => r.Activity.Id);
-            var openSessionIds = await Time.ListOpenSessionActivityIdsAsync();
-            if (disposed || version != weekContextVersion) return;
             foreach (var block in blocks)
             {
                 if (!rowsById.TryGetValue(block.ActivityId, out var row)) continue;
+                block.AssignedToWeekOwner = true;
+                if (openSessionIds is null) continue;
                 block.HasOpenSession = openSessionIds.Contains(block.ActivityId);
                 block.Progress = row.Activity.Status == ActivityStatus.Completed ? 1m
                     : row.Activity.CurrentEstimateHours > 0
@@ -965,29 +980,28 @@ else if (!IsReadOnly && detail is not null)
             pool = allRows.Where(r => r.Activity.Status != ActivityStatus.Completed &&
                 !plannedActivityIds.Contains(r.Activity.Id) && !view.ActivityIdsPlannedElsewhere.Contains(r.Activity.Id)).ToList();
             poolGroups = PoolGrouping.Group(pool);
+            if (IsForeignWeek) return;
             var loadedTemplates = await Templates.ListAsync();
-            if (!disposed && version == weekContextVersion) templates = loadedTemplates;
+            if (SelectionIsCurrent(selection)) templates = loadedTemplates;
         }
-        catch (Exception ex) { if (!disposed && version == weekContextVersion) error = ex.Message; }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) error = ex.Message; }
     }
 
-    private async Task ReturnActivityToPoolAsync(int activityId, DateOnly sourceWeek, IReadOnlyCollection<WeeklyPlanService.ActivityBlockSnapshot> snapshot)
+    private async Task ReturnActivityToPoolAsync(int activityId, WeekSelection selection, IReadOnlyCollection<WeeklyPlanService.ActivityBlockSnapshot> snapshot)
     {
         EndDrag();
-        if (!CanEditWeek || savingDrop || removingDetailBlock || savingDistribution || sourceWeek != weekStart) return;
+        if (!CanPlanWeek || PlanActionsBusy || !SelectionIsCurrent(selection)) return;
         savingDrop = true;
         error = null;
         try
         {
-            await Plan.RemoveTimelineActivityFromWeekAsync(activityId, sourceWeek, snapshot);
+            await Plan.RemoveTimelineActivityFromWeekAsync(activityId, selection.Week, snapshot, selection.PersonId);
             await RefreshWeekAsync();
-            if (!RevealPoolActivity(activityId))
-            {
-                if (selectedId == activityId) CloseDetail();
-                return;
-            }
+            if (!SelectionIsCurrent(selection)) return;
+            var returned = RevealPoolActivity(activityId);
             if (selectedId == activityId)
             {
+                if (IsForeignWeek || !returned) { CloseDetail(); return; }
                 ApplySelectedBar(null);
                 statusActions?.CloseManual();
                 detailBlockId = null;
@@ -998,33 +1012,34 @@ else if (!IsReadOnly && detail is not null)
                 focusModal = true;
             }
         }
-        catch (Exception ex) { error = ex.Message; await RefreshWeekAsync(); }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) { error = ex.Message; await RefreshWeekAsync(); } }
         finally { savingDrop = false; EndDrag(); }
     }
 
-    private async Task RemoveDetailDayAsync(int activityId, DateOnly sourceWeek, DateOnly? date,
-        IReadOnlyCollection<WeekTimelineBar> snapshot)
+    private async Task RemoveDetailDayAsync(int activityId, WeekSelection selection, DateOnly? date,
+        IReadOnlyCollection<WeekTimelineBar> snapshot, IReadOnlyCollection<WeeklyPlanService.ActivityBlockSnapshot> observedBlocks)
     {
-        if (!CanEditWeek || PlanActionsBusy || sourceWeek != weekStart) return;
+        if (!CanPlanWeek || !CanPlanDetail || PlanActionsBusy || !SelectionIsCurrent(selection)) return;
         removingDetailBlock = true;
         error = null;
         try
         {
-            await Plan.RemoveActivityFromDayAsync(activityId, sourceWeek, date, snapshot);
+            await Plan.RemoveActivityFromDayAsync(activityId, selection.Week, date, snapshot, selection.PersonId, observedBlocks);
             await RefreshWeekAsync();
+            if (!SelectionIsCurrent(selection)) return;
             ApplySelectedBar(timeline?.Bars.FirstOrDefault(bar => bar.ActivityId == activityId));
             distributionIsPreparation = selectedBlockId is null;
-            if (distributionIsPreparation && !RevealPoolActivity(activityId))
+            if (distributionIsPreparation)
             {
-                CloseDetail();
-                return;
+                var returned = RevealPoolActivity(activityId);
+                if (!returned || IsForeignWeek) { CloseDetail(); return; }
             }
             showBlockHours = false;
             statusActions?.CloseManual();
             await LoadDetailAsync(activityId);
             focusModal = true;
         }
-        catch (Exception ex) { error = ex.Message; await RefreshWeekAsync(); }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) { error = ex.Message; await RefreshWeekAsync(); } }
         finally { removingDetailBlock = false; }
     }
 
@@ -1042,7 +1057,7 @@ else if (!IsReadOnly && detail is not null)
         selectedBlockId = bar?.BlockId;
         selectedBlockDate = bar?.Date;
         selectedBarHours = bar?.Hours ?? 0m;
-        manualDays = bar is null ? null : view!.Layout.ManualWorkDays(bar.ActivityId)
+        manualDays = bar is null || IsForeignWeek ? null : view!.Layout.ManualWorkDays(bar.ActivityId)
             .Where(option => option.BlockId == bar.BlockId && option.Date == bar.Date).ToArray();
     }
 
@@ -1075,59 +1090,45 @@ else if (!IsReadOnly && detail is not null)
             weekStart = start;
             selectedPersonId = personId;
             view = null;
+            pool = [];
+            poolGroups = [];
             await RefreshWeekAsync(preloaded);
         }
         finally { if (context == weekContextVersion) changingContext = false; }
     }
 
-    private async Task SelectCalendarBlockAsync(WeekTimelineBar bar, long renderedContextVersion)
-    {
-        if (renderedContextVersion != weekContextVersion || changingContext || loadingDetail || view is null) return;
-        if (!IsReadOnly)
-        {
-            await SelectAsync(bar.ActivityId, bar);
-            return;
-        }
-
-        if (selectedPersonId is not int personId) return;
-        loadingDetail = true;
-        error = null;
-        try
-        {
-            readOnlyDetail = await Plan.GetPlannedBlockDetailAsync(weekStart, personId, bar.BlockId);
-            ApplySelectedBar(bar);
-            focusModal = true;
-        }
-        catch (Exception ex) { error = ex.Message; }
-        finally { loadingDetail = false; }
-    }
+    private Task SelectCalendarBlockAsync(WeekTimelineBar bar, long renderedContextVersion) =>
+        renderedContextVersion == weekContextVersion ? SelectAsync(bar.ActivityId, bar) : Task.CompletedTask;
 
     private async Task SelectAsync(int id, WeekTimelineBar? selectedBar = null)
     {
-        if (!CanEditWeek || loadingDetail) return;
+        if (!CanPlanWeek || ContextBusy || WeekOwnerId is not int ownerId || (IsForeignWeek && selectedBar is null)) return;
+        var selection = CaptureSelection(ownerId);
+        CloseDetail();
+        focusWeekViewer = false;
         loadingDetail = true;
         error = null;
         try
         {
-            selectedId = id;
             distributionFeedback = null;
-            statusActions?.CloseManual();
-            showBlockHours = false;
             // Read the server before capturing the mode and revision for this modal session.
             await RefreshWeekAsync();
+            if (!SelectionIsCurrent(selection)) return;
             if (selectedBar is null && view!.ActivityIdsPlannedElsewhere.Contains(id))
                 throw new ArgumentException("La actividad ya está planificada en otra semana.");
             var currentBar = selectedBar is null ? null : timeline?.Bars.FirstOrDefault(bar =>
                 bar.BlockId == selectedBar.BlockId && bar.Date == selectedBar.Date);
             if (selectedBar is not null && currentBar is null)
                 throw new ArgumentException("La planificación cambió. Vuelve a seleccionar la barra.");
+            selectedId = id;
+            detailSelection = selection;
             ApplySelectedBar(currentBar);
             distributionIsPreparation = !blocks.Any(b => b.ActivityId == id);
             expectedPreparationRevision = preparations.TryGetValue(id, out var prepared) ? prepared.Revision : 0;
             await LoadDetailAsync(id);
             focusModal = true;
         }
-        catch (Exception ex) { error = ex.Message; }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) error = ex.Message; }
         finally { loadingDetail = false; }
     }
 
@@ -1182,7 +1183,7 @@ else if (!IsReadOnly && detail is not null)
 
     private void OpenCreateActivity()
     {
-        if (!CanEditWeek) return;
+        if (!CanEditOwnWeek) return;
         showCreateActivity = true;
         focusCreateActivityModal = true;
     }
@@ -1203,7 +1204,7 @@ else if (!IsReadOnly && detail is not null)
 
     private async Task OnActivityCreatedAsync(Activity activity)
     {
-        if (!CanEditWeek) return;
+        if (!CanEditOwnWeek) return;
         accordion.SetExpanded(AccordionGroup.WeeklyPoolProject, activity.ProjectId, true);
         await RefreshWeekAsync();
         showCreateActivity = false;
@@ -1213,12 +1214,16 @@ else if (!IsReadOnly && detail is not null)
     {
         if (statusActions?.IsBusy == true) return;
         detail = null;
-        focusWeekViewer = readOnlyDetail is not null;
-        readOnlyDetail = null;
+        focusWeekViewer = foreignDetail is not null;
+        foreignDetail = null;
         focusModal = false;
         selectedId = null;
+        detailSelection = null;
+        detailBlocks = [];
+        detailBars = [];
         ApplySelectedBar(null);
         statusActions?.CloseManual();
+        statusActions = null;
         showBlockHours = false;
         detailBlockId = null;
         continuations = [];
@@ -1226,7 +1231,7 @@ else if (!IsReadOnly && detail is not null)
 
     private async Task CloseDetailAsync()
     {
-        if (loadingDetail || statusActions?.IsBusy == true) return;
+        if (PlanActionsBusy) return;
         CloseDetail();
         loadingDetail = true;
         try { await RefreshWeekAsync(); }
@@ -1242,10 +1247,26 @@ else if (!IsReadOnly && detail is not null)
 
     private async Task LoadDetailAsync(int id)
     {
+        if (detailSelection is not { } selection || !SelectionIsCurrent(selection)) return;
         try
         {
-            detail = await Time.GetDetailAsync(id);
-            continuations = await Activities.ListContinuationsAsync(id);
+            if (IsForeignWeek)
+            {
+                if (selectedBlockId is not int blockId) { CloseDetail(); return; }
+                var loaded = await Plan.GetPlannedBlockDetailAsync(selection.Week, selection.PersonId, blockId);
+                if (!SelectionIsCurrent(selection)) return;
+                foreignDetail = loaded;
+            }
+            else
+            {
+                var loaded = await Time.GetDetailAsync(id);
+                var related = await Activities.ListContinuationsAsync(id);
+                if (!SelectionIsCurrent(selection)) return;
+                detail = loaded;
+                continuations = related;
+            }
+            detailBlocks = CaptureActivityBlocks(id);
+            detailBars = timeline?.Bars.Where(bar => bar.ActivityId == id).ToArray() ?? [];
             var block = selectedBlockId is int clicked ? blocks.FirstOrDefault(b => b.BlockId == clicked && b.ActivityId == id)
                 : blocks.FirstOrDefault(b => b.ActivityId == id && b.ScheduledDate is null);
             detailBlockId = block?.ScheduledDate is null ? block?.BlockId : null;
@@ -1261,26 +1282,29 @@ else if (!IsReadOnly && detail is not null)
                 distributionDays = distribution.GroupBy(b => b.ScheduledDate!.Value)
                     .ToDictionary(group => group.Key, group => new DayHoursInput { Hours = group.Sum(b => b.Hours) });
             }
-            if (block is not null && detail is not null)
+            if (block is not null)
             {
                 blockHoursInput.Hours = block.Hours;
-                blockHoursInput.MaxHours = Math.Max(0m, detail.RemainingHours);
+                blockHoursInput.MaxHours = DetailRemainingHours;
             }
         }
-        catch (Exception ex) { error = ex.Message; }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) error = ex.Message; }
     }
 
     private async Task SaveBlockHoursAsync()
     {
-        if (!CanEditWeek || savingBlockHours || detailBlockId is not int blockId) return;
+        if (!CanPlanWeek || !CanPlanDetail || PlanActionsBusy || detailBlockId is not int blockId ||
+            detailSelection is not { } selection || !SelectionIsCurrent(selection) ||
+            detailBlocks.SingleOrDefault(block => block.BlockId == blockId) is not { } observed) return;
         savingBlockHours = true;
+        error = null;
         try
         {
-            await Plan.SetBlockHoursAsync(blockId, blockHoursInput.Hours);
+            await Plan.SetBlockHoursAsync(selection.PersonId, selection.Week, observed, blockHoursInput.Hours);
             showBlockHours = false;
             await RefreshAfterDetailAsync(planChanged: true);
         }
-        catch (Exception ex) { error = ex.Message; }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) { error = ex.Message; await RefreshWeekAsync(); } }
         finally { savingBlockHours = false; }
     }
 
@@ -1298,12 +1322,13 @@ else if (!IsReadOnly && detail is not null)
         distributionFeedback = null;
     }
 
-    private IReadOnlyList<string> DistributionWarnings => view is not null && detail is not null && ValidDistributionDuration
-        ? view.Layout.DistributionWarnings(detail.Activity.Id, detailBlockId, distributionDays.ToDictionary(p => p.Key, p => p.Value.Hours))
+    private IReadOnlyList<string> DistributionWarnings => view is not null && selectedId is int id && ValidDistributionDuration
+        ? view.Layout.DistributionWarnings(id, detailBlockId, distributionDays.ToDictionary(p => p.Key, p => p.Value.Hours))
         : [];
 
-    private decimal DistributionLimit => Math.Max(0m, (detail?.RemainingHours ?? 0m) -
-        blocks.Where(b => b.ActivityId == detail?.Activity.Id && b.ScheduledDate is null && b.BlockId != detailBlockId).Sum(b => b.Hours));
+    private decimal DetailRemainingHours => Math.Max(0m, detail?.RemainingHours ?? foreignDetail?.RemainingHours ?? 0m);
+    private decimal DistributionLimit => Math.Max(0m, DetailRemainingHours -
+        detailBlocks.Where(b => b.ScheduledDate is null && b.BlockId != detailBlockId).Sum(b => b.PlannedHours));
 
     private bool ValidDistributionDuration => distributionDays.Count > 0 && distributionDays.Values.All(input =>
         input.Hours > 0m && input.Hours <= 99999999.99m && decimal.Round(input.Hours, 2) == input.Hours);
@@ -1313,7 +1338,9 @@ else if (!IsReadOnly && detail is not null)
 
     private async Task SaveDistributionAsync()
     {
-        if (!CanEditWeek || detail is null || savingDistribution || !ValidDistributionDuration) return;
+        if (!CanPlanWeek || !CanPlanDetail || PlanActionsBusy || !ValidDistributionDuration || selectedId is not int activityId ||
+            detailSelection is not { } selection || !SelectionIsCurrent(selection)) return;
+        if (distributionIsPreparation && !CanEditOwnWeek) return;
         var dailyHours = distributionDays.ToDictionary(pair => pair.Key, pair => pair.Value.Hours);
         savingDistribution = true;
         error = null;
@@ -1322,23 +1349,24 @@ else if (!IsReadOnly && detail is not null)
         {
             if (distributionIsPreparation)
             {
-                var prepared = await Plan.PrepareDistributionAsync(detail.Activity.Id, weekStart, dailyHours, expectedPreparationRevision);
+                var prepared = await Plan.PrepareDistributionAsync(activityId, selection.Week, dailyHours, expectedPreparationRevision);
                 expectedPreparationRevision = prepared.Revision;
             }
-            else await Plan.SaveDistributionAsync(detail.Activity.Id, weekStart, dailyHours,
-                detailBlockId is int id ? CaptureActivityBlocks(detail.Activity.Id).Single(b => b.BlockId == id) : null);
+            else await Plan.SaveDistributionAsync(activityId, selection.Week, dailyHours,
+                detailBlockId is int id ? detailBlocks.Single(b => b.BlockId == id) : null, selection.PersonId, detailBlocks);
             await RefreshAfterDetailAsync(planChanged: true);
             distributionFeedback = distributionIsPreparation ? "Preparación guardada. Arrastra la actividad a esta semana." : "Reparto guardado.";
         }
-        catch (Exception ex) { error = ex.Message; }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) { error = ex.Message; await RefreshWeekAsync(); } }
         finally { savingDistribution = false; }
     }
 
     private async Task RefreshAfterDetailAsync(bool planChanged = false)
     {
+        if (detailSelection is not { } selection) return;
         await RefreshWeekAsync();
-        if (selectedId is not int id) return;
-        if (planChanged && manualDays is not null)
+        if (!SelectionIsCurrent(selection) || selectedId is not int id) return;
+        if (planChanged && selectedBlockId is not null)
         {
             statusActions?.CloseManual();
             var current = timeline?.Bars.FirstOrDefault(bar => bar.BlockId == selectedBlockId && bar.Date == selectedBlockDate)
@@ -1350,7 +1378,7 @@ else if (!IsReadOnly && detail is not null)
 
     private async Task GenerateAsync()
     {
-        if (!CanEditWeek || generatingTemplate || savingDrop) return;
+        if (!CanEditOwnWeek || generatingTemplate || savingDrop) return;
         if (templateId == 0) { error = "Selecciona una plantilla."; return; }
         generatingTemplate = true;
         EndDrag();
@@ -1361,7 +1389,7 @@ else if (!IsReadOnly && detail is not null)
     }
 
     private Task OnWorkChangedAsync(int? continuationId) =>
-        !CanEditWeek ? Task.CompletedTask : continuationId is int id ? SelectAsync(id) : RefreshAfterDetailAsync();
+        !CanEditOwnWeek ? Task.CompletedTask : continuationId is int id ? SelectAsync(id) : RefreshAfterDetailAsync();
 
     private static string Format(decimal value) => value.ToString("0.##") + " h";
     private static string Duration(decimal hours)

@@ -26,6 +26,94 @@ namespace RaceIT.ProjectManager.Tests;
 
 public sealed class JarvisPlanningApiTests
 {
+    private const string WeeklyPlacement = "/api/jarvis/v1/administration/weekly-plan/activities";
+
+    [Fact]
+    public async Task Jarvis_places_only_the_explicit_block_for_the_target_and_Dot_remains_own_only()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var monday = new DateOnly(2026, 11, 23);
+        var tuesday = monday.AddDays(1);
+        await using var db = await f.Factory.CreateDbContextAsync();
+        (await db.Activities.FindAsync(2))!.CurrentEstimateHours = 5m;
+        db.WorkRecords.Add(new WorkRecord { PersonId = 2, ActivityId = 2, Kind = WorkRecordKind.Manual, Hours = 1m });
+        await db.SaveChangesAsync();
+
+        var input = new { personId = 2, activityId = 2, date = tuesday, startMinutes = 90, plannedHours = 1.5m };
+        using var placed = await f.Client.PostAsJsonAsync(WeeklyPlacement, input);
+        Assert.Equal(HttpStatusCode.NoContent, placed.StatusCode);
+        var target = await db.WeeklyPlans.AsNoTracking().Include(p => p.Blocks).SingleAsync(p => p.PersonId == 2);
+        var block = Assert.Single(target.Blocks);
+        Assert.Equal((monday, 2, tuesday, 90, 1.5m),
+            (target.WeekStart, block.ActivityId, block.ScheduledDate, block.ScheduledStartMinutes, block.PlannedHours));
+        Assert.Equal(3m, (await db.PlanBlocks.AsNoTracking().SingleAsync(b => b.WeeklyPlanId == 1)).PlannedHours);
+        Assert.Equal(1m, (await db.WorkRecords.AsNoTracking().SingleAsync(r => r.ActivityId == 2)).Hours);
+        var activity = await db.Activities.AsNoTracking().SingleAsync(a => a.Id == 2);
+        Assert.Equal((2, 5m), (activity.PersonId, activity.CurrentEstimateHours));
+
+        var snapshot = await f.PlanningSnapshot();
+        using var duplicate = await f.Client.PostAsJsonAsync(WeeklyPlacement, input);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        f.AuthenticateDot();
+        using var deniedJarvis = await f.Client.PostAsJsonAsync(WeeklyPlacement, input);
+        Assert.Equal(HttpStatusCode.Unauthorized, deniedJarvis.StatusCode);
+        var dotWeek = DotMyWeekEndpoints.Prefix + "/2026-11-23";
+        using var dot = await f.Client.GetAsync(dotWeek);
+        Assert.Equal(HttpStatusCode.OK, dot.StatusCode);
+        using var dotBody = JsonDocument.Parse(await dot.Content.ReadAsStringAsync());
+        Assert.Equal(1, Assert.Single(dotBody.RootElement.GetProperty("blocks").EnumerateArray()).GetProperty("activityId").GetInt32());
+        using var deniedDot = await f.Client.PostAsJsonAsync(dotWeek + "/pool/2", new { expectedPreparationRevision = 0 });
+        Assert.Equal(HttpStatusCode.NotFound, deniedDot.StatusCode);
+        Assert.Equal(snapshot, await f.PlanningSnapshot());
+    }
+
+    [Fact]
+    public async Task Jarvis_rejects_invalid_identity_membership_and_plan_state_without_partial_changes()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var tuesday = new DateOnly(2026, 11, 24);
+        await using var db = await f.Factory.CreateDbContextAsync();
+        (await db.Activities.FindAsync(2))!.CurrentEstimateHours = 5m;
+        db.WeeklyDistributionDrafts.Add(new WeeklyDistributionDraft
+        {
+            PersonId = 2, ActivityId = 2, WeekStart = tuesday.AddDays(-1), Revision = 1, DaysMask = 2, HoursPerDay = 1m
+        });
+        await db.SaveChangesAsync();
+        var input = new { personId = 2, activityId = 2, date = tuesday, startMinutes = 90, plannedHours = 1.5m };
+        var snapshot = await f.PlanningSnapshot();
+
+        async Task Expect(HttpStatusCode status, object body, string path = WeeklyPlacement)
+        {
+            using var response = await f.Client.PostAsJsonAsync(path, body);
+            Assert.Equal(status, response.StatusCode);
+            Assert.Equal(snapshot, await f.PlanningSnapshot());
+        }
+
+        await Expect(HttpStatusCode.Unauthorized, input, "http://localhost" + WeeklyPlacement);
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "invalid");
+        await Expect(HttpStatusCode.Unauthorized, input);
+        f.Client.DefaultRequestHeaders.Authorization = null;
+        f.Client.DefaultRequestHeaders.Add("Cookie", f.BrowserCookie());
+        await Expect(HttpStatusCode.Unauthorized, input);
+        f.Client.DefaultRequestHeaders.Remove("Cookie");
+        f.Authenticate();
+        await Expect(HttpStatusCode.NotFound, input with { activityId = 1 });
+        await Expect(HttpStatusCode.Forbidden, input with { personId = 1 });
+        await Expect(HttpStatusCode.Forbidden, input with { personId = 999 });
+        await Expect(HttpStatusCode.BadRequest, input with { startMinutes = 91 });
+        await Expect(HttpStatusCode.BadRequest, input with { plannedHours = .123m });
+        await Expect(HttpStatusCode.BadRequest, input with { date = tuesday.AddDays(7), plannedHours = 5.01m });
+        await Expect(HttpStatusCode.BadRequest, new { input.personId, input.activityId, input.date, input.startMinutes });
+        await Expect(HttpStatusCode.BadRequest, new { input.personId, input.activityId, input.date, input.startMinutes, input.plannedHours, workedHours = 1 });
+        await Expect(HttpStatusCode.Conflict, input);
+
+        (await db.People.FindAsync(1))!.Role = PersonRole.User;
+        await db.SaveChangesAsync();
+        snapshot = await f.PlanningSnapshot();
+        await Expect(HttpStatusCode.Forbidden, input with { date = tuesday.AddDays(7) });
+    }
+
     [Fact]
     public async Task Search_returns_only_matching_names_across_the_three_collections()
     {
@@ -1279,13 +1367,14 @@ public sealed class JarvisPlanningApiTests
                 [new("PersonId", personId), new("auth_source", "selector")], "test"))));
     }
 
-    private sealed class Fixture(SqliteConnection connection, Dictionary<string, string?> configuration, string token) : IAsyncDisposable
+    private sealed class Fixture(SqliteConnection connection, Dictionary<string, string?> configuration, string token, string dotToken) : IAsyncDisposable
     {
         private WebApplication app = null!;
         public HttpClient Client { get; private set; } = null!;
         public IDbContextFactory<ProjectManagerDbContext> Factory => app.Services.GetRequiredService<IDbContextFactory<ProjectManagerDbContext>>();
         public static string Path(string collection, int? id = null) => JarvisPlanningEndpoints.Prefix + "/" + collection + (id is null ? "" : "/" + id);
         public void Authenticate() => Client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        public void AuthenticateDot() => Client.DefaultRequestHeaders.Authorization = new("Bearer", dotToken);
         public async Task<PlanningSearchResultDto[]> Search(string query, params (string Key, string Value)[] filters)
         {
             var path = Path("search") + "?q=" + Uri.EscapeDataString(query);
@@ -1354,10 +1443,17 @@ public sealed class JarvisPlanningApiTests
         public static async Task<Fixture> CreateAsync(Action<Dictionary<string, string?>>? change = null)
         {
             var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            var dotToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
             var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
             var configuration = Configuration(token);
+            configuration["Authentication:DotMyWeek:Enabled"] = "true";
+            const string dot = "Authentication:DotMyWeek:Connectors:0:";
+            configuration[dot + "Enabled"] = "true";
+            configuration[dot + "ConnectorId"] = "dot-planning-test";
+            configuration[dot + "PersonId"] = "1";
+            configuration[dot + "TokenSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dotToken)));
             change?.Invoke(configuration);
-            var f = new Fixture(connection, configuration, token);
+            var f = new Fixture(connection, configuration, token, dotToken);
             await f.StartAsync();
             await using var db = await f.Factory.CreateDbContextAsync();
             await db.Database.EnsureCreatedAsync();
@@ -1383,6 +1479,7 @@ public sealed class JarvisPlanningApiTests
             builder.Logging.ClearProviders(); builder.WebHost.UseTestServer(); builder.Configuration.AddInMemoryCollection(configuration);
             builder.Services.AddAuthentication("Cookies").AddCookie("Cookies", options => options.Cookie.Name = "RaceIT.PlanningTest");
             builder.Services.AddJarvisConnector(builder.Configuration); builder.Services.AddJarvisPlanning(builder.Configuration);
+            builder.Services.AddDotMyWeek(builder.Configuration);
             builder.Services.AddDbContextFactory<ProjectManagerDbContext>(options => options.UseSqlite(connection));
             builder.Services.AddScoped<OpenFrontService>();
             builder.Services.AddScoped<AuthenticationStateProvider, InteractiveAuthentication>();
@@ -1394,8 +1491,12 @@ public sealed class JarvisPlanningApiTests
             builder.Services.AddScoped<LeaveDayService>();
             builder.Services.AddScoped<TemplateService>();
             builder.Services.AddScoped<UserPreferencesService>();
+            builder.Services.AddScoped<WeeklyPlanService>();
+            builder.Services.AddScoped<ActivityService>();
+            builder.Services.AddScoped<WorkRecordService>();
             app = builder.Build(); app.UseJarvisApiErrors(); app.UseAuthentication(); app.UseAuthorization();
             app.MapJarvisOpenFronts(); app.MapJarvisPlanning(); app.MapGet("/browser-only", () => "interactive").RequireAuthorization();
+            app.MapDotMyWeek();
             await app.StartAsync(); Client = app.GetTestClient(); Client.BaseAddress = new Uri("https://localhost"); Authenticate();
         }
         public async Task RestartAsync(Action<Dictionary<string, string?>>? change = null)
@@ -1422,6 +1523,7 @@ public sealed class JarvisPlanningApiTests
                 History = await db.JarvisPlanningChanges.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
                 Plans = await db.WeeklyPlans.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
                 Blocks = await db.PlanBlocks.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+                Drafts = await db.WeeklyDistributionDrafts.AsNoTracking().OrderBy(x => x.PersonId).ThenBy(x => x.ActivityId).ThenBy(x => x.WeekStart).ToListAsync(),
                 Records = await db.WorkRecords.AsNoTracking().OrderBy(x => x.Id).ToListAsync()
             });
         }

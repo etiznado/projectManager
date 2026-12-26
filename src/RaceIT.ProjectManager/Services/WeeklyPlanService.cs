@@ -37,7 +37,11 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
     public sealed record ActivityBlockSnapshot(int BlockId, DateOnly? ScheduledDate, decimal PlannedHours, int? ScheduledStartMinutes = null);
 
     public sealed record PlannedBlockDetail(int BlockId, int ActivityId, string Title, string? Description,
-        string? ProjectName, DateOnly? ScheduledDate, decimal PlannedHours, ActivityStatus Status);
+        string? ProjectName, DateOnly? ScheduledDate, decimal PlannedHours, ActivityStatus Status)
+    {
+        public bool CanPlan { get; init; }
+        public decimal RemainingHours { get; init; }
+    }
 
     public Task<WeekView> GetWeekAsync(DateOnly weekStart) => GetWeekAsync(weekStart, null);
 
@@ -69,7 +73,6 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
             PersonalDates = layout.Days.Where(d => personal.Any(p => DateOnly.FromDateTime(p.Start) <= d.Date &&
                 p.End > d.Date.ToDateTime(TimeOnly.MinValue))).Select(d => d.Date).ToHashSet()
         };
-        if (!ownWeek) return new WeekView(plan?.Id ?? 0, layout, [], statuses, hours) { Absences = absences, PersonalActivities = personal };
         var plannedElsewhere = await ReadActivityIdsPlannedElsewhereAsync(db, weekStart, personId);
         var plannedHere = statuses.Keys.ToHashSet();
         var preparations = await db.WeeklyDistributionDrafts.AsNoTracking()
@@ -163,11 +166,15 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         await using var db = await factory.CreateDbContextAsync();
         await UserPreferencesService.RequireEligibleWeekTargetAsync(db, ownId, personId, mobileProfile);
 
-        return await db.PlanBlocks.AsNoTracking()
+        var block = await db.PlanBlocks.AsNoTracking()
             .Where(b => b.Id == blockId && b.WeeklyPlan.PersonId == personId && b.WeeklyPlan.WeekStart == weekStart)
-            .Select(b => new PlannedBlockDetail(b.Id, b.ActivityId, b.Activity.Title, b.Activity.Description,
-                b.Activity.Project == null ? null : b.Activity.Project.Name, b.ScheduledDate, b.PlannedHours, b.Activity.Status))
+            .Select(b => new { Detail = new PlannedBlockDetail(b.Id, b.ActivityId, b.Activity.Title, b.Activity.Description,
+                b.Activity.Project == null ? null : b.Activity.Project.Name, b.ScheduledDate, b.PlannedHours, b.Activity.Status),
+                b.Activity.PersonId, b.Activity.CurrentEstimateHours })
             .SingleOrDefaultAsync() ?? throw new ArgumentException("El bloque no pertenece a la semana seleccionada.");
+        if (block.PersonId != personId) return block.Detail;
+        var recorded = await db.WorkRecords.Where(r => r.ActivityId == block.Detail.ActivityId).SumAsync(r => (decimal?)r.Hours) ?? 0m;
+        return block.Detail with { CanPlan = true, RemainingHours = PlanningRules.RemainingHours(block.CurrentEstimateHours, recorded) };
     }
 
     private async Task<(int OwnId, int TargetId)> AuthorizeWeekReadAsync(int? targetId)
@@ -177,6 +184,23 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         if (targetId is int otherId && otherId != ownId && !WorkAccess.IsAdmin(user))
             throw new UnauthorizedAccessException("Esta operación requiere permisos de administrador.");
         return (ownId, targetId ?? ownId);
+    }
+
+    private async Task<int> RequirePlanningOwnerAsync(ProjectManagerDbContext db, int? targetId, bool jarvisPlacement = false)
+    {
+        if (jarvisPlacement != (access.JarvisRequest is not null) || (access.DotRequest is not null && targetId is not null))
+            throw new UnauthorizedAccessException("La identidad no permite planificar esta semana.");
+        var user = await access.UserAsync(db);
+        var ownId = WorkAccess.PersonIdOf(user) ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        var personId = targetId ?? ownId;
+        if (((jarvisPlacement || personId != ownId) && !WorkAccess.IsAdmin(user)) || (jarvisPlacement && personId == ownId))
+            throw new UnauthorizedAccessException("Esta operación requiere un administrador y otro usuario elegible.");
+        if (targetId is not null)
+        {
+            try { await UserPreferencesService.RequireEligibleWeekTargetAsync(db, ownId, personId, mobileProfile); }
+            catch (ArgumentException) when (jarvisPlacement) { throw new UnauthorizedAccessException("El usuario objetivo no está activo."); }
+        }
+        return personId;
     }
 
     public Task<DistributionPreparation> PrepareDistributionAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<DateOnly> dates, decimal hoursPerDay, long expectedRevision)
@@ -216,25 +240,36 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
     public Task AddFromPoolAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, int? beforeBlockId = null) =>
         AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, beforeBlockId, null);
 
-    public Task AddFromPoolOnDayAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, TimelineDrop target) =>
-        AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, null, target);
+    public Task AddFromPoolOnDayAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision, TimelineDrop target,
+        int? targetPersonId = null) =>
+        AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, null, target, targetPersonId: targetPersonId);
 
     public Task PlaceFromPoolAtQuarterHourAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision,
-        DateOnly day, int startMinutes, decimal observedHours) =>
-        AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, null, new(day, StartMinutes: startMinutes), observedHours);
+        DateOnly day, int startMinutes, decimal observedHours, int? targetPersonId = null) =>
+        AddFromPoolCoreAsync(activityId, weekStart, expectedPreparationRevision, null, new(day, StartMinutes: startMinutes),
+            observedHours, targetPersonId);
+
+    internal Task PlaceForJarvisAsync(int personId, int activityId, DateOnly date, int startMinutes, decimal plannedHours)
+    {
+        if (personId <= 0 || activityId <= 0 || plannedHours <= 0m || decimal.Round(plannedHours, 2) != plannedHours)
+            throw new ArgumentException("Indica el responsable, la actividad y las horas planeadas válidas.");
+        var weekStart = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+        return AddFromPoolCoreAsync(activityId, weekStart, 0, null, new(date, StartMinutes: startMinutes),
+            targetPersonId: personId, plannedHours: plannedHours);
+    }
 
     private async Task AddFromPoolCoreAsync(int activityId, DateOnly weekStart, long expectedPreparationRevision,
-        int? beforeBlockId, TimelineDrop? targetDay, decimal? observedHours = null)
+        int? beforeBlockId, TimelineDrop? targetDay, decimal? observedHours = null, int? targetPersonId = null,
+        decimal? plannedHours = null)
     {
-        await access.RequireAuthenticatedAsync();
         if (targetDay is not null) ValidateTimelineDrop(weekStart, targetDay);
-        if (observedHours is not null) ValidateQuarterHour(targetDay!.StartMinutes!.Value);
+        var jarvisPlacement = plannedHours.HasValue;
+        var positionalPlacement = observedHours.HasValue || jarvisPlacement;
+        if (positionalPlacement) ValidateQuarterHour(targetDay!.StartMinutes!.Value);
         if (expectedPreparationRevision < 0) throw new ArgumentException("La revisión de la preparación no es válida.");
-        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        if (access.DotRequest is not null) await DotMyWeekRequest.RequireActiveAsync(db, personId);
-        if (targetDay is not null) await RequireActiveTimelinePersonAsync(db, personId);
+        var personId = await RequirePlanningOwnerAsync(db, targetPersonId, jarvisPlacement);
         if (db.Database.IsSqlServer())
             await db.Database.SqlQuery<int>($"SELECT [Id] AS [Value] FROM [Activities] WITH (UPDLOCK) WHERE [Id] = {activityId} AND [PersonId] = {personId}")
                 .SingleOrDefaultAsync();
@@ -247,7 +282,11 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
             !await db.PlanBlocks.AnyAsync(b => b.Id == target && b.WeeklyPlan.PersonId == personId &&
                 b.WeeklyPlan.WeekStart == weekStart && b.Activity.PersonId == personId))
             throw DotMyWeekRequest.Missing();
-        if (plan?.Blocks.Any(b => b.ActivityId == activityId) == true) return;
+        if (plan?.Blocks.Any(b => b.ActivityId == activityId) == true)
+        {
+            if (jarvisPlacement) throw new PlanningConflictException();
+            return;
+        }
         await RequireNoPlanInOtherWeeksAsync(db, activityId, weekStart);
         if (access.DotRequest is not null && plan is not null &&
             await db.PlanBlocks.AnyAsync(b => b.WeeklyPlanId == plan.Id && (b.Activity.PersonId == null || b.Activity.PersonId != personId)))
@@ -264,14 +303,14 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         if (distribution is not null) ValidateDistribution(weekStart, distribution);
         var dates = distribution?.Keys.Order().ToArray() ?? [];
         var count = distribution?.Count ?? 1;
-        if (distribution is not null && distribution.Values.Sum() > pending)
+        if (plannedHours > pending || distribution is not null && distribution.Values.Sum() > pending)
             throw new ArgumentException($"El plan de esta actividad no puede superar las horas pendientes ({pending:0.##} h).");
         plan ??= new WeeklyPlan { PersonId = personId, WeekStart = weekStart };
         if (plan.Id == 0) db.WeeklyPlans.Add(plan);
         var ordered = plan.Blocks.OrderBy(b => b.Position).ThenBy(b => b.Id).ToList();
         var insertion = beforeBlockId is int targetId ? ordered.FindIndex(b => b.Id == targetId) : ordered.Count;
         if (insertion < 0) throw new ArgumentException("El bloque de destino ya no existe en este plan.");
-        var hours = pending > 0m ? pending : 1m;
+        var hours = plannedHours ?? (pending > 0m ? pending : 1m);
         if (distribution is null && observedHours is decimal expected && hours != expected) throw TimelineChanged();
         var startMinutes = distribution is null && targetDay is not null ? ResolveStartMinutes(targetDay, hours) : null;
         WeekTimeline? original = null;
@@ -281,7 +320,7 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
             var anchorBlock = ValidateAnchor(ordered, timeline, targetDay, personId);
             if (anchorBlock is not null) insertion = ordered.IndexOf(anchorBlock) + (targetDay.After ? 1 : 0);
             if (startMinutes is int minute) ValidateFreeInterval(timeline, targetDay.Date, minute, hours);
-            if (observedHours is not null) original = timeline;
+            if (positionalPlacement) original = timeline;
         }
         if (original is null)
             for (var index = 0; index < ordered.Count; index++) ordered[index].Position = index < insertion ? index + 1 : index + count + 1;
@@ -351,26 +390,23 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
     public Task RemoveActivityFromWeekAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks) =>
         RemoveActivityFromWeekCoreAsync(activityId, weekStart, observedBlocks, preserveTimeline: false);
 
-    public Task RemoveTimelineActivityFromWeekAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks) =>
-        RemoveActivityFromWeekCoreAsync(activityId, weekStart, observedBlocks, preserveTimeline: true);
+    public Task RemoveTimelineActivityFromWeekAsync(int activityId, DateOnly weekStart, IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks,
+        int? targetPersonId = null) =>
+        RemoveActivityFromWeekCoreAsync(activityId, weekStart, observedBlocks, preserveTimeline: true, targetPersonId);
 
     private async Task RemoveActivityFromWeekCoreAsync(int activityId, DateOnly weekStart,
-        IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks, bool preserveTimeline)
+        IReadOnlyCollection<ActivityBlockSnapshot> observedBlocks, bool preserveTimeline, int? targetPersonId = null)
     {
-        await access.RequireAuthenticatedAsync();
-        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        if (access.DotRequest is not null) await DotMyWeekRequest.RequireActiveAsync(db, personId);
-        if (preserveTimeline) await RequireActiveTimelinePersonAsync(db, personId);
+        var personId = await RequirePlanningOwnerAsync(db, targetPersonId);
         await OwnedActivityAsync(db, activityId, personId);
         var current = await db.PlanBlocks.Where(b => b.ActivityId == activityId && b.WeeklyPlan.PersonId == personId && b.WeeklyPlan.WeekStart == weekStart).ToListAsync();
         // A retry after a completed withdrawal must not refresh or overwrite the preserved draft.
-        if (current.Count == 0) return;
-        var actual = current.Select(b => new ActivityBlockSnapshot(b.Id, b.ScheduledDate, b.PlannedHours,
-            preserveTimeline ? b.ScheduledStartMinutes : null)).OrderBy(b => b.BlockId);
-        if (!actual.SequenceEqual(observedBlocks.OrderBy(b => b.BlockId)))
+        if (current.Count == 0 && targetPersonId is null) return;
+        if (!MatchesSnapshot(current, observedBlocks, preserveTimeline))
             throw WeekConflict("Los bloques de esta actividad cambiaron. Recarga la semana antes de retirarla.");
+        if (current.Count == 0) return;
         await PrepareFullWithdrawalAsync(db, personId, activityId, weekStart, current, synthesizeForDot: !preserveTimeline);
         if (preserveTimeline && current.Any(UsesAutomaticCursor))
         {
@@ -386,18 +422,26 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         await transaction.CommitAsync();
     }
 
-    public async Task SetBlockHoursAsync(int blockId, decimal hours)
+    public Task SetBlockHoursAsync(int blockId, decimal hours) => SetBlockHoursCoreAsync(blockId, hours);
+
+    public Task SetBlockHoursAsync(int targetPersonId, DateOnly weekStart, ActivityBlockSnapshot observed, decimal hours) =>
+        SetBlockHoursCoreAsync(observed.BlockId, hours, targetPersonId, weekStart, observed);
+
+    private async Task SetBlockHoursCoreAsync(int blockId, decimal hours, int? targetPersonId = null, DateOnly? weekStart = null,
+        ActivityBlockSnapshot? observed = null)
     {
-        await access.RequireAuthenticatedAsync();
         if (hours <= 0) throw new ArgumentException("La cantidad debe ser mayor a cero.");
-        var personId = await access.PersonIdAsync() ?? throw new ArgumentException("Selecciona un usuario válido.");
+        if (observed is not null && decimal.Round(hours, 2) != hours) throw new ArgumentException("Usa hasta dos decimales.");
         await using var db = await factory.CreateDbContextAsync();
-        await using var transaction = access.DotRequest is null ? null :
+        await using var transaction = access.DotRequest is null && observed is null ? null :
             await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        if (access.DotRequest is not null) await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        var personId = await RequirePlanningOwnerAsync(db, targetPersonId);
         var block = await db.PlanBlocks.Include(x => x.WeeklyPlan).Include(x => x.Activity)
             .SingleOrDefaultAsync(x => x.Id == blockId)
-            ?? throw MissingBlock();
+            ?? throw (observed is null ? MissingBlock() : TimelineChanged());
+        if (observed is not null && (block.WeeklyPlan.PersonId != personId || block.WeeklyPlan.WeekStart != weekStart ||
+            block.Activity.PersonId != personId || !MatchesSnapshot([block], [observed], includeStart: true)))
+            throw TimelineChanged();
         if (access.DotRequest is not null &&
             (block.WeeklyPlan.PersonId != personId || block.WeeklyPlan.WeekStart != access.DotRequest.WeekStart ||
                 block.Activity.PersonId != personId))
@@ -419,16 +463,16 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         => SaveDistributionAsync(activityId, weekStart, dates.ToDictionary(date => date, _ => hoursPerDay));
 
     public async Task SaveDistributionAsync(int activityId, DateOnly weekStart, IReadOnlyDictionary<DateOnly, decimal> dailyHours,
-        ActivityBlockSnapshot? replacedOrdinary = null)
+        ActivityBlockSnapshot? replacedOrdinary = null, int? targetPersonId = null, IReadOnlyCollection<ActivityBlockSnapshot>? observedBlocks = null)
     {
-        await access.RequireAuthenticatedAsync();
         ValidateDistribution(weekStart, dailyHours);
-        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        if (access.DotRequest is not null) await DotMyWeekRequest.RequireActiveAsync(db, personId);
+        var personId = await RequirePlanningOwnerAsync(db, targetPersonId);
         var activity = await OwnedActivityAsync(db, activityId, personId);
         var plan = await LoadTimelinePlanAsync(db, weekStart, personId);
+        if (observedBlocks is not null && !MatchesSnapshot(plan?.Blocks.Where(b => b.ActivityId == activityId) ?? [], observedBlocks,
+            includeStart: true)) throw TimelineChanged();
         if (plan is null || !plan.Blocks.Any(b => b.ActivityId == activityId))
             throw WeekConflict("La actividad ya no está incorporada. Cierra y vuelve a abrir su detalle para preparar el reparto.");
         var previous = plan.Blocks.Where(x => x.ActivityId == activityId && x.ScheduledDate != null).ToList();
@@ -462,6 +506,10 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
     }
+
+    private static bool MatchesSnapshot(IEnumerable<PlanBlock> blocks, IEnumerable<ActivityBlockSnapshot> observed, bool includeStart) =>
+        blocks.Select(b => new ActivityBlockSnapshot(b.Id, b.ScheduledDate, b.PlannedHours,
+            includeStart ? b.ScheduledStartMinutes : null)).OrderBy(b => b.BlockId).SequenceEqual(observed.OrderBy(b => b.BlockId));
 
     internal static IReadOnlyList<ActivityBlockSnapshot> ProjectDatedBlocks(IEnumerable<ActivityBlockSnapshot> existing,
         IReadOnlyDictionary<DateOnly, decimal> dailyHours)
@@ -523,8 +571,8 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
     private Exception MissingBlock() => access.DotRequest is null
         ? new ArgumentException("El bloque no existe.") : DotMyWeekRequest.Missing();
 
-    private Exception WeekConflict(string message) => access.DotRequest is null
-        ? new ArgumentException(message) : DotMyWeekRequest.Conflict();
+    private Exception WeekConflict(string message) => access.JarvisRequest is not null ? new PlanningConflictException() :
+        access.DotRequest is null ? new ArgumentException(message) : DotMyWeekRequest.Conflict();
 
     private static async Task<WeeklyPlan> GetOrCreatePlanAsync(ProjectManagerDbContext db, int personId, DateOnly weekStart)
     {
@@ -587,8 +635,8 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
 
     private async Task<Activity> OwnedActivityAsync(ProjectManagerDbContext db, int activityId, int personId) =>
         await db.Activities.SingleOrDefaultAsync(a => a.Id == activityId && a.PersonId == personId)
-        ?? throw (access.DotRequest is null
-            ? new UnauthorizedAccessException("La actividad no está asignada a ti.") : DotMyWeekRequest.Missing());
+        ?? throw (access.JarvisRequest is not null ? new KeyNotFoundException() :
+            access.DotRequest is null ? new UnauthorizedAccessException("La actividad no está asignada a ti.") : DotMyWeekRequest.Missing());
 
     private static async Task RequirePendingAsync(ProjectManagerDbContext db, Activity activity, decimal hours)
     {

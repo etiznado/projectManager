@@ -15,29 +15,28 @@ public sealed class WorkAccess(AuthenticationStateProvider authentication, IDbCo
     internal DotMyWeekRequest? DotRequest => dotRequest?.PersonId is not null ? dotRequest : null;
     internal JarvisOperationRequest? JarvisRequest => jarvisRequest?.IsBound == true ? jarvisRequest : null;
 
-    public async Task<ClaimsPrincipal> UserAsync()
+    public Task<ClaimsPrincipal> UserAsync() => UserAsync(null);
+
+    internal async Task<ClaimsPrincipal> UserAsync(ProjectManagerDbContext? transactionDb)
     {
+        await using var ownedDb = transactionDb is null ? await factory.CreateDbContextAsync() : null;
+        var db = transactionDb ?? ownedDb!;
         if (DotRequest?.PersonId is int dotPersonId)
         {
-            await using var dotDb = await factory.CreateDbContextAsync();
-            await DotMyWeekRequest.RequireActiveAsync(dotDb, dotPersonId);
+            await DotMyWeekRequest.RequireActiveAsync(db, dotPersonId);
             return new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("PersonId", dotPersonId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                 new Claim(ClaimTypes.Role, "Usuario")
             ], DotMyWeekAccess.Scheme));
         }
         if (JarvisRequest is not null)
-        {
-            await using var jarvisDb = await factory.CreateDbContextAsync();
-            return await JarvisRequest.ResolveAsync(jarvisDb);
-        }
+            return await JarvisRequest.ResolveAsync(db);
         var user = (await authentication.GetAuthenticationStateAsync()).User;
         var id = PersonIdOf(user);
         var source = user.FindFirst("auth_source")?.Value;
         var sourceAllowed = mobileProfile is null ? source is "google" or "selector" : source == MobileReviewProfile.Source;
         if (user.Identity?.IsAuthenticated != true || id is null || !sourceAllowed)
             return new ClaimsPrincipal(new ClaimsIdentity());
-        await using var db = await factory.CreateDbContextAsync();
         var person = mobileProfile is null
             ? await db.People.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.IsActive)
             : await mobileProfile.FindAsync(db, id.Value);
