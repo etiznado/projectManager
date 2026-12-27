@@ -1,0 +1,40 @@
+.about-dialog ::deep .modal {
+    width: min(31rem, 100%);
+}
+
+.version-heading {
+    margin: 0 0 .4rem;
+    font-weight: 600;
+}
+
+.version-prefix {
+    display: inline-block;
+    padding: .2rem .5rem;
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    font-size: 1.2rem;
+}
+
+.version-label {
+    margin: 1rem 0 .2rem;
+    font-size: .85rem;
+}
+
+.version-sha {
+    display: block;
+    font-size: .9rem;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.version-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem .75rem;
+    margin-top: .9rem;
+}
+
+.version-actions button, .version-unavailable {
+    margin: 0;
+}

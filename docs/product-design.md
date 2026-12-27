@@ -128,6 +128,8 @@ Archivado es el cuarto estado, disponible en el selector y en un botón con icon
 
 Project Manager intenta reconectar automáticamente al volver a una pestaña activa. Si tarda, aparece un aviso discreto con el tema actual y la vista permanece visible. Al recuperar la sesión, desaparece el aviso y se conservan la vista y los cambios sin guardar. Un fallo temporal ofrece **Reintentar**. Si la sesión se pierde, **Recargar** inicia una nueva sesión de la página al pulsarlo.
 
+Desde el menú de cuenta, **Ajustes → About** muestra el commit corto de la versión en ejecución y permite copiar el SHA completo. El identificador procede de los metadatos del binario cargado. Si faltan metadatos válidos, About indica que el identificador no está disponible. Si el navegador rechaza la copia, el SHA sigue visible y se puede seleccionar manualmente. Al cerrar el diálogo se conserva la página actual.
+
 ## Registro de trabajo
 
 - Iniciar guarda el inicio real de una sesión; pausar la cierra y reanudar abre otra.
