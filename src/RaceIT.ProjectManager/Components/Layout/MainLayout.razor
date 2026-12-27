@@ -1,12 +1,13 @@
 @inherits LayoutComponentBase
 @inject RaceIT.ProjectManager.Services.ThemeState Theme
 @inject NavigationManager Navigation
-@implements IDisposable
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
 <AuthorizeView>
     <Authorized Context="session">
         <header class="app-header">
-            <span class="brand">RaceIT · Gestión de proyectos</span>
+            <span class="brand">Race IT · Project Manager</span>
             <button type="button" class="navigation-toggle" aria-label="Menú principal" aria-controls="app-navigation" aria-expanded="@(menuOpen ? "true" : "false")" @ref="menuToggle" @onclick="ToggleNavigation">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
             </button>
@@ -27,7 +28,7 @@
             </nav>
             <div class="account-actions">
                 <NotificationBell Open="notificationsOpen" OpenChanged="SetNotificationsOpen" />
-                <div class="account" @onkeydown="NavigationKeyDown">
+                <div id="@accountRootId" class="account" data-account-opening="@(accountOpen ? AccountOpening : null)" @onkeydown="NavigationKeyDown">
                     <button type="button" class="secondary account-toggle" aria-controls="account-options"
                             aria-expanded="@(accountOpen ? "true" : "false")" @ref="accountToggle" @onclick="ToggleAccount">
                         @session.User.Identity?.Name <span aria-hidden="true">▾</span>
@@ -98,14 +99,36 @@
 @code {
     private bool menuOpen, settingsOpen, accountOpen, notificationsOpen;
     private ElementReference menuToggle, settingsToggle, accountToggle;
+    private readonly string accountRootId = $"app-account-{Guid.NewGuid():N}";
+    private long accountOpening;
+    private string AccountOpening => accountOpening.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private DotNetObjectReference<MainLayout>? accountCallback;
+    private IJSObjectReference? accountModule, accountWatcher;
+    private Task? watchInstallation;
+    private bool disposed;
 
     protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
+
+    protected override Task OnAfterRenderAsync(bool firstRender) =>
+        firstRender ? watchInstallation = WatchAccountAsync() : Task.CompletedTask;
+
+    private async Task WatchAccountAsync()
+    {
+        try
+        {
+            accountModule = await JS.InvokeAsync<IJSObjectReference>("import", "./accountMenu.js");
+            if (disposed) return;
+            accountCallback = DotNetObjectReference.Create(this);
+            accountWatcher = await accountModule.InvokeAsync<IJSObjectReference>("watchOutsideClicks", accountRootId, accountCallback);
+        }
+        catch (JSDisconnectedException) { }
+    }
 
     private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
     {
         _ = InvokeAsync(() =>
         {
-            if (!menuOpen && !settingsOpen && !accountOpen && !notificationsOpen) return;
+            if (disposed || (!menuOpen && !settingsOpen && !accountOpen && !notificationsOpen)) return;
             CloseNavigation();
             StateHasChanged();
         });
@@ -137,7 +160,17 @@
         settingsOpen = false;
         notificationsOpen = false;
         accountOpen = !accountOpen;
+        if (accountOpen) accountOpening++;
     }
+
+    [JSInvokable]
+    public Task DismissAccountFromOutsideAsync(string opening) => InvokeAsync(() =>
+    {
+        if (disposed || !accountOpen || opening != AccountOpening) return;
+        accountOpen = false;
+        settingsOpen = false;
+        StateHasChanged();
+    });
 
     private void SetNotificationsOpen(bool value)
     {
@@ -167,5 +200,28 @@
         }
     }
 
-    public void Dispose() => Navigation.LocationChanged -= LocationChanged;
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        Navigation.LocationChanged -= LocationChanged;
+        try
+        {
+            if (watchInstallation is not null) await watchInstallation;
+            if (accountWatcher is not null)
+            {
+                try { await accountWatcher.InvokeVoidAsync("detach"); }
+                finally { await accountWatcher.DisposeAsync(); }
+            }
+        }
+        catch (JSDisconnectedException) { }
+        finally
+        {
+            accountCallback?.Dispose();
+            if (accountModule is not null)
+            {
+                try { await accountModule.DisposeAsync(); }
+                catch (JSDisconnectedException) { }
+            }
+        }
+    }
 }

@@ -52,7 +52,8 @@ public sealed class DefaultWeekPreferenceTests
         Assert.Equal(0m, Assert.Single(week.Layout.VisibleDays).WorkingHours);
 
         Assert.Equal("Ajeno", Assert.Single(week.Layout.Blocks).Title);
-        Assert.Empty(week.Preparations);
+        Assert.Equal(4, Assert.Single(week.Preparations).ActivityId);
+        Assert.Contains(3, week.ActivityIdsPlannedElsewhere);
         Assert.Equal(ActivityStatus.InProgress, Assert.Single(week.ActivityStatuses).Value);
         Assert.Equal("Siguiente", Assert.Single((await plan.GetWeekAsync(Monday.AddDays(7), 2)).Layout.Blocks).Title);
         var ownWeek = await plan.GetWeekAsync(Monday, 1);

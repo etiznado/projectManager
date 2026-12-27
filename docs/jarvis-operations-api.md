@@ -43,7 +43,38 @@ Prefijo `/api/jarvis/v1/administration`. Requiere una persona vinculada que sea 
 | `POST /people/{personId}/worked-races` | `raceReference`, `workDate` | Acredita la edición una sola vez para la persona, con fecha de sábado o domingo |
 | `POST /templates`, `PUT /templates/{id}` | `name`, `category`, `items` | 201 con `id` e `itemIds` al crear, 200 con `itemIds` al editar. Cada elemento usa `title`, `estimatedHours` y, cuando aplica, `distributionDaysMask` y `distributionHoursPerDay`. Para editar, incluir todos los elementos existentes con su `id` y enviar los nuevos sin ID |
 | `PUT /default-week` | `personId` | Guarda de quién se abre Mi semana. El administrador puede elegir su propia semana o la de otra persona activa sin rol administrador |
+| `POST /weekly-plan/activities` | `personId`, `activityId`, `date`, `startMinutes`, `plannedHours` | Incorpora la actividad asignada a otro usuario elegible en su semana |
 
 Los valores de catálogo se envían como números. `role` admite 0 usuario y 1 administrador. `planningMode` usa 0 semanal y 1 por entregables. `dayOfWeek` usa 0 domingo a 6 sábado. `category` admite 0 antes, 1 durante y 2 después. Para días libres, `type` usa 1 enfermedad, 2 vacaciones y 3 compensatorio. `direction` usa 1 a favor y 2 usado.
 
 La emisión de invitaciones usa `POST /auth/invitations`, con sesión Google de administrador activo, token antiforgery y formulario con `personId`, `email` y `expiresUtc`. Devuelve el token como texto para el destinatario y conserva su digest. La emisión no envía correo ni habilita nuevas credenciales para conectores.
+
+### Incorporar una actividad a Mi semana
+
+Envía `POST /api/jarvis/v1/administration/weekly-plan/activities` por HTTPS, con `Content-Type: application/json` y la credencial Bearer existente de Jarvis. El servidor verifica que la identidad vinculada al conector sea administradora activa. Los cinco campos son obligatorios. `personId` identifica a otro usuario activo sin rol Administrador y `activityId` identifica una actividad asignada a esa persona. La asignación se gestiona con la ruta existente de responsable.
+
+`date` es la fecha ISO `AAAA-MM-DD` y determina el lunes de la semana. `startMinutes` indica la posición en minutos acumulados desde cero en la columna del día, en múltiplos de 15. `plannedHours` es una cantidad positiva de hasta dos decimales dentro de las horas pendientes. El intervalo debe quedar libre de otros bloques del plan y conservar sus posiciones.
+
+Ejemplo con identificadores sintéticos para incorporar una actividad durante una hora y media a partir de la posición `1 h 30 min`.
+
+```json
+{
+  "personId": 42,
+  "activityId": 314,
+  "date": "2026-12-29",
+  "startMinutes": 90,
+  "plannedHours": 1.5
+}
+```
+
+| HTTP | Resultado |
+| --- | --- |
+| `204` | Bloque incorporado al plan del usuario objetivo. Conserva su asignación, estimación y registros de trabajo. |
+| `400` | `invalid_input`. Cuerpo, fecha, inicio, duración o intervalo inválidos. |
+| `401` | `unauthenticated`. La solicitud requiere HTTPS y el Bearer de Jarvis. |
+| `403` | `forbidden`. La identidad vinculada o el usuario objetivo carecen de la elegibilidad requerida. |
+| `404` | `not_found`. La actividad no existe o no está asignada al usuario objetivo. |
+| `409` | `revision_conflict`. La actividad ya está planificada o su estado impide la incorporación explícita, por ejemplo una preparación vigente. |
+| `503` | `persistence_failed`. El servidor no pudo guardar la operación. |
+
+Los rechazos conservan el estado previo. La colocación y sus validaciones se ejecutan en una única transacción.

@@ -173,6 +173,16 @@
 .absence-card .absence-state, .absence-card .absence-request { font-size: .72rem; }
 .absence-card .return-mark { font-size: 1rem; font-weight: bold; }
 
+.activity-detail-modal ::deep .new-comment .mention-editor {
+    justify-self: stretch;
+    min-inline-size: 0;
+}
+
+.activity-detail-modal ::deep .new-comment .mention-editor textarea {
+    inline-size: 100%;
+    min-inline-size: 0;
+}
+
 .personal-day { min-width: 0; display: flex; align-items: center; border-left: 1px solid var(--panel-border); }
 .personal-period {
     position: relative;

@@ -6,22 +6,25 @@ namespace RaceIT.ProjectManager.Services;
 
 public sealed partial class WeeklyPlanService
 {
-    public async Task MoveTimelineBarAtQuarterHourAsync(DateOnly weekStart, WeekTimelineBar observed, DateOnly day, int startMinutes)
+    public async Task MoveTimelineBarAtQuarterHourAsync(DateOnly weekStart, WeekTimelineBar observed, DateOnly day, int startMinutes,
+        int? targetPersonId = null, ActivityBlockSnapshot? observedBlock = null)
     {
         ValidateTimelineDate(weekStart, day);
         ValidateQuarterHour(startMinutes);
-        var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        await RequireActiveTimelinePersonAsync(db, personId);
-        var plan = await LoadTimelinePlanAsync(db, weekStart, personId) ?? throw MissingBlock();
+        var personId = await RequirePlanningOwnerAsync(db, targetPersonId);
+        var plan = await LoadTimelinePlanAsync(db, weekStart, personId) ?? throw TimelineChanged();
         var ordered = plan.Blocks.OrderBy(block => block.Position).ThenBy(block => block.Id).ToList();
         var source = ordered.SingleOrDefault(block => block.Id == observed.BlockId &&
-            block.ActivityId == observed.ActivityId && block.Activity.PersonId == personId) ?? throw MissingBlock();
-        if (source.ScheduledDate == day && source.ScheduledStartMinutes == startMinutes && source.PlannedHours == observed.Hours) return;
+            block.ActivityId == observed.ActivityId && block.Activity.PersonId == personId) ?? throw TimelineChanged();
+        if (observedBlock is not null && !MatchesSnapshot([source], [observedBlock], includeStart: true)) throw TimelineChanged();
+        var atDestination = source.ScheduledDate == day && source.ScheduledStartMinutes == startMinutes && source.PlannedHours == observed.Hours;
+        if (atDestination && targetPersonId is null) return;
 
         var original = await ReadTimelineAsync(db, weekStart, personId, ordered);
         if (!original.Bars.Contains(observed)) throw TimelineChanged();
+        if (atDestination) return;
         ValidateFreeInterval(original, day, startMinutes, observed.Hours, bar => bar == observed);
 
         // Split only the dragged source if it represents several historical portions.

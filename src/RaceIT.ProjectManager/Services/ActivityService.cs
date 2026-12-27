@@ -19,9 +19,24 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
         await access.RequireAuthenticatedAsync();
         await using var db = await factory.CreateDbContextAsync();
         if (!await access.IsAdminAsync()) personId = await access.PersonIdAsync();
+        return await ReadRowsAsync(db, personId);
+    }
+
+    internal async Task<List<ActivityRow>> ListWeekRowsAsync(int personId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var actor = await access.UserAsync(db);
+        if (WorkAccess.PersonIdOf(actor) is not int actorId || (actorId != personId && !WorkAccess.IsAdmin(actor)))
+            throw new UnauthorizedAccessException("No puedes consultar las actividades de esta semana.");
+        await UserPreferencesService.RequireEligibleWeekTargetAsync(db, actorId, personId, mobileProfile);
+        return await ReadRowsAsync(db, personId);
+    }
+
+    private static async Task<List<ActivityRow>> ReadRowsAsync(ProjectManagerDbContext db, int? personId)
+    {
         IQueryable<Activity> query = db.Activities.AsNoTracking().Include(x => x.Project).Include(x => x.Person);
         if (personId is int pid) query = query.Where(x => x.PersonId == pid);
-        var activities = await query.OrderBy(x => x.CreatedAt).ToListAsync();
+        var activities = await query.ToListAsync();
         var ids = activities.Select(x => x.Id).ToList();
         var map = new Dictionary<int, decimal>();
         if (ids.Count > 0)
@@ -32,7 +47,7 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
                 .ToListAsync();
             map = totals.ToDictionary(x => x.ActivityId, x => x.Hours);
         }
-        return activities.Select(x => new ActivityRow(x, map.GetValueOrDefault(x.Id))).ToList();
+        return activities.OrderBy(x => x.CreatedAt).Select(x => new ActivityRow(x, map.GetValueOrDefault(x.Id))).ToList();
     }
 
     public async Task<List<Activity>> ListAsync(int? personId = null)
