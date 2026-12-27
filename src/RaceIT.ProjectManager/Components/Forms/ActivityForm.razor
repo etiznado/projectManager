@@ -23,6 +23,8 @@
     [Parameter] public Activity? ExistingActivity { get; set; }
     [Parameter] public int? InitialProjectId { get; set; }
     [Parameter] public int? InitialPersonId { get; set; }
+    [Parameter] public IReadOnlyList<Project>? WeekProjects { get; set; }
+    [Parameter] public Func<ActivityInput, Task>? CreateInWeek { get; set; }
     [Parameter] public EventCallback OnWorkChanged { get; set; }
     [Parameter] public EventCallback<Activity> OnCreated { get; set; }
     [Parameter] public EventCallback<Activity> OnSaved { get; set; }
@@ -65,7 +67,7 @@
     </text>;
 
     private ActivityInput input = new();
-    private List<Project> projects = [];
+    private IReadOnlyList<Project> projects = [];
     private List<Person> people = [];
     private bool isAdmin;
     private int? ownPersonId;
@@ -108,6 +110,11 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (WeekProjects is not null)
+        {
+            projects = WeekProjects;
+            return;
+        }
         isAdmin = await Access.IsAdminAsync();
         await ReloadOptionsAsync();
         if (AssignToCurrentPerson && isAdmin) ownPersonId = await Access.PersonIdAsync();
@@ -138,6 +145,10 @@
             {
                 var saved = await Activities.UpdateAsync(ExistingActivity.Id, input);
                 await OnSaved.InvokeAsync(saved);
+            }
+            else if (CreateInWeek is not null)
+            {
+                await CreateInWeek(input);
             }
             else
             {

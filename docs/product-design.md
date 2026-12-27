@@ -61,6 +61,8 @@ En la semana propia y en la consulta administrativa de otra persona, «Completad
 
 En «Ver semana de», un administrador puede elegir su cuenta o la de un usuario activo sin rol Administrador. Al elegir a otra persona, «Actividades disponibles» muestra las actividades asignadas a esa persona que pueden incorporarse. El administrador puede arrastrarlas al calendario, mover sus bloques, editar las horas planeadas desde el detalle y retirar la planificación. La retirada conserva la actividad y las horas registradas. El administrador conserva las opciones de colaboración del detalle y las acciones sobre tiempo trabajado y temporizador siguen reservadas a la semana propia. La vista mantiene la persona seleccionada al cambiar de semana y recupera las acciones habituales al volver a la cuenta propia.
 
+En **Actividades disponibles**, el **+** abre el alta para el titular de la semana consultada. El proyecto es opcional. Al guardar se conserva la semana, y la actividad aparece en su bolsa para planificarla mediante arrastre. El alta por sí sola no crea bloques ni registra tiempo trabajado. Si cambia el contexto antes de enviar el formulario, se descarta el borrador.
+
 Si otra sesión cambia un bloque después de que se abrió el detalle o antes de completar el arrastre, la edición desactualizada se rechaza y la semana se actualiza. Vuelve a abrir el detalle o inicia un nuevo arrastre para aplicar un cambio sobre el plan vigente.
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
@@ -127,6 +129,8 @@ Los frentes nuevos son privados. El dueño puede abrir **Compartir** en una tarj
 Archivado es el cuarto estado, disponible en el selector y en un botón con icono Archivar. La tarjeta se retira de la vista principal solo tras guardar, permanece fuera al recargar y conserva su historial. No hay borrado ni una vista nueva de restauración. En móvil, el menú principal se abre y se cierra con una transición y se pliega al elegir un destino. En escritorio permanecen disponibles los enlaces según los permisos. El botón con el nombre de la persona alterna el menú de cuenta. Al hacer clic fuera se cierran el menú y Ajustes, y el clic conserva su efecto en la página. Ajustes incluye el interruptor Modo oscuro. El cierre de sesión usa un icono con nombre accesible Cerrar sesión.
 
 Project Manager intenta reconectar automáticamente al volver a una pestaña activa. Si tarda, aparece un aviso discreto con el tema actual y la vista permanece visible. Al recuperar la sesión, desaparece el aviso y se conservan la vista y los cambios sin guardar. Un fallo temporal ofrece **Reintentar**. Si la sesión se pierde, **Recargar** inicia una nueva sesión de la página al pulsarlo.
+
+Desde el menú de cuenta, **Ajustes → About** muestra el commit corto de la versión en ejecución y permite copiar el SHA completo. El identificador procede de los metadatos del binario cargado. Si faltan metadatos válidos, About indica que el identificador no está disponible. Si el navegador rechaza la copia, el SHA sigue visible y se puede seleccionar manualmente. Al cerrar el diálogo se conserva la página actual.
 
 ## Registro de trabajo
 

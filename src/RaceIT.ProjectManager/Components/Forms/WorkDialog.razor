@@ -6,7 +6,7 @@
         <section class="modal @(ActivityLayout ? "activity-detail-modal" : null)" @onclick:stopPropagation>
             <div class="modal-head">
                 <h2 id="work-dialog-title">@Title</h2>
-                <button type="button" class="modal-close" aria-label="Cerrar formulario" @onclick="OnCancel">✕</button>
+                <button type="button" class="modal-close" aria-label="@CloseLabel" @onclick="OnCancel">✕</button>
             </div>
             <div class="modal-body">@ChildContent</div>
         </section>
@@ -17,6 +17,7 @@
     [Parameter] public bool Open { get; set; }
     [Parameter] public bool ActivityLayout { get; set; }
     [Parameter] public string? Title { get; set; }
+    [Parameter] public string CloseLabel { get; set; } = "Cerrar formulario";
     [Parameter] public string? TriggerId { get; set; }
     [Parameter] public string? FallbackId { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }

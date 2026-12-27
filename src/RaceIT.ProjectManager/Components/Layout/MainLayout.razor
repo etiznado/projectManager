@@ -29,7 +29,7 @@
             <div class="account-actions">
                 <NotificationBell Open="notificationsOpen" OpenChanged="SetNotificationsOpen" />
                 <div id="@accountRootId" class="account" data-account-opening="@(accountOpen ? AccountOpening : null)" @onkeydown="NavigationKeyDown">
-                    <button type="button" class="secondary account-toggle" aria-controls="account-options"
+                    <button id="@AccountToggleId" type="button" class="secondary account-toggle" aria-controls="account-options"
                             aria-expanded="@(accountOpen ? "true" : "false")" @ref="accountToggle" @onclick="ToggleAccount">
                         @session.User.Identity?.Name <span aria-hidden="true">▾</span>
                     </button>
@@ -71,6 +71,9 @@
                                     }
                                 </span>
                             </button>
+                            <button id="@AboutTriggerId" type="button" class="secondary about-trigger" aria-haspopup="dialog" @onclick="OpenAbout">
+                                About
+                            </button>
                         </div>
                         <form method="post" action="/session/logout" data-enhance="false">
                             <AntiforgeryToken />
@@ -85,6 +88,7 @@
                 </div>
             </div>
         </header>
+        <AboutDialog Open="@aboutOpen" TriggerId="@AboutTriggerId" FallbackId="@AccountToggleId" OnCancel="CloseAbout" />
     </Authorized>
 </AuthorizeView>
 
@@ -97,9 +101,11 @@
 </div>
 
 @code {
-    private bool menuOpen, settingsOpen, accountOpen, notificationsOpen;
+    private const string AboutTriggerId = "app-about";
+    private bool menuOpen, settingsOpen, accountOpen, notificationsOpen, aboutOpen;
     private ElementReference menuToggle, settingsToggle, accountToggle;
     private readonly string accountRootId = $"app-account-{Guid.NewGuid():N}";
+    private string AccountToggleId => $"{accountRootId}-toggle";
     private long accountOpening;
     private string AccountOpening => accountOpening.ToString(System.Globalization.CultureInfo.InvariantCulture);
     private DotNetObjectReference<MainLayout>? accountCallback;
@@ -179,6 +185,14 @@
     }
 
     private void ToggleSettings() => settingsOpen = !settingsOpen;
+
+    private void OpenAbout()
+    {
+        CloseNavigation();
+        aboutOpen = true;
+    }
+
+    private void CloseAbout() => aboutOpen = false;
 
     private async Task NavigationKeyDown(KeyboardEventArgs e)
     {

@@ -1,0 +1,52 @@
+@inject IJSRuntime JS
+
+<div class="about-dialog">
+    <WorkDialog Open="@Open" Title="About" CloseLabel="Cerrar About" TriggerId="@TriggerId" FallbackId="@FallbackId" OnCancel="OnCancel">
+        <div class="about-build" @ref="versionPanel">
+            <p class="version-heading">Versión en ejecución</p>
+            @if (InstalledBuildVersion.FullCommit is { } fullCommit)
+            {
+                <code class="version-prefix">@InstalledBuildVersion.ShortCommit</code>
+                <p class="version-label muted">SHA completo</p>
+                <code class="version-sha">@fullCommit</code>
+                <div class="version-actions">
+                    <button type="button" disabled>Copiar SHA</button>
+                    <span class="muted" role="status"></span>
+                </div>
+            }
+            else
+            {
+                <p class="muted version-unavailable">Identificador del commit no disponible.</p>
+            }
+        </div>
+    </WorkDialog>
+</div>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public string? TriggerId { get; set; }
+    [Parameter] public string? FallbackId { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private ElementReference versionPanel;
+    private bool copyPrepared;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Open)
+        {
+            copyPrepared = false;
+            return;
+        }
+
+        if (copyPrepared || InstalledBuildVersion.FullCommit is null) return;
+        copyPrepared = true;
+        var panel = versionPanel;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Layout/AboutDialog.razor.js");
+            await module.InvokeVoidAsync("prepareVersionCopy", panel);
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

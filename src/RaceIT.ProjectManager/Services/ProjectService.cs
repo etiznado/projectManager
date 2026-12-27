@@ -55,13 +55,17 @@ public sealed class ProjectService(IDbContextFactory<ProjectManagerDbContext> fa
     {
         await access.RequireAuthenticatedAsync();
         await using var db = await factory.CreateDbContextAsync();
+        var personId = await access.IsAdminAsync() ? (int?)null : await access.PersonIdAsync()
+            ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        return await ListProjectsAsync(db, personId);
+    }
+
+    internal static Task<List<Project>> ListProjectsAsync(ProjectManagerDbContext db, int? personId)
+    {
         IQueryable<Project> query = db.Projects.AsNoTracking().Include(x => x.Initiative).Include(x => x.Person);
-        if (!await access.IsAdminAsync())
-        {
-            var personId = await access.PersonIdAsync() ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        if (personId is not null)
             query = query.Where(x => x.PersonId == personId);
-        }
-        return await query.OrderBy(x => x.Name).ToListAsync();
+        return query.OrderBy(x => x.Name).ToListAsync();
     }
 
     public async Task<List<Project>> ListOwnProjectsAsync()

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
+using RaceIT.ProjectManager.Components.Forms;
 using RaceIT.ProjectManager.Domain;
 using RaceIT.ProjectManager.Services;
 using Fixture = RaceIT.ProjectManager.Tests.DefaultWeekPreferenceTests.Fixture;
@@ -44,11 +45,243 @@ public sealed class MyWeekAbsenceRowTests
             Assert.Contains("Actividad disponible del titular", html);
             Assert.Contains("draggable=\"true\"", html);
             Assert.DoesNotContain("Actividad del administrador", html);
-            Assert.DoesNotContain("Nueva actividad", html);
+            Assert.Contains("aria-label=\"Nueva actividad\"", html);
             Assert.DoesNotContain("Generar desde plantilla", html);
             Assert.Contains("Ocupado", html);
             Assert.DoesNotContain("Título privado", html);
             Assert.DoesNotContain("Descripción privada", html);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Administrator_creates_for_the_visible_week_owner_and_the_result_can_be_added_from_the_pool(bool withProject)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Preferences(1).SaveWeekPreferenceAsync(2);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var project = new Project { Name = "Proyecto del administrador", PersonId = 1 };
+        db.Projects.Add(project);
+        await db.SaveChangesAsync();
+
+        await using var provider = Services(fixture).BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var week = renderer.CreateWeek();
+            var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
+            await page.QuiescenceTask;
+            var context = Regex.Match(page.ToHtmlString(), "data-week-version=\"[^\"]+\"").Value;
+            Assert.NotEmpty(context);
+            await renderer.ClickAccessibleAsync(week, "Nueva actividad", 0);
+            var modal = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Contains("Responsable: Otro usuario", modal);
+            Assert.DoesNotContain("Responsable (opcional)", modal);
+            Assert.Contains("Proyecto del administrador", modal);
+            Assert.Contains("Sin proyecto (tarea suelta)", modal);
+
+            var form = renderer.ActivityFormOf(week);
+            var input = renderer.ActivityInputOf(form);
+            input.Title = "Actividad nueva para la semana consultada";
+            input.Description = "Detalle del alta contextual";
+            input.CurrentEstimateHours = 2.5m;
+            input.ProjectId = withProject ? project.Id : null;
+            input.PersonId = 3;
+            await renderer.SubmitAsync(form);
+
+            var saved = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.DoesNotContain("id=\"create-activity-title\"", saved);
+            Assert.Contains(context, saved);
+            Assert.Contains(input.Title, saved);
+        });
+
+        var activity = await db.Activities.AsNoTracking().SingleAsync(item => item.Title == "Actividad nueva para la semana consultada");
+        Assert.Equal(2, activity.PersonId);
+        Assert.Equal(withProject ? project.Id : (int?)null, activity.ProjectId);
+        Assert.Equal("Detalle del alta contextual", activity.Description);
+        Assert.Equal(2.5m, activity.CurrentEstimateHours);
+        Assert.Equal(ActivityStatus.Pending, activity.Status);
+        Assert.False(await db.PlanBlocks.AnyAsync(block => block.ActivityId == activity.Id));
+        Assert.False(await db.WorkRecords.AnyAsync(record => record.ActivityId == activity.Id));
+        var notice = await db.Notifications.SingleAsync(item => item.Kind == NotificationKind.ActivityAssigned && item.TargetId == activity.Id);
+        Assert.Equal(2, notice.RecipientId);
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        await fixture.Plan(1).AddFromPoolOnDayAsync(activity.Id, monday, 0, new(monday), targetPersonId: 2);
+        var block = Assert.Single((await fixture.Plan(2).GetWeekAsync(monday)).Layout.Blocks, item => item.ActivityId == activity.Id);
+        Assert.Equal((monday, 2.5m), (block.ScheduledDate, block.PlannedHours));
+        Assert.False(await db.WorkRecords.AnyAsync(record => record.ActivityId == activity.Id));
+    }
+
+    [Theory]
+    [InlineData("abrir como usuario", "No puedes crear actividades para esta semana")]
+    [InlineData("administrador degradado", "No puedes crear actividades para esta semana")]
+    [InlineData("administrador inactivo", "No puedes crear actividades para esta semana")]
+    [InlineData("titular promovido", "No puedes consultar la semana de otro administrador")]
+    [InlineData("titular inactivo", "Selecciona un usuario activo")]
+    public async Task Foreign_week_creation_revalidates_access_when_opening_and_saving(string change, string message)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Preferences(1).SaveWeekPreferenceAsync(2);
+        await using var provider = Services(fixture).BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var week = renderer.CreateWeek();
+            var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
+            await page.QuiescenceTask;
+            var opening = change == "abrir como usuario";
+            ActivityForm? form = null;
+            if (!opening)
+            {
+                await renderer.ClickAccessibleAsync(week, "Nueva actividad", 0);
+                form = renderer.ActivityFormOf(week);
+                renderer.ActivityInputOf(form).Title = "Alta rechazada";
+            }
+
+            await using var db = await fixture.Factory.CreateDbContextAsync();
+            var actor = await db.People.SingleAsync(person => person.Id == 1);
+            var owner = await db.People.SingleAsync(person => person.Id == 2);
+            switch (change)
+            {
+                case "abrir como usuario" or "administrador degradado": actor.Role = PersonRole.User; break;
+                case "administrador inactivo": actor.IsActive = false; break;
+                case "titular promovido": owner.Role = PersonRole.Admin; break;
+                case "titular inactivo": owner.IsActive = false; break;
+            }
+            await db.SaveChangesAsync();
+
+            if (opening) await renderer.ClickAccessibleAsync(week, "Nueva actividad", 0);
+            else await renderer.SubmitAsync(form!);
+            var html = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Contains(message, html);
+            Assert.Equal(!opening, html.Contains("id=\"create-activity-title\"", StringComparison.Ordinal));
+            Assert.False(await db.Activities.AnyAsync(activity => activity.Title == "Alta rechazada"));
+        });
+    }
+
+    [Fact]
+    public async Task Week_creation_uses_the_submitted_fields_if_the_form_changes_while_saving()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Preferences(1).SaveWeekPreferenceAsync(2);
+        var session = new AdminSession();
+        var services = Services(fixture).AddSingleton<AuthenticationStateProvider>(session);
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var week = renderer.CreateWeek();
+            var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
+            await page.QuiescenceTask;
+            await renderer.ClickAccessibleAsync(week, "Nueva actividad", 0);
+            var form = renderer.ActivityFormOf(week);
+            var draft = renderer.ActivityInputOf(form);
+            draft.Title = "Título enviado";
+            draft.Description = "Descripción enviada";
+            draft.CurrentEstimateHours = 2.5m;
+
+            session.PauseRead();
+            var saving = renderer.SubmitAsync(form);
+            try
+            {
+                Assert.False(saving.IsCompleted);
+                draft.Title = "Título posterior";
+                draft.Description = "Descripción posterior";
+                draft.CurrentEstimateHours = 1m;
+                draft.ProjectId = int.MaxValue;
+            }
+            finally { session.ResumeRead(); }
+            await saving;
+            Assert.Contains("Título enviado", WebUtility.HtmlDecode(page.ToHtmlString()));
+        });
+
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var saved = await db.Activities.AsNoTracking().SingleAsync(activity => activity.Title == "Título enviado");
+        Assert.Equal(2, saved.PersonId);
+        Assert.Equal("Descripción enviada", saved.Description);
+        Assert.Equal(2.5m, saved.CurrentEstimateHours);
+        Assert.Null(saved.ProjectId);
+    }
+
+    [Fact]
+    public async Task Notice_changing_the_week_discards_the_open_draft_and_rejects_a_late_submit()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Preferences(1).SaveWeekPreferenceAsync(2);
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var noticeDate = DateOnly.FromDateTime(DateTime.Today).AddDays(14);
+        var absence = new WeekAbsence { PersonId = 2, Type = AbsenceType.Unpaid, Status = AbsenceStatus.Pending,
+            RequestGroupId = Guid.NewGuid(), Date = noticeDate, Hours = 1, RemainingHours = 1 };
+        db.WeekAbsences.Add(absence);
+        await db.SaveChangesAsync();
+        var notice = new Notification { RecipientId = 1, Kind = NotificationKind.AbsenceRequested, TargetId = absence.Id,
+            CreatedAtUtc = DateTime.UtcNow };
+        db.Notifications.Add(notice);
+        await db.SaveChangesAsync();
+
+        var navigation = new NoticeNavigation("/mi-semana");
+        var services = Services(fixture).AddSingleton<NavigationManager>(navigation).AddSupplyValueFromQueryProvider();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var week = renderer.CreateWeek();
+            var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
+            await page.QuiescenceTask;
+            await renderer.ClickAccessibleAsync(week, "Nueva actividad", 0);
+            var form = renderer.ActivityFormOf(week);
+            var draft = renderer.ActivityInputOf(form);
+            draft.Title = "Borrador que debe descartarse";
+            var submit = form.CreateInWeek!;
+
+            navigation.NavigateTo($"/mi-semana?aviso={notice.Id}");
+            var html = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.DoesNotContain("id=\"create-activity-title\"", html);
+            Assert.Contains("Aprobar ausencia", html);
+            Assert.Contains(noticeDate.ToString("ddd d MMM", System.Globalization.CultureInfo.GetCultureInfo("es-MX")), html);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => submit(draft));
+            Assert.False(await db.Activities.AnyAsync(activity => activity.Title == draft.Title));
+        });
+    }
+
+    [Fact]
+    public async Task Own_week_creation_keeps_its_project_scope_and_current_person()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        var own = new Project { Name = "Proyecto propio", PersonId = 1 };
+        var other = new Project { Name = "Proyecto ajeno", PersonId = 2 };
+        db.Projects.AddRange(own, other);
+        await db.SaveChangesAsync();
+
+        await using var provider = Services(fixture).BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var week = renderer.CreateWeek();
+            var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
+            await page.QuiescenceTask;
+            await renderer.ClickAccessibleAsync(week, "Nueva actividad", 0);
+            var html = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Contains("Proyecto propio", html);
+            Assert.DoesNotContain("Proyecto ajeno", html);
+            var form = renderer.ActivityFormOf(week);
+            var input = renderer.ActivityInputOf(form);
+            input.Title = "Alta en semana propia";
+            input.PersonId = 2;
+            input.ProjectId = other.Id;
+            await renderer.SubmitAsync(form);
+            Assert.Contains("Selecciona un proyecto disponible para ti.", WebUtility.HtmlDecode(page.ToHtmlString()));
+            Assert.False(await db.Activities.AnyAsync(activity => activity.Title == input.Title));
+
+            input.ProjectId = own.Id;
+            await renderer.SubmitAsync(form);
+            Assert.Contains(input.Title, WebUtility.HtmlDecode(page.ToHtmlString()));
+            var saved = await db.Activities.AsNoTracking().SingleAsync(activity => activity.Title == input.Title);
+            Assert.Equal((1, own.Id), (saved.PersonId, saved.ProjectId));
         });
     }
 
@@ -178,7 +411,7 @@ public sealed class MyWeekAbsenceRowTests
 
         var navigation = new NoticeNavigation("/mi-semana");
         var session = new AdminSession();
-        session.PauseInitialRead();
+        session.PauseRead();
         var services = Services(fixture).AddSingleton<AuthenticationStateProvider>(session)
             .AddSingleton<NavigationManager>(navigation).AddSupplyValueFromQueryProvider();
         await using var provider = services.BuildServiceProvider();
@@ -188,7 +421,7 @@ public sealed class MyWeekAbsenceRowTests
             var week = renderer.CreateWeek();
             var page = renderer.BeginRenderingComponent(week, ParameterView.Empty);
             navigation.NavigateTo($"/mi-semana?aviso={absenceNotice.Id}");
-            session.ResumeInitialRead();
+            session.ResumeRead();
             await page.QuiescenceTask;
             string Html() => WebUtility.HtmlDecode(page.ToHtmlString());
             void Field(string name, string expected) =>
@@ -294,6 +527,7 @@ public sealed class MyWeekAbsenceRowTests
         new ServiceCollection().AddLogging().AddMemoryCache().AddSingleton(fixture.Factory).AddSingleton<AuthenticationStateProvider, AdminSession>()
             .AddScoped<WorkAccess>().AddScoped<WeeklyPlanService>().AddScoped<UserPreferencesService>().AddScoped<ActivityService>()
             .AddScoped<TemplateService>().AddScoped<WorkRecordService>().AddScoped<AccordionSessions>().AddScoped<NotificationService>()
+            .AddScoped<ProjectService>().AddScoped<PersonService>()
             .AddScoped<WeeklyAbsenceService>().AddScoped<PersonalActivityService>().AddScoped<LeaveDayService>().AddSingleton<IJSRuntime, StaticJs>();
 
     private sealed class NoticeNavigation : NavigationManager
@@ -310,18 +544,18 @@ public sealed class MyWeekAbsenceRowTests
     private sealed class AdminSession : AuthenticationStateProvider
     {
         private TaskCompletionSource? pause;
-        private bool first = true;
 
-        public void PauseInitialRead() => pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public void ResumeInitialRead() => pause?.SetResult();
+        public void PauseRead() => pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void ResumeRead()
+        {
+            var pending = pause;
+            pause = null;
+            pending?.SetResult();
+        }
 
         public override async Task<AuthenticationState> GetAuthenticationStateAsync()
         {
-            if (first)
-            {
-                first = false;
-                if (pause is not null) await pause.Task;
-            }
+            if (pause is { } pending) await pending.Task;
             return new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
                 [new Claim("PersonId", "1"), new Claim("auth_source", "selector")], "Synthetic")));
         }

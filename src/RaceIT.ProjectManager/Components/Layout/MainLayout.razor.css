@@ -35,11 +35,12 @@
     display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left;
 }
 .settings-panel {
-    display: flex; align-items: center; gap: .75rem; padding: .6rem .8rem;
+    display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .6rem .8rem;
+    width: max-content; max-width: min(16rem, 88vw);
     border: 1px solid var(--panel-border); border-radius: 8px; white-space: nowrap;
 }
-.settings-panel:has(.user-settings-link) { flex-wrap: wrap; width: max-content; max-width: min(16rem, 88vw); }
-.user-settings-link { flex-basis: 100%; }
+.user-settings-link, .about-trigger { flex-basis: 100%; }
+.about-trigger { margin: 0; padding: .45rem .6rem; text-align: left; }
 .settings-panel[hidden] { display: none; }
 
 @media (max-width: 760px) {
