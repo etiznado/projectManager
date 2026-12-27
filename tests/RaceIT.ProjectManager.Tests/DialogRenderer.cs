@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.HtmlRendering.Infrastructure;
 using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,6 +8,7 @@ using Microsoft.JSInterop;
 using RaceIT.ProjectManager.Components.Forms;
 using RaceIT.ProjectManager.Components.Layout;
 using RaceIT.ProjectManager.Components.Pages;
+using RaceIT.ProjectManager.Services;
 
 namespace RaceIT.ProjectManager.Tests;
 
@@ -19,6 +21,19 @@ internal sealed class DialogRenderer(IServiceProvider services)
     public WeekAbsenceDialog CreateAbsenceDialog() => (WeekAbsenceDialog)InstantiateComponent(typeof(WeekAbsenceDialog));
     public NotificationBell CreateBell() => (NotificationBell)InstantiateComponent(typeof(NotificationBell));
     public MyWeek CreateWeek() => (MyWeek)InstantiateComponent(typeof(MyWeek));
+    public ActivityForm ActivityFormOf(MyWeek week)
+    {
+        var tree = GetCurrentRenderTreeFrames(GetComponentState(week).ComponentId);
+        return Assert.Single(tree.Array.Take(tree.Count).Where(frame => frame.FrameType == RenderTreeFrameType.Component)
+            .Select(frame => frame.Component).OfType<ActivityForm>());
+    }
+
+    public ActivityInput ActivityInputOf(ActivityForm form)
+    {
+        var tree = GetCurrentRenderTreeFrames(GetComponentState(form).ComponentId);
+        return Assert.IsType<ActivityInput>(tree.Array.Take(tree.Count).Single(frame =>
+            frame.FrameType == RenderTreeFrameType.Attribute && frame.AttributeName == nameof(EditForm.Model)).AttributeValue);
+    }
     public WeekAbsenceDialog AbsenceDialogOf(MyWeek week)
     {
         var tree = GetCurrentRenderTreeFrames(GetComponentState(week).ComponentId);
@@ -58,8 +73,14 @@ internal sealed class DialogRenderer(IServiceProvider services)
         string? label = null, string? id = null, string? accessibleLabel = null)
     {
         var root = GetCurrentRenderTreeFrames(GetComponentState(dialog).ComponentId);
-        var tree = dialog is MyWeek or NotificationBell ? root : GetCurrentRenderTreeFrames(root.Array.Take(root.Count)
-            .Single(f => f.FrameType == RenderTreeFrameType.Component && f.Component is WorkDialog).ComponentId);
+        var tree = dialog switch
+        {
+            MyWeek or NotificationBell => root,
+            ActivityForm => GetCurrentRenderTreeFrames(root.Array.Take(root.Count)
+                .Single(f => f.FrameType == RenderTreeFrameType.Component && f.Component is EditForm).ComponentId),
+            _ => GetCurrentRenderTreeFrames(root.Array.Take(root.Count)
+                .Single(f => f.FrameType == RenderTreeFrameType.Component && f.Component is WorkDialog).ComponentId)
+        };
         for (var i = 0; i < tree.Count; i++)
         {
             if (tree.Array[i].FrameType != RenderTreeFrameType.Element) continue;

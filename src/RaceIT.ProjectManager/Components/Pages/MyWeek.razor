@@ -3,6 +3,7 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject ActivityService Activities
+@inject ProjectService Projects
 @inject WorkRecordService Time
 @inject AccordionSessions Accordions
 @inject AuthenticationStateProvider AuthenticationStateProvider
@@ -80,9 +81,9 @@
                  @ondragover:preventDefault @ondragenter="EnterPoolDrop" @ondragleave="e => LeavePoolDropAsync(poolDropElement, e)" @ondrop="DropToPoolAsync" @ondrop:stopPropagation>
             <div class="pool-heading">
                 <h2>Actividades disponibles</h2>
-                @if (!IsForeignWeek)
+                @if (CanPlanWeek)
                 {
-                    <button class="secondary pool-create" title="Nueva actividad" aria-label="Nueva actividad" @onclick="OpenCreateActivity">+</button>
+                    <button type="button" class="secondary pool-create" title="Nueva actividad" aria-label="Nueva actividad" disabled="@ContextBusy" @onclick="OpenCreateActivityAsync">+</button>
                 }
                 <button class="pool-collapse" aria-label="Colapsar actividades disponibles" aria-expanded="true" @onclick="() => accordion.SetExpanded(AccordionGroup.WeeklyPool, null, false)">
                     <svg class="pool-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 6-6 6 6 6M18 6l-6 6 6 6" /></svg>
@@ -297,7 +298,7 @@
 
 }
 
-@if (!IsForeignWeek && showCreateActivity)
+@if (createActivitySelection is { } activitySelection)
 {
     <div class="modal-backdrop" tabindex="-1" @ref="createActivityModal" @onkeydown="OnCreateActivityKeyDown" @onclick="CloseCreateActivity">
         <section class="modal" role="dialog" aria-modal="true" aria-labelledby="create-activity-title" @onclick:stopPropagation>
@@ -306,7 +307,12 @@
                 <button class="modal-close" aria-label="Cerrar nueva actividad" @onclick="CloseCreateActivity">✕</button>
             </div>
             <div class="modal-body">
-                <ActivityForm @ref="createActivityForm" AssignToCurrentPerson="true" OnCreated="OnActivityCreatedAsync" />
+                @if (createActivityOwnerName is { } ownerName)
+                {
+                    <p class="muted">Responsable: @ownerName</p>
+                }
+                <ActivityForm @key="activitySelection" WeekProjects="@createActivityProjects"
+                              CreateInWeek="input => SaveWeekActivityAsync(activitySelection, input)" OnCancel="CloseCreateActivity" />
             </div>
         </section>
     </div>
@@ -547,7 +553,7 @@
     private int? WeekOwnerId => selectedPersonId ?? ownPersonId;
     private bool CanPlanDetail => detail is not null || foreignDetail?.CanPlan == true;
     private bool ContextBusy => personalDialog?.IsOpen == true || absenceDialog?.IsOpen == true || changingContext || openingNotice || loadingDetail || savingDrop || removingDetailBlock
-        || savingDistribution || savingBlockHours || generatingTemplate || showCreateActivity;
+        || savingDistribution || savingBlockHours || generatingTemplate || openingCreateActivity || createActivitySelection is not null || createActivityWrite is not null;
     private WorkRecordService.ActivityDetail? detail;
     private int? selectedId;
     private int? selectedBlockId;
@@ -571,8 +577,11 @@
     private bool focusWeekViewer;
     private bool focusModal;
     private ElementReference createActivityModal;
-    private ActivityForm? createActivityForm;
-    private bool showCreateActivity;
+    private WeekSelection? createActivitySelection;
+    private IReadOnlyList<Project> createActivityProjects = [];
+    private string? createActivityOwnerName;
+    private bool openingCreateActivity;
+    private TaskCompletionSource? createActivityWrite;
     private bool focusCreateActivityModal;
     private DateOnly weekStart;
     private List<Template> templates = [];
@@ -1076,6 +1085,9 @@
     private async Task LoadWeekContextAsync(DateOnly start, int? personId, long? sourceNoticeVersion = null,
         WeeklyPlanService.WeekView? preloaded = null)
     {
+        if (createActivityWrite is { } write) await write.Task;
+        if (disposed || sourceNoticeVersion is long pendingNotice && !IsCurrentNotice(pendingNotice)) return;
+        DiscardCreateActivity();
         changingContext = true;
         var context = ++weekContextVersion;
         EndDrag();
@@ -1181,16 +1193,37 @@
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
-    private void OpenCreateActivity()
+    private async Task OpenCreateActivityAsync()
     {
-        if (!CanEditOwnWeek) return;
-        showCreateActivity = true;
-        focusCreateActivityModal = true;
+        if (!CanPlanWeek || ContextBusy || WeekOwnerId is not int ownerId) return;
+        var selection = CaptureSelection(ownerId);
+        openingCreateActivity = true;
+        error = null;
+        try
+        {
+            var foreign = ownerId == ownPersonId ? null : await Activities.GetForeignWeekCreationOptionsAsync(ownerId);
+            var projects = foreign?.Projects ?? await Projects.ListOwnProjectsAsync();
+            if (!SelectionIsCurrent(selection) || !CanPlanWeek) return;
+            createActivityProjects = projects;
+            createActivityOwnerName = foreign?.OwnerName;
+            createActivitySelection = selection;
+            focusCreateActivityModal = true;
+        }
+        catch (Exception ex) { if (SelectionIsCurrent(selection)) error = ex.Message; }
+        finally { openingCreateActivity = false; }
     }
 
     private void CloseCreateActivity()
     {
-        if (createActivityForm?.IsSaving != true) showCreateActivity = false;
+        if (createActivityWrite is null) DiscardCreateActivity();
+    }
+
+    private void DiscardCreateActivity()
+    {
+        createActivitySelection = null;
+        createActivityProjects = [];
+        createActivityOwnerName = null;
+        focusCreateActivityModal = false;
     }
 
     private static string GroupKey(int? projectId) => projectId?.ToString() ?? "sin-proyecto";
@@ -1202,12 +1235,42 @@
         if (e.Key == "Escape") CloseCreateActivity();
     }
 
-    private async Task OnActivityCreatedAsync(Activity activity)
+    private async Task SaveWeekActivityAsync(WeekSelection selection, ActivityInput input)
     {
-        if (!CanEditOwnWeek) return;
-        accordion.SetExpanded(AccordionGroup.WeeklyPoolProject, activity.ProjectId, true);
-        await RefreshWeekAsync();
-        showCreateActivity = false;
+        if (!ReferenceEquals(createActivitySelection, selection) || !SelectionIsCurrent(selection) || !CanPlanWeek || createActivityWrite is not null)
+            throw new InvalidOperationException("La semana cambió. Vuelve a abrir Nueva actividad.");
+
+        var submitted = new ActivityInput
+        {
+            Title = input.Title,
+            Description = input.Description,
+            ProjectId = input.ProjectId,
+            CurrentEstimateHours = input.CurrentEstimateHours
+        };
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        createActivityWrite = write;
+        StateHasChanged();
+        try
+        {
+            var activity = selection.PersonId == ownPersonId
+                ? await Activities.CreateOwnAsync(submitted, selection.PersonId)
+                : await Activities.CreateForForeignWeekAsync(selection.PersonId, submitted);
+            if (!SelectionIsCurrent(selection)) return;
+            DiscardCreateActivity();
+            accordion.SetExpanded(AccordionGroup.WeeklyPool, null, true);
+            accordion.SetExpanded(AccordionGroup.WeeklyPoolProject, activity.ProjectId, true);
+            error = null;
+            StateHasChanged();
+            await RefreshWeekAsync();
+            if (SelectionIsCurrent(selection) && error is not null)
+                error = "La actividad se creó, pero no se pudieron actualizar las actividades disponibles.";
+        }
+        finally
+        {
+            createActivityWrite = null;
+            write.SetResult();
+            if (!disposed) StateHasChanged();
+        }
     }
 
     private void CloseDetail()

@@ -64,6 +64,32 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
 
     public Task<Activity> CreateOwnAsync(ActivityInput input) => CreateCoreAsync(input, ownWorkOnly: true);
 
+    internal Task<Activity> CreateOwnAsync(ActivityInput input, int expectedOwnerId) =>
+        CreateCoreAsync(input, ownWorkOnly: true, expectedOwnerId);
+
+    internal sealed record ForeignWeekCreationOptions(string OwnerName, IReadOnlyList<Project> Projects);
+
+    internal async Task<ForeignWeekCreationOptions> GetForeignWeekCreationOptionsAsync(int ownerId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var (_, owner) = await RequireForeignWeekCreatorAsync(db, ownerId);
+        return new(owner.Name, await ProjectService.ListProjectsAsync(db, personId: null));
+    }
+
+    internal Task<Activity> CreateForForeignWeekAsync(int ownerId, ActivityInput input) =>
+        CreateCoreAsync(input, ownWorkOnly: false, expectedOwnerId: ownerId);
+
+    private async Task<(int ActorId, Person Owner)> RequireForeignWeekCreatorAsync(ProjectManagerDbContext db, int ownerId)
+    {
+        var actor = await access.UserAsync(db);
+        if (access.DotRequest is not null || access.JarvisRequest is not null || !WorkAccess.IsAdmin(actor) ||
+            WorkAccess.PersonIdOf(actor) is not int actorId || actorId == ownerId)
+            throw new UnauthorizedAccessException("No puedes crear actividades para esta semana.");
+
+        var owner = await UserPreferencesService.RequireEligibleWeekTargetAsync(db, actorId, ownerId, mobileProfile);
+        return (actorId, owner);
+    }
+
     public async Task<Activity> UpdateAsync(int activityId, ActivityInput input)
     {
         var actor = await access.UserAsync();
@@ -112,21 +138,23 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
         await transaction.CommitAsync();
     }
 
-    private async Task<Activity> CreateCoreAsync(ActivityInput input, bool ownWorkOnly)
+    private async Task<Activity> CreateCoreAsync(ActivityInput input, bool ownWorkOnly, int? expectedOwnerId = null)
     {
-        var actor = await access.UserAsync();
-        var actorId = WorkAccess.PersonIdOf(actor) ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
-        ValidateInput(input, originalEstimateHours: null);
-        var isAdmin = WorkAccess.IsAdmin(actor);
-        await using var db = await factory.CreateDbContextAsync();
-        int? personId = ownWorkOnly
-            ? actorId
-            : isAdmin
-            ? input.PersonId
-            : actorId;
+        var weekOwnerId = ownWorkOnly ? null : expectedOwnerId;
         var dot = access.DotRequest;
-        await using var ownTransaction = dot is null ? null :
-            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var actor = weekOwnerId is null ? await access.UserAsync() : null;
+        await using var db = await factory.CreateDbContextAsync();
+        await using var guardedTransaction = weekOwnerId is not null || dot is not null
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable)
+            : null;
+        var actorId = weekOwnerId is int ownerId
+            ? (await RequireForeignWeekCreatorAsync(db, ownerId)).ActorId
+            : WorkAccess.PersonIdOf(actor!) ?? throw new UnauthorizedAccessException("Inicia sesión para continuar.");
+        if (ownWorkOnly && expectedOwnerId is int expectedId && actorId != expectedId)
+            throw new UnauthorizedAccessException("No puedes crear actividades para esta semana.");
+        ValidateInput(input, originalEstimateHours: null);
+        var isAdmin = weekOwnerId is not null || WorkAccess.IsAdmin(actor!);
+        var personId = weekOwnerId ?? (ownWorkOnly || !isAdmin ? actorId : input.PersonId);
         if (dot?.PersonId is int dotPersonId) await DotMyWeekRequest.RequireActiveAsync(db, dotPersonId);
         if (input.ProjectId is int projectId)
         {
@@ -134,7 +162,7 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
             if (project is null || !WorkAccess.CanCreateActivityInProject(isAdmin, ownWorkOnly, personId, project.PersonId))
                 throw dot is null ? new ArgumentException("Selecciona un proyecto disponible para ti.") : DotMyWeekRequest.Missing();
         }
-        if (personId is int pid && !await db.People.AnyAsync(x => x.Id == pid))
+        if (weekOwnerId is null && personId is int pid && !await db.People.AnyAsync(x => x.Id == pid))
             throw new ArgumentException("Selecciona un responsable válido.");
         var entity = new Activity
         {
@@ -146,13 +174,13 @@ public sealed class ActivityService(IDbContextFactory<ProjectManagerDbContext> f
             Status = ActivityStatus.Pending
         };
         db.Activities.Add(entity);
-        await using var transaction = ownTransaction is null ? await db.Database.BeginTransactionAsync() : null;
+        await using var transaction = guardedTransaction is null ? await db.Database.BeginTransactionAsync() : null;
         await db.SaveChangesAsync();
         await NotificationService.AssignmentAsync(db, actorId, entity, previous: null, mobileProfile);
         await db.SaveChangesAsync();
         if (input.PredecessorIds.Count > 0)
             await SetDependenciesCoreAsync(db, entity.Id, input.PredecessorIds);
-        await (ownTransaction ?? transaction!).CommitAsync();
+        await (guardedTransaction ?? transaction!).CommitAsync();
         return entity;
     }
 

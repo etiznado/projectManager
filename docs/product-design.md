@@ -61,6 +61,8 @@ En la semana propia y en la consulta administrativa de otra persona, «Completad
 
 En «Ver semana de», un administrador puede elegir su cuenta o la de un usuario activo sin rol Administrador. Al elegir a otra persona, «Actividades disponibles» muestra las actividades asignadas a esa persona que pueden incorporarse. El administrador puede arrastrarlas al calendario, mover sus bloques, editar las horas planeadas desde el detalle y retirar la planificación. La retirada conserva la actividad y las horas registradas. El administrador conserva las opciones de colaboración del detalle y las acciones sobre tiempo trabajado y temporizador siguen reservadas a la semana propia. La vista mantiene la persona seleccionada al cambiar de semana y recupera las acciones habituales al volver a la cuenta propia.
 
+En **Actividades disponibles**, el **+** abre el alta para el titular de la semana consultada. El proyecto es opcional. Al guardar se conserva la semana, y la actividad aparece en su bolsa para planificarla mediante arrastre. El alta por sí sola no crea bloques ni registra tiempo trabajado. Si cambia el contexto antes de enviar el formulario, se descarta el borrador.
+
 Si otra sesión cambia un bloque después de que se abrió el detalle o antes de completar el arrastre, la edición desactualizada se rechaza y la semana se actualiza. Vuelve a abrir el detalle o inicia un nuevo arrastre para aplicar un cambio sobre el plan vigente.
 
 En **Configuración de usuario**, cada administrador puede guardar qué semana se abre por defecto. Sin una preferencia válida, se abre la semana propia. El selector de Mi semana cambia únicamente la consulta actual.
