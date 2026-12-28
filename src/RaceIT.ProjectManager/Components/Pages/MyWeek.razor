@@ -137,6 +137,15 @@
                              @ondragover:preventDefault="@CanDropPreparedOnHeader" @ondrop="() => DropOnHeaderAsync(day.Date)">
                             <strong>@day.Date.ToString("ddd d", SpanishCulture)</strong>
                             <span>@Duration(day.Capacity)</span>
+                            @if (view.Layout.Holidays.TryGetValue(day.Date, out var holiday))
+                            {
+                                <div class="holiday-card">
+                                    <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                                        <path d="m12 2 2.7 6.7 7.3.6-5.5 4.7 1.7 7.1-6.2-3.8-6.2 3.8 1.7-7.1L2 9.3l7.3-.6L12 2Z" />
+                                    </svg>
+                                    <div><span>Día festivo</span><strong>@holiday</strong></div>
+                                </div>
+                            }
                             @if (day.Excess > 0m)
                             {
                                 <span class="timeline-excess" role="status">@Duration(day.Excess) sobre la capacidad</span>
@@ -432,8 +441,15 @@
                             {
                                 <p class="planning-warning" role="alert">El total supera las horas disponibles para repartir.</p>
                             }
-                            @foreach (var warning in DistributionWarnings) { <p class="planning-warning" role="status">⚠ @warning Puedes guardar.</p> }
-                            <button type="submit" disabled="@(savingDistribution || !ValidDistributionDuration || DistributionTotal > DistributionLimit)">@(distributionIsPreparation ? "Guardar preparación" : "Guardar reparto")</button>
+                            @if (HolidayBlocksDistribution)
+                            {
+                                <p class="planning-warning" role="status">No se puede agregar planificación en un día festivo.</p>
+                            }
+                            else
+                            {
+                                @foreach (var warning in DistributionWarnings) { <p class="planning-warning" role="status">⚠ @warning Puedes guardar.</p> }
+                            }
+                            <button type="submit" disabled="@(savingDistribution || !ValidDistributionDuration || DistributionTotal > DistributionLimit || HolidayBlocksDistribution)">@(distributionIsPreparation ? "Guardar preparación" : "Guardar reparto")</button>
                         </fieldset>
                         </EditForm>
                         @if (distributionFeedback is not null) { <p role="status">@distributionFeedback</p> }
@@ -1388,6 +1404,12 @@
     private IReadOnlyList<string> DistributionWarnings => view is not null && selectedId is int id && ValidDistributionDuration
         ? view.Layout.DistributionWarnings(id, detailBlockId, distributionDays.ToDictionary(p => p.Key, p => p.Value.Hours))
         : [];
+
+    private bool HolidayBlocksDistribution => !distributionIsPreparation && ValidDistributionDuration && view is not null &&
+        view.Layout.Holidays.Count > 0 && WeeklyPlanService.IncreasedDatedHours(
+            distributionDays.ToDictionary(p => p.Key, p => p.Value.Hours),
+            detailBlocks.Where(block => block.ScheduledDate.HasValue).Select(block => (block.ScheduledDate!.Value, block.PlannedHours)))
+            .Any(view.Layout.Holidays.ContainsKey);
 
     private decimal DetailRemainingHours => Math.Max(0m, detail?.RemainingHours ?? foreignDetail?.RemainingHours ?? 0m);
     private decimal DistributionLimit => Math.Max(0m, DetailRemainingHours -

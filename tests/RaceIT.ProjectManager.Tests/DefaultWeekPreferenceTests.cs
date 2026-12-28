@@ -399,6 +399,7 @@ public sealed class DefaultWeekPreferenceTests
 
         public PersonalActivityService Personal(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public WeeklyAbsenceService Absences(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
+        public HolidayService Holidays(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public LeaveDayService LeaveDays(int id) => new(Factory, new WorkAccess(new Authentication(id), Factory));
         public WeeklyPlanService Plan(int id, TimeProvider? clock = null) => new(Factory, new WorkAccess(new Authentication(id), Factory), clock: clock);
         public WorkRecordService Timer(int id, TimeProvider clock) => new(Factory, new WorkAccess(new Authentication(id), Factory), clock);

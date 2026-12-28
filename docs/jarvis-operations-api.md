@@ -53,7 +53,7 @@ La emisión de invitaciones usa `POST /auth/invitations`, con sesión Google de 
 
 Envía `POST /api/jarvis/v1/administration/weekly-plan/activities` por HTTPS, con `Content-Type: application/json` y la credencial Bearer existente de Jarvis. El servidor verifica que la identidad vinculada al conector sea administradora activa. Los cinco campos son obligatorios. `personId` identifica a otro usuario activo sin rol Administrador y `activityId` identifica una actividad asignada a esa persona. La asignación se gestiona con la ruta existente de responsable.
 
-`date` es la fecha ISO `AAAA-MM-DD` y determina el lunes de la semana. `startMinutes` indica la posición en minutos acumulados desde cero en la columna del día, en múltiplos de 15. `plannedHours` es una cantidad positiva de hasta dos decimales dentro de las horas pendientes. El intervalo debe quedar libre de otros bloques del plan y conservar sus posiciones.
+`date` es la fecha ISO `AAAA-MM-DD` y determina el lunes de la semana. `startMinutes` indica la posición en minutos acumulados desde cero en la columna del día, en múltiplos de 15. `plannedHours` es una cantidad positiva de hasta dos decimales dentro de las horas pendientes. El día debe estar libre de festivos y el intervalo debe quedar libre de otros bloques del plan y conservar sus posiciones.
 
 Ejemplo con identificadores sintéticos para incorporar una actividad durante una hora y media a partir de la posición `1 h 30 min`.
 

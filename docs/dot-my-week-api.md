@@ -35,6 +35,8 @@ Cada bloque contiene `id`, `activityId`, `plannedHours` y `scheduledDate`. Una f
 
 Las listas de disponibles y preparaciones omiten una actividad que ya tiene bloques en otra semana. Un intento de incorporarla devuelve `409 conflict`. La retirada de su última planificación libera la actividad si sigue abierta. Si todavía tiene bloques en otra semana, la preparación recuperada vuelve a aparecer al quedar disponible.
 
+Incorporar una preparación o guardar un reparto que agregue horas en una fecha festiva devuelve `400 invalid_input`. El plan conserva los tramos que ya estaban en esa fecha y permite reducir o retirar sus horas.
+
 La creación de actividades permite un proyecto propio existente o una actividad sin proyecto. La edición permite cambiar título y descripción. Omitir `description` conserva el texto y enviar `null` lo limpia. El temporizador conserva como máximo una sesión abierta por persona. Iniciar o reanudar una actividad ya activa conserva la sesión existente. Al iniciar otra actividad propia, se cierra la sesión propia anterior aplicando las reglas de Mi semana. La creación de proyectos se realiza en la aplicación.
 
 Las rutas rechazan parámetros de consulta y propiedades JSON ajenas al contrato. Las respuestas de error de operaciones incluyen `error`.
