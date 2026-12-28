@@ -45,49 +45,63 @@ public static class JarvisPlanningEndpoints
             group.MapGet("/{id:int}", async (int id, ClaimsPrincipal user, JarvisPlanningService service) => Results.Ok(await service.GetAsync(user, kind, id)));
             group.MapGet("/{id:int}/history", async (int id, ClaimsPrincipal user, JarvisPlanningService service) => Results.Ok(await service.HistoryAsync(user, kind, id)));
             group.MapPost("/{id:int}/advances", async (int id, PlanningAdvanceRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-                Results.Ok(await service.MutateAsync(user, kind, id, "advance", request.Command() with { Text = request.Text })));
+                Results.Ok(await service.MutateAsync(user, kind, id, "advance", Command(request))));
             if (kind != "activity")
             {
                 group.MapPut("/{id:int}/target-date", async (int id, PlanningDateRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-                    Results.Ok(await service.MutateAsync(user, kind, id, "target-date", request.Command() with { TargetDate = request.TargetDate })));
+                    Results.Ok(await service.MutateAsync(user, kind, id, "target-date", Command(request))));
                 group.MapPost("/{id:int}/close", async (int id, PlanningCloseRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
                     Results.Ok(await service.MutateAsync(user, kind, id, "close", request.Command())));
             }
         }
         endpoints.MapPost(Prefix + "/initiatives", async (CreateInitiativeRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "initiative", new(request.Name, request.Description, null, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "initiative", Command(request)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPost(Prefix + "/projects", async (CreateProjectRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "project", new(request.Name, request.Description, request.InitiativeId, request.TargetDate)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "project", Command(request)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPost(Prefix + "/activities", async (CreateActivityRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.CreateAsync(user, "activity", new(request.Title, request.Description, request.ProjectId, null, request.InitialEstimateHours)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.CreateAsync(user, "activity", Command(request)), 201)).RequireAuthorization(JarvisConnectorAccess.Scheme);
         // Creation uses the same typed error contract as other operations without changing /fronts.
         endpoints.MapPut(Prefix + "/initiatives/{id:int}", async (int id, EditInitiativeRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "initiative", id, "edit", request.Command() with { Name = request.Name, Description = request.Description, DescriptionSpecified = true }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "initiative", id, "edit", Command(request)))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/projects/{id:int}", async (int id, EditProjectRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "project", id, "edit", request.Command() with
-            {
-                Name = request.Name,
-                Description = Description(request.Description),
-                DescriptionSpecified = request.Description.ValueKind != JsonValueKind.Undefined,
-                ParentSpecified = request.InitiativeId.ValueKind != JsonValueKind.Undefined,
-                ParentId = Parent(request.InitiativeId)
-            }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "project", id, "edit", Command(request)))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}", async (int id, EditActivityRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "edit", request.Command() with
-            {
-                Name = request.Title,
-                Description = Description(request.Description),
-                DescriptionSpecified = request.Description.ValueKind != JsonValueKind.Undefined,
-                ParentSpecified = request.ProjectId.ValueKind != JsonValueKind.Undefined,
-                ParentId = Parent(request.ProjectId)
-            }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "edit", Command(request)))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}/status", async (int id, PlanningStatusRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "status", request.Command() with { Status = request.Status }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "status", Command(request)))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapPut(Prefix + "/activities/{id:int}/dependencies", async (int id, PlanningDependenciesRequest request, ClaimsPrincipal user, JarvisPlanningService service) =>
-            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "dependencies", request.Command() with { PredecessorIds = request.PredecessorIds }))).RequireAuthorization(JarvisConnectorAccess.Scheme);
+            await service.ResultAsync(() => service.MutateAsync(user, "activity", id, "dependencies", Command(request)))).RequireAuthorization(JarvisConnectorAccess.Scheme);
         endpoints.MapJarvisOperations();
         return endpoints;
     }
+
+    internal static PlanningCreate Command(CreateInitiativeRequest request) =>
+        new(request.Name, request.Description, null, request.TargetDate);
+    internal static PlanningCreate Command(CreateProjectRequest request) =>
+        new(request.Name, request.Description, request.InitiativeId, request.TargetDate);
+    internal static PlanningCreate Command(CreateActivityRequest request) =>
+        new(request.Title, request.Description, request.ProjectId, null, request.InitialEstimateHours);
+
+    internal static PlanningWrite Command(EditInitiativeRequest request) =>
+        request.Command() with { Name = request.Name, Description = request.Description, DescriptionSpecified = true };
+    internal static PlanningWrite Command(EditProjectRequest request) =>
+        EditCommand(request, request.Name, request.Description, request.InitiativeId);
+    internal static PlanningWrite Command(EditActivityRequest request) =>
+        EditCommand(request, request.Title, request.Description, request.ProjectId);
+    internal static PlanningWrite Command(PlanningAdvanceRequest request) => request.Command() with { Text = request.Text };
+    internal static PlanningWrite Command(PlanningDateRequest request) => request.Command() with { TargetDate = request.TargetDate };
+    internal static PlanningWrite Command(PlanningStatusRequest request) => request.Command() with { Status = request.Status };
+    internal static PlanningWrite Command(PlanningDependenciesRequest request) => request.Command() with { PredecessorIds = request.PredecessorIds };
+
+    private static PlanningWrite EditCommand(PlanningPreconditions request, string name, JsonElement description, JsonElement parent) =>
+        request.Command() with
+        {
+            Name = name,
+            Description = Description(description),
+            DescriptionSpecified = description.ValueKind != JsonValueKind.Undefined,
+            ParentSpecified = parent.ValueKind != JsonValueKind.Undefined,
+            ParentId = Parent(parent)
+        };
 
     private static string? Description(JsonElement value) => value.ValueKind switch
     {
@@ -100,8 +114,8 @@ public static class JarvisPlanningEndpoints
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var id) && id > 0 ? id : throw new ArgumentException("Relación inválida.");
 }
 
-public sealed record PlanningSearchRequest(string? Q, string? Kind, string? Initiative, string? InitiativeId,
-    string? Project, string? ProjectId);
+public sealed record PlanningSearchRequest(string? Q, string? Kind = null, string? Initiative = null, string? InitiativeId = null,
+    string? Project = null, string? ProjectId = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateInitiativeRequest { public string? PlanId { get; init; } public required string Name { get; init; } public string? Description { get; init; } public DateOnly? TargetDate { get; init; } }
