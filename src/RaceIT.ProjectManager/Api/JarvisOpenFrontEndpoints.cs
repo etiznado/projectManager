@@ -17,7 +17,7 @@ public static class JarvisOpenFrontEndpoints
     public static IApplicationBuilder UseConnectorApiAndBrowserPipeline(this IApplicationBuilder app, bool redirectBrowserToHttps)
     {
         UseConnectorApiErrors(app, IsConnectorApi);
-        return app.UseWhen(context => !IsConnectorApi(context), branch =>
+        return app.UseWhen(context => !IsConnectorApi(context) && !JarvisMcpEndpoints.IsMcpPath(context), branch =>
         {
             branch.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
             if (redirectBrowserToHttps) branch.UseHttpsRedirection();
@@ -75,17 +75,8 @@ public static class JarvisOpenFrontEndpoints
                 request.Status, request.LastAdvance, request.NextStep)), statusCode: StatusCodes.Status201Created));
         group.MapPut("/race-control/{owner}/{repository}/{issueNumber:int}", async (string owner, string repository,
             int issueNumber, RaceControlIssueRequest request, ClaimsPrincipal user, OpenFrontService service) =>
-        {
-            var phase = request.Phase switch
-            {
-                "ready" => RaceControlIssuePhase.Ready,
-                "inprogress" => RaceControlIssuePhase.InProgress,
-                "closed" => RaceControlIssuePhase.Closed,
-                _ => throw new ArgumentException("La fase del issue no es válida.")
-            };
-            return Results.Ok(OpenFrontDto.From(await service.ObserveRaceControlIssueAsync(user,
-                $"{owner}/{repository}", issueNumber, phase, request.Title)));
-        });
+            Results.Ok(OpenFrontDto.From(await service.ObserveRaceControlIssueAsync(user,
+                $"{owner}/{repository}", issueNumber, request.GetPhase(), request.Title))));
         group.MapPut("/{frontId:int}/status", async (int frontId, StatusRequest request, ClaimsPrincipal user, OpenFrontService service) =>
             Results.Ok(OpenFrontDto.From(await service.ChangeStatusForConnectorAsync(user, frontId, request.Status, request.ExpectedRevision))));
         group.MapPost("/{frontId:int}/advances", async (int frontId, TextRequest request, ClaimsPrincipal user, OpenFrontService service) =>
@@ -95,13 +86,7 @@ public static class JarvisOpenFrontEndpoints
         group.MapPut("/{frontId:int}/monitor-review", async (int frontId, MonitorReviewRequest request, ClaimsPrincipal user,
             OpenFrontService service, CancellationToken cancellationToken) =>
         {
-            if (request.ReviewedAtUtc.ValueKind != JsonValueKind.String ||
-                !request.ReviewedAtUtc.TryGetDateTimeOffset(out var reviewedAtUtc) ||
-                request.ReviewedAtUtc.GetString() is not { } timestamp ||
-                !(timestamp.EndsWith('Z') || timestamp.EndsWith("+00:00", StringComparison.Ordinal)))
-                throw new ArgumentException("La revisión requiere un instante en UTC.");
-
-            await service.RecordMonitorReviewAsync(user, frontId, reviewedAtUtc, cancellationToken);
+            await service.RecordMonitorReviewAsync(user, frontId, request.GetUtcInstant(), cancellationToken);
             return Results.NoContent();
         });
         group.MapJarvisRadarOperations();
@@ -124,6 +109,14 @@ public sealed record RaceControlIssueRequest
 {
     public required string Phase { get; init; }
     public string? Title { get; init; }
+
+    internal RaceControlIssuePhase GetPhase() => Phase switch
+    {
+        "ready" => RaceControlIssuePhase.Ready,
+        "inprogress" => RaceControlIssuePhase.InProgress,
+        "closed" => RaceControlIssuePhase.Closed,
+        _ => throw new ArgumentException("La fase del issue no es válida.")
+    };
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -137,6 +130,16 @@ public sealed record StatusRequest
 internal sealed record MonitorReviewRequest
 {
     public required JsonElement ReviewedAtUtc { get; init; }
+
+    internal DateTimeOffset GetUtcInstant()
+    {
+        if (ReviewedAtUtc.ValueKind != JsonValueKind.String ||
+            !ReviewedAtUtc.TryGetDateTimeOffset(out var instant) ||
+            ReviewedAtUtc.GetString() is not { } timestamp ||
+            !(timestamp.EndsWith('Z') || timestamp.EndsWith("+00:00", StringComparison.Ordinal)))
+            throw new ArgumentException("La revisión requiere un instante en UTC.");
+        return instant;
+    }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

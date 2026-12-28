@@ -13,7 +13,7 @@ namespace RaceIT.ProjectManager.Api;
 
 internal static class JarvisOperationEndpoints
 {
-    private static readonly JsonSerializerOptions RequestJson = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions RequestJson = new(JsonSerializerDefaults.Web)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         NumberHandling = JsonNumberHandling.Strict,
@@ -44,8 +44,7 @@ internal static class JarvisOperationEndpoints
         activities.MapPut("/responsible", async (int id, HttpContext http, JarvisPlanningOperations service) =>
         {
             var input = await ReadAsync<Responsible>(http);
-            if (input.PersonId <= 0) throw new ArgumentException();
-            await service.SetActivityPersonAsync(id, input.PersonId);
+            await service.SetActivityPersonAsync(id, input.ValidatedPersonId());
             return Results.NoContent();
         });
         activities.MapPut("/estimate", async (int id, HttpContext http, JarvisPlanningOperations service) =>
@@ -65,16 +64,13 @@ internal static class JarvisOperationEndpoints
         projects.MapPut("/responsible", async (int id, HttpContext http, JarvisPlanningOperations service) =>
         {
             var input = await ReadAsync<Responsible>(http);
-            if (input.PersonId <= 0) throw new ArgumentException();
-            await service.SetProjectPersonAsync(id, input.PersonId);
+            await service.SetProjectPersonAsync(id, input.ValidatedPersonId());
             return Results.NoContent();
         });
         projects.MapPut("/activity-order", async (int id, HttpContext http, InitiativeDeliveryService service) =>
         {
             var input = await ReadAsync<ActivityOrder>(http);
-            if (input.ActivityId <= 0 || input.TargetId <= 0 || input.ObservedOrder.Any(value => value <= 0) ||
-                input.ObservedOrder.Distinct().Count() != input.ObservedOrder.Length)
-                throw new ArgumentException();
+            input.Validate();
             await service.MoveActivityAsync(null, id, input.ActivityId, input.TargetId, input.InsertAfter,
                 input.ObservedOrder, http.RequestAborted);
             return Results.NoContent();
@@ -96,8 +92,7 @@ internal static class JarvisOperationEndpoints
         group.MapPost("/collaborators", async (int frontId, HttpContext http, OpenFrontService service) =>
         {
             var input = await ReadAsync<Collaborators>(http);
-            if (input.PersonIds.Any(personId => personId <= 0)) throw new ArgumentException();
-            await service.AddCollaboratorsAsync(http.User, frontId, input.PersonIds);
+            await service.AddCollaboratorsAsync(http.User, frontId, input.ValidatedPersonIds());
             return Results.NoContent();
         });
         group.MapPost("/join", async (int frontId, HttpContext http, OpenFrontService service) =>
@@ -142,21 +137,17 @@ internal static class JarvisOperationEndpoints
         templates.MapPost("", async (HttpContext http, TemplateService service) =>
         {
             var input = await ReadAsync<TemplateWrite>(http);
-            var template = await service.CreateAsync(input.ToInput(creating: true));
-            return Results.Json(new { template.Id, itemIds = template.Items.Select(item => item.Id) }, statusCode: 201);
+            return await CreateTemplateAsync(service, input);
         });
         templates.MapPut("/{id:int:min(1)}", async (int id, HttpContext http, TemplateService service) =>
         {
             var input = await ReadAsync<TemplateWrite>(http);
-            var editor = input.ToInput(creating: false);
-            await service.UpdateAsync(id, editor);
-            return Results.Ok(new { itemIds = editor.Items.Select(item => item.Id) });
+            return await EditTemplateAsync(service, id, input);
         });
         group.MapPut("/default-week", async (HttpContext http, UserPreferencesService service) =>
         {
             var input = await ReadAsync<DefaultWeek>(http);
-            if (input.PersonId <= 0) throw new ArgumentException();
-            await service.SaveWeekPreferenceAsync(input.PersonId);
+            await service.SaveWeekPreferenceAsync(input.ValidatedPersonId());
             return Results.NoContent();
         });
         group.MapPost("/weekly-plan/activities", async (HttpContext http, WeeklyPlanService service) =>
@@ -191,6 +182,19 @@ internal static class JarvisOperationEndpoints
     }
 
     private static IResult Error(int status, string error) => Results.Json(new { error }, statusCode: status);
+
+    internal static async Task<IResult> CreateTemplateAsync(TemplateService service, TemplateWrite input)
+    {
+        var template = await service.CreateAsync(input.ToInput(creating: true));
+        return Results.Json(new { template.Id, itemIds = template.Items.Select(item => item.Id) }, statusCode: 201);
+    }
+
+    internal static async Task<IResult> EditTemplateAsync(TemplateService service, int id, TemplateWrite input)
+    {
+        var editor = input.ToInput(creating: false);
+        await service.UpdateAsync(id, editor);
+        return Results.Ok(new { itemIds = editor.Items.Select(item => item.Id) });
+    }
 
     private static async Task<T> ReadAsync<T>(HttpContext http) where T : class
     {
@@ -228,20 +232,37 @@ internal static class JarvisOperationEndpoints
         }
     }
 
-    private sealed record Comment(string Body);
-    private sealed record Collaborators(int[] PersonIds);
-    private sealed record EstimatedDateInput(DateOnly? EstimatedDate);
-    private sealed record ActivityOrder(int ActivityId, int TargetId, bool InsertAfter, int[] ObservedOrder);
-    private sealed record Responsible(int PersonId);
-    private sealed record Estimate(decimal Hours);
-    private sealed record LeaveDays(LeaveDayType Type, LeaveDayDirection Direction, decimal Days);
-    private sealed record WorkedRace(string RaceReference, DateOnly WorkDate);
-    private sealed record DefaultWeek(int PersonId);
-    private sealed record WeeklyActivityPlacement(int PersonId, int ActivityId, DateOnly Date, int StartMinutes, decimal PlannedHours);
+    internal sealed record Comment(string Body);
+    internal sealed record Collaborators(int[] PersonIds)
+    {
+        internal int[] ValidatedPersonIds() => PersonIds.All(id => id > 0) ? PersonIds : throw new ArgumentException();
+    }
+    internal sealed record EstimatedDateInput(DateOnly? EstimatedDate);
+    internal sealed record ActivityOrder(int ActivityId, int TargetId, bool InsertAfter, int[] ObservedOrder)
+    {
+        internal void Validate()
+        {
+            if (ActivityId <= 0 || TargetId <= 0 || ObservedOrder.Any(value => value <= 0) ||
+                ObservedOrder.Distinct().Count() != ObservedOrder.Length)
+                throw new ArgumentException();
+        }
+    }
+    internal sealed record Responsible(int PersonId)
+    {
+        internal int ValidatedPersonId() => PersonId > 0 ? PersonId : throw new ArgumentException();
+    }
+    internal sealed record Estimate(decimal Hours);
+    internal sealed record LeaveDays(LeaveDayType Type, LeaveDayDirection Direction, decimal Days);
+    internal sealed record WorkedRace(string RaceReference, DateOnly WorkDate);
+    internal sealed record DefaultWeek(int PersonId)
+    {
+        internal int ValidatedPersonId() => PersonId > 0 ? PersonId : throw new ArgumentException();
+    }
+    internal sealed record WeeklyActivityPlacement(int PersonId, int ActivityId, DateOnly Date, int StartMinutes, decimal PlannedHours);
 
-    private sealed record Workday(DayOfWeek DayOfWeek, decimal WorkingHours);
+    internal sealed record Workday(DayOfWeek DayOfWeek, decimal WorkingHours);
 
-    private sealed record PersonWrite(string Name, string? Email, PersonRole Role, PlanningMode PlanningMode,
+    internal sealed record PersonWrite(string Name, string? Email, PersonRole Role, PlanningMode PlanningMode,
         decimal WeeklyCapacityHours, Workday[] Workdays)
     {
         internal PersonInput ToInput()
@@ -258,10 +279,10 @@ internal static class JarvisOperationEndpoints
         }
     }
 
-    private sealed record TemplateItemWrite(string Title, decimal EstimatedHours, int? Id = null,
+    internal sealed record TemplateItemWrite(string Title, decimal EstimatedHours, int? Id = null,
         int? DistributionDaysMask = null, decimal? DistributionHoursPerDay = null);
 
-    private sealed record TemplateWrite(string Name, TemplateCategory Category, TemplateItemWrite[] Items)
+    internal sealed record TemplateWrite(string Name, TemplateCategory Category, TemplateItemWrite[] Items)
     {
         internal TemplateEditorInput ToInput(bool creating)
         {
