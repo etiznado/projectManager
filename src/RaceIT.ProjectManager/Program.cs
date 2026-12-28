@@ -134,6 +134,7 @@ if (mobileProfile is null)
 {
     builder.Services.AddJarvisConnector(builder.Configuration);
     builder.Services.AddJarvisPlanning(builder.Configuration);
+    builder.Services.AddJarvisMcp();
     builder.Services.AddDotMyWeek(builder.Configuration);
 }
 builder.Services.AddHttpContextAccessor();
@@ -212,9 +213,11 @@ if (args.Contains("--issue-bootstrap-invitation"))
     return;
 }
 
+if (mobileProfile is null) app.UseJarvisMcpTransport();
 if (!app.Environment.IsDevelopment())
 {
-    app.UseExceptionHandler("/Error", createScopeForErrors: true);
+    app.UseWhen(context => !JarvisMcpEndpoints.IsMcpPath(context),
+        browser => browser.UseExceptionHandler("/Error", createScopeForErrors: true));
     if (localTestProfile is null && mobileProfile is null) app.UseHsts();
 }
 if (localTestProfile is not null)
@@ -238,6 +241,7 @@ if (mobileProfile is null)
 {
     app.MapJarvisOpenFronts();
     app.MapJarvisPlanning();
+    app.MapJarvisMcp();
     app.MapDotMyWeek();
 }
 else
