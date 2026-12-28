@@ -38,6 +38,7 @@ public sealed partial class WeeklyPlanService
             if (targetPersonId is null && source.ScheduledDate == target.Date && AtTimelineDestination(destination, observed, target, startMinutes)) return;
             throw TimelineChanged();
         }
+        await RequireNonHolidayDatesAsync(db, [target.Date]);
         if (!fixedReference) ValidateAnchor(ordered, timeline, target, personId);
         if (startMinutes is int minute)
             ValidateFreeInterval(timeline, target.Date, minute, observed.Hours, bar => bar == observed);

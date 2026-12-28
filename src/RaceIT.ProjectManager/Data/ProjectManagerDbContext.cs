@@ -12,6 +12,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<LeaveDayMovement> LeaveDayMovements => Set<LeaveDayMovement>();
     public DbSet<WeekAbsence> WeekAbsences => Set<WeekAbsence>();
+    public DbSet<Holiday> Holidays => Set<Holiday>();
     public DbSet<PersonalActivity> PersonalActivities => Set<PersonalActivity>();
     public DbSet<AbsenceReturn> AbsenceReturns => Set<AbsenceReturn>();
     public DbSet<PersonWorkday> PersonWorkdays => Set<PersonWorkday>();
@@ -96,6 +97,13 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
             });
         });
         model.Entity<JarvisPlanningState>().HasKey(x => new { x.EntityKind, x.EntityId });
+        model.Entity<Holiday>(holiday =>
+        {
+            holiday.HasKey(x => x.Date);
+            holiday.Property(x => x.Date).ValueGeneratedNever();
+            holiday.Property(x => x.Name).IsRequired();
+        });
+
         model.Entity<WeekAbsence>(absence =>
         {
             absence.HasOne<Person>().WithMany().HasForeignKey(x => x.PersonId);
@@ -281,6 +289,7 @@ public sealed class ProjectManagerDbContext(DbContextOptions<ProjectManagerDbCon
                 foreignKey.DeleteBehavior = DeleteBehavior.NoAction;
         }
         model.Entity<GoogleIdentityLink>().Property(x => x.Subject).HasMaxLength(255);
+        model.Entity<Holiday>().Property(x => x.Name).HasMaxLength(Holiday.NameLimit);
         model.Entity<GoogleInvitation>().Property(x => x.ExpectedEmail).HasMaxLength(320);
         model.Entity<GoogleInvitation>().Property(x => x.ExpectedSubject).HasMaxLength(255);
         model.Entity<ActivityComment>().Property(x => x.Body).HasMaxLength(ActivityComment.MaxBodyLength);

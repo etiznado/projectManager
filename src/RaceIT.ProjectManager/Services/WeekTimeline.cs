@@ -42,7 +42,7 @@ public sealed record WeekTimeline(IReadOnlyList<WeekTimelineDay> Days, IReadOnly
                     undated.Count > 0 ? undated[^1].EndMinute : 0m, block.PlannedHours - remainder));
         }
         return new(layout.Days.Select(day => new WeekTimelineDay(day.Date, day.WorkingHours,
-            Math.Max(0m, day.WorkingHours - layout.AbsenceHours.GetValueOrDefault(day.Date)), PlaceDay(dated[day.Date]))).ToArray(), undated);
+            Math.Max(0m, day.WorkingHours - layout.ReservedHoursOn(day)), PlaceDay(dated[day.Date]))).ToArray(), undated);
     }
 
     private static IReadOnlyList<WeekTimelineBar> PlaceDay(List<WeekTimelineBar> bars)

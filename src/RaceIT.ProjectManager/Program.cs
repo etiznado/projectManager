@@ -159,6 +159,7 @@ builder.Services.AddDbContextFactory<ProjectManagerDbContext>(options =>
 builder.Services.AddScoped<PersonService>();
 builder.Services.AddScoped<LeaveDayService>();
 builder.Services.AddScoped<WeeklyAbsenceService>();
+builder.Services.AddScoped<HolidayService>();
 builder.Services.AddScoped<PersonalActivityService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<ProjectService>();

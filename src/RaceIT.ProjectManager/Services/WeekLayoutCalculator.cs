@@ -16,6 +16,7 @@ public sealed record PlannedWorkDay(int BlockId, DateOnly? Date);
 public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHours, IReadOnlyList<WeekDayInfo> Days, IReadOnlyList<WeekBlockInfo> Blocks)
 {
     public IReadOnlyDictionary<DateOnly, decimal> AbsenceHours { get; init; } = new Dictionary<DateOnly, decimal>();
+    public IReadOnlyDictionary<DateOnly, string> Holidays { get; init; } = new Dictionary<DateOnly, string>();
     internal IReadOnlySet<DateOnly> PersonalDates { get; init; } = new HashSet<DateOnly>();
     internal IReadOnlySet<int>? AutomaticSlots { get; init; }
 
@@ -31,11 +32,18 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
             .ToList();
         projection.AddRange(desired.Where(b => b.BlockId == 0).Select(b => (0, activityId, "", (string?)null, b.PlannedHours, b.ScheduledDate)));
         var preview = WeekLayoutCalculator.CalculateScheduled(Days[0].Date, WeeklyCapacityHours,
-            Days.ToDictionary(d => d.DayOfWeek, d => d.WorkingHours), projection, AutomaticSlots) with { AbsenceHours = AbsenceHours };
+            Days.ToDictionary(d => d.DayOfWeek, d => d.WorkingHours), projection, AutomaticSlots) with
+        {
+            AbsenceHours = AbsenceHours, Holidays = Holidays
+        };
         return preview.Warnings;
     }
 
-    public decimal FreeHours => WeeklyCapacityHours - PlannedHours - AbsenceHours.Values.Sum();
+    public decimal ReservedHours => Days.Sum(ReservedHoursOn);
+    public decimal FreeHours => WeeklyCapacityHours - PlannedHours - ReservedHours;
+
+    internal decimal ReservedHoursOn(WeekDayInfo day) =>
+        Holidays.ContainsKey(day.Date) ? day.WorkingHours : AbsenceHours.GetValueOrDefault(day.Date);
 
     public IReadOnlyList<PlannedWorkDay> ManualWorkDays(int activityId)
     {
@@ -54,7 +62,7 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
 
     // Días con horas de jornada: cada uno recibe un carril de igual ancho en el timeline.
     public IReadOnlyList<WeekDayInfo> WorkingDays => WeekLayoutCalculator.WorkingDays(Days);
-    public IReadOnlyList<WeekDayInfo> VisibleDays => Days.Where(d => d.WorkingHours > 0 || AbsenceHours.ContainsKey(d.Date) ||
+    public IReadOnlyList<WeekDayInfo> VisibleDays => Days.Where(d => d.WorkingHours > 0 || Holidays.ContainsKey(d.Date) || AbsenceHours.ContainsKey(d.Date) ||
         PersonalDates.Contains(d.Date) || Blocks.Any(b => b.ScheduledDate == d.Date)).ToList();
 
     // Horas que caben en los carriles; lo planeado por encima queda fuera de jornada.
@@ -70,7 +78,7 @@ public sealed record WeekLayout(decimal WeeklyCapacityHours, decimal PlannedHour
             var warnings = new List<string>();
             foreach (var day in Days)
             {
-                var assigned = Blocks.Where(b => b.ScheduledDate == day.Date).Sum(b => b.PlannedHours) + AbsenceHours.GetValueOrDefault(day.Date);
+                var assigned = Blocks.Where(b => b.ScheduledDate == day.Date).Sum(b => b.PlannedHours) + ReservedHoursOn(day);
                 if (assigned == 0) continue;
                 var date = day.Date.ToString("dddd d", System.Globalization.CultureInfo.GetCultureInfo("es-MX"));
                 if (day.WorkingHours == 0) warnings.Add($"{date}: día sin jornada (exceso de {assigned:0.##} h).");

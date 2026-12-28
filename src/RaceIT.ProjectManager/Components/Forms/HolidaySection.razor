@@ -1,0 +1,70 @@
+@inject HolidayService Holidays
+@inject ILogger<HolidaySection> Logger
+
+<section class="panel">
+    <h2>Días festivos</h2>
+    @if (error is not null) { <p role="alert">@error</p> }
+    <form @onsubmit="RegisterAsync" @onsubmit:preventDefault>
+        <fieldset disabled="@(loading || saving)">
+            <label>Fecha <input type="date" @bind="date" required /></label>
+            <label>Nombre <input type="text" @bind="name" maxlength="@Holiday.NameLimit" required /></label>
+            <button type="submit">@(saving ? "Guardando…" : "Registrar día festivo")</button>
+        </fieldset>
+    </form>
+    <h3>Días festivos registrados</h3>
+    @if (registered is not null)
+    {
+        @if (registered.Count == 0) { <p class="muted">Sin días festivos.</p> }
+        else
+        {
+            <ul>
+                @foreach (var holiday in registered)
+                {
+                    <li @key="holiday.Date"><time datetime="@holiday.Date.ToString("yyyy-MM-dd")">@holiday.Date.ToString("dd/MM/yyyy")</time> · @holiday.Name</li>
+                }
+            </ul>
+        }
+    }
+</section>
+
+@code {
+    private DateOnly? date;
+    private string? name;
+    private bool loading = true;
+    private bool saving;
+    private string? error;
+    private List<Holiday>? registered;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { registered = await Holidays.ListAsync(); }
+        catch (UnauthorizedAccessException ex) { error = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unable to load holidays.");
+            error = "No se pudieron consultar los días festivos.";
+        }
+        finally { loading = false; }
+    }
+
+    private async Task RegisterAsync()
+    {
+        if (loading || saving) return;
+        saving = true;
+        error = null;
+        try
+        {
+            await Holidays.RegisterAsync(date, name);
+            date = null;
+            name = null;
+            registered = await Holidays.ListAsync();
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or ArgumentException) { error = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unable to register or refresh holidays.");
+            error = "No se pudo completar la operación de días festivos.";
+        }
+        finally { saving = false; }
+    }
+}

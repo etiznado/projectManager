@@ -53,6 +53,42 @@ public sealed class MyWeekAbsenceRowTests
         });
     }
 
+    [Fact]
+    public async Task Week_renders_distinct_holiday_markers_for_workdays_and_days_without_jornada()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Preferences(1).SaveWeekPreferenceAsync(2);
+        var today = WeeklyAbsenceService.ColoradoToday;
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        var sunday = monday.AddDays(6);
+        await fixture.Holidays(1).RegisterAsync(monday, "Fiesta de prueba");
+        await fixture.Holidays(1).RegisterAsync(sunday, "Festivo del domingo");
+        await using (var db = await fixture.Factory.CreateDbContextAsync())
+        {
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO PersonWorkdays(PersonId,DayOfWeek,WorkingHours) VALUES(2,1,'08.00')");
+            db.WeekAbsences.Add(new WeekAbsence { PersonId = 2, Date = monday, Type = AbsenceType.Vacation,
+                Status = AbsenceStatus.Pending, Hours = 3m, RemainingHours = 3m });
+            await db.SaveChangesAsync();
+        }
+
+        await using var provider = Services(fixture).BuildServiceProvider();
+        await using var renderer = new DialogRenderer(provider);
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = renderer.BeginRenderingComponent(renderer.CreateWeek(), ParameterView.Empty);
+            await page.QuiescenceTask;
+            var html = WebUtility.HtmlDecode(page.ToHtmlString());
+            Assert.Equal(2, Regex.Matches(html, "class=\"holiday-card\"[^>]*>\\s*<svg").Count);
+            Assert.Contains("Fiesta de prueba", html);
+            Assert.Contains("Festivo del domingo", html);
+            Assert.Contains(FormattableString.Invariant($"data-date=\"{sunday:yyyy-MM-dd}\""), html);
+            Assert.Contains("absence-card vacation", html);
+            var visibleHtml = Regex.Replace(html, "<!--[\\s\\S]*?-->", "");
+            var available = Regex.Match(visibleHtml, "Disponibles</span>\\s*<strong[^>]*>([^<]+)</strong>");
+            Assert.Equal("22 h", available.Groups[1].Value);
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

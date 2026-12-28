@@ -51,6 +51,22 @@
 .timeline-date strong { color: var(--text); font-size: .93rem; }
 .timeline-date.today { box-shadow: inset 0 2px var(--accent); background: var(--tint-accent); }
 .timeline-excess { color: var(--risk); font-weight: 650; }
+.holiday-card {
+    --holiday-accent: #c369b5;
+    display: flex;
+    align-items: flex-start;
+    gap: .35rem;
+    padding: .35rem .4rem;
+    margin-top: .2rem;
+    border: 1px solid var(--holiday-accent);
+    border-left-width: 3px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--holiday-accent) 15%, var(--panel));
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+.holiday-card svg { color: var(--holiday-accent); flex: 0 0 auto; }
+.holiday-card strong { display: block; font-size: .8rem; }
 .timeline-chart { position: relative; min-height: var(--chart-height); border-bottom: 1px solid var(--panel-border); }
 .timeline-drop-guide {
     position: absolute;

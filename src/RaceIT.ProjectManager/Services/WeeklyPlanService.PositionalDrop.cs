@@ -25,6 +25,7 @@ public sealed partial class WeeklyPlanService
         var original = await ReadTimelineAsync(db, weekStart, personId, ordered);
         if (!original.Bars.Contains(observed)) throw TimelineChanged();
         if (atDestination) return;
+        await RequireNonHolidayDatesAsync(db, [day]);
         ValidateFreeInterval(original, day, startMinutes, observed.Hours, bar => bar == observed);
 
         // Split only the dragged source if it represents several historical portions.

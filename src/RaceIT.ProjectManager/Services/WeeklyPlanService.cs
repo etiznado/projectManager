@@ -29,7 +29,7 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         public IReadOnlyList<WeekAbsence> Absences { get; init; } = [];
         public IReadOnlyList<PersonalCalendarItem> PersonalActivities { get; init; } = [];
         public IReadOnlySet<int> ActivityIdsPlannedElsewhere { get; init; } = new HashSet<int>();
-        public decimal ReservedHours => Absences.Sum(x => x.RemainingHours);
+        public decimal ReservedHours => Layout.ReservedHours;
         public decimal PermitPlannedHours => Absences.Where(x => x.Type == AbsenceType.Unpaid).Sum(x => x.RemainingHours);
         public decimal PermitCompletedHours(DateOnly today) => Absences.Where(x => x.Type == AbsenceType.Unpaid &&
             x.Status == AbsenceStatus.Approved && x.Date < today).Sum(x => x.RemainingHours);
@@ -59,6 +59,8 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
             .Where(x => x.PersonId == personId && x.Date >= weekStart && x.Date <= end &&
                 (x.Status == AbsenceStatus.Approved || x.Status == AbsenceStatus.Pending))
             .OrderBy(x => x.Date).ToListAsync();
+        var holidays = await db.Holidays.AsNoTracking().Where(x => x.Date >= weekStart && x.Date <= end)
+            .ToDictionaryAsync(holiday => holiday.Date, holiday => holiday.Name);
         var weekBegin = weekStart.ToDateTime(TimeOnly.MinValue);
         var weekEnd = weekBegin.AddDays(7);
         var ownWeek = personId == ownId;
@@ -70,6 +72,7 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         layout = layout with
         {
             AbsenceHours = absences.GroupBy(x => x.Date).ToDictionary(g => g.Key, g => g.Sum(x => x.RemainingHours)),
+            Holidays = holidays,
             PersonalDates = layout.Days.Where(d => personal.Any(p => DateOnly.FromDateTime(p.Start) <= d.Date &&
                 p.End > d.Date.ToDateTime(TimeOnly.MinValue))).Select(d => d.Date).ToHashSet()
         };
@@ -302,6 +305,7 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         var distribution = visible is null ? null : ReadDraft(visible).HoursByDate;
         if (distribution is not null) ValidateDistribution(weekStart, distribution);
         var dates = distribution?.Keys.Order().ToArray() ?? [];
+        await RequireNonHolidayDatesAsync(db, distribution is not null ? dates : targetDay is null ? [] : [targetDay.Date]);
         var count = distribution?.Count ?? 1;
         if (plannedHours > pending || distribution is not null && distribution.Values.Sum() > pending)
             throw new ArgumentException($"El plan de esta actividad no puede superar las horas pendientes ({pending:0.##} h).");
@@ -476,6 +480,8 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         if (plan is null || !plan.Blocks.Any(b => b.ActivityId == activityId))
             throw WeekConflict("La actividad ya no está incorporada. Cierra y vuelve a abrir su detalle para preparar el reparto.");
         var previous = plan.Blocks.Where(x => x.ActivityId == activityId && x.ScheduledDate != null).ToList();
+        await RequireNonHolidayDatesAsync(db, IncreasedDatedHours(dailyHours,
+            previous.Select(b => (b.ScheduledDate!.Value, b.PlannedHours))));
         if (replacedOrdinary is not null)
         {
             var source = plan.Blocks.SingleOrDefault(b => b.Id == replacedOrdinary.BlockId && b.ActivityId == activityId);
@@ -524,6 +530,19 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
             else result.Add(new ActivityBlockSnapshot(0, date, hours));
         }
         return result;
+    }
+
+    internal static DateOnly[] IncreasedDatedHours(IReadOnlyDictionary<DateOnly, decimal> desired,
+        IEnumerable<(DateOnly Date, decimal Hours)> existing)
+    {
+        var byDate = existing.GroupBy(block => block.Date).ToDictionary(day => day.Key, day => day.Sum(block => block.Hours));
+        return desired.Where(day => day.Value > byDate.GetValueOrDefault(day.Key)).Select(day => day.Key).ToArray();
+    }
+
+    private static async Task RequireNonHolidayDatesAsync(ProjectManagerDbContext db, DateOnly[] dates)
+    {
+        if (dates.Length > 0 && await db.Holidays.AnyAsync(holiday => dates.Contains(holiday.Date)))
+            throw new ArgumentException("No se puede agregar planificación en un día festivo.");
     }
 
     public Task ReorderAsync(int planId, IReadOnlyList<int> orderedBlockIds) =>
@@ -620,6 +639,8 @@ public sealed partial class WeeklyPlanService(IDbContextFactory<ProjectManagerDb
         if (block.PlannedHours != observed.PlannedHours || block.ScheduledDate != observed.ScheduledDate ||
             block.ScheduledStartMinutes != observed.ScheduledStartMinutes)
             throw WeekConflict("El bloque cambió. Recarga la semana antes de moverlo.");
+        if (block.ScheduledDate != date || block.ScheduledStartMinutes is not null)
+            await RequireNonHolidayDatesAsync(db, [date]);
         block.KeepsAutomaticSlot |= block.ScheduledDate is null;
         block.ScheduledDate = date;
         block.ScheduledStartMinutes = null;

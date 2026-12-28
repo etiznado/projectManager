@@ -17,8 +17,14 @@
     <button type="button" class="@(section == AdminSection.Projects ? "selected" : "secondary")" aria-pressed="@(section == AdminSection.Projects)" @onclick="() => SelectSection(AdminSection.Projects)">Proyectos</button>
     <button type="button" class="@(section == AdminSection.Activities ? "selected" : "secondary")" aria-pressed="@(section == AdminSection.Activities)" @onclick="() => SelectSection(AdminSection.Activities)">Actividades</button>
     <button type="button" class="@(section == AdminSection.Templates ? "selected" : "secondary")" aria-pressed="@(section == AdminSection.Templates)" @onclick="() => SelectSection(AdminSection.Templates)">Plantillas</button>
+    <button type="button" class="@(section == AdminSection.Holidays ? "selected" : "secondary")" aria-pressed="@(section == AdminSection.Holidays)" @onclick="() => SelectSection(AdminSection.Holidays)">Días festivos</button>
 </nav>
 @if (error is not null) { <p role="alert">@error</p> }
+
+@if (section == AdminSection.Holidays)
+{
+    <HolidaySection />
+}
 
 @if (section == AdminSection.People)
 {
@@ -241,7 +247,7 @@
 </div>
 
 @code {
-    private enum AdminSection { People, Initiatives, Projects, Activities, Templates }
+    private enum AdminSection { People, Initiatives, Projects, Activities, Templates, Holidays }
     private bool canIssueGoogleInvitation;
     private AdminSection section = AdminSection.Projects;
     private List<Person> people = [];

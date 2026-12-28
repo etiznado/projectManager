@@ -378,6 +378,21 @@ namespace RaceIT.ProjectManager.Migrations
                     b.ToTable("GoogleInvitations");
                 });
 
+            modelBuilder.Entity("RaceIT.ProjectManager.Domain.Holiday", b =>
+                {
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.HasKey("Date");
+
+                    b.ToTable("Holidays");
+                });
+
             modelBuilder.Entity("RaceIT.ProjectManager.Domain.Initiative", b =>
                 {
                     b.Property<int>("Id")
