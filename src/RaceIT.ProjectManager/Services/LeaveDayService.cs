@@ -34,6 +34,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
 {
     public const decimal WeekendRaceDays = 1.50m;
     public const int MaxRaceReferenceLength = 200;
+    public const int MaxNoteLength = 2000;
 
     public async Task<LeaveDayLedger> ReadAsync(int personId)
     {
@@ -80,7 +81,8 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
         return new(balances, movements, requests);
     }
 
-    public async Task RecordMovementAsync(int personId, LeaveDayType type, LeaveDayDirection direction, decimal days)
+    public async Task RecordMovementAsync(int personId, LeaveDayType type, LeaveDayDirection direction, decimal days,
+        string? note = null)
     {
         var actor = await RequireAdministratorIdAsync();
         if (!Enum.IsDefined(type))
@@ -89,6 +91,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             throw new ArgumentException("Selecciona si los días son a favor o usados.");
         if (days <= 0 || days > 99_999_999.99m || decimal.Round(days, 2) != days)
             throw new ArgumentException("Captura una cantidad positiva de días con hasta dos decimales.");
+        note = NormalizeNote(note);
 
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await access.BeginJarvisAdminMutationAsync(db) ?? await db.Database.BeginTransactionAsync();
@@ -99,12 +102,13 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             Type = type,
             Direction = direction,
             Days = days,
+            Note = note,
             RecordedAtUtc = DateTime.UtcNow
         });
         await transaction.CommitAsync();
     }
 
-    public async Task RecordWeekendRaceAsync(int personId, string? raceReference, DateOnly? workDate)
+    public async Task RecordWeekendRaceAsync(int personId, string? raceReference, DateOnly? workDate, string? note = null)
     {
         var actor = await RequireAdministratorIdAsync();
         var reference = raceReference?.Trim();
@@ -116,6 +120,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
         var key = reference.Normalize(NormalizationForm.FormC).ToUpperInvariant();
         if (key.Length > MaxRaceReferenceLength)
             throw new ArgumentException("La referencia de la edición de la carrera es demasiado larga.");
+        note = NormalizeNote(note);
 
         await using var db = await factory.CreateDbContextAsync();
         await using var transaction = await access.BeginJarvisAdminMutationAsync(db) ?? await db.Database.BeginTransactionAsync();
@@ -130,6 +135,7 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
             Type = LeaveDayType.Compensatory,
             Direction = LeaveDayDirection.Credit,
             Days = WeekendRaceDays,
+            Note = note,
             RaceReference = reference,
             RaceReferenceKey = key,
             RaceWorkDate = workDate,
@@ -145,6 +151,14 @@ public sealed class LeaveDayService(IDbContextFactory<ProjectManagerDbContext> f
         {
             throw new ArgumentException(duplicateMessage, ex);
         }
+    }
+
+    private static string? NormalizeNote(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note)) return null;
+        if (note.Length > MaxNoteLength)
+            throw new ArgumentException($"Captura una nota de hasta {MaxNoteLength} caracteres.");
+        return note;
     }
 
     private async Task<int> RequireAdministratorIdAsync()

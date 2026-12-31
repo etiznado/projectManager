@@ -25,8 +25,9 @@ public sealed class LeaveDayServiceTests
         var monday = Sunday.AddDays(1);
         await fixture.SetHoursAsync(friday, 8);
         await fixture.SetHoursAsync(monday, 8);
-        await fixture.Service.RecordMovementAsync(2, LeaveDayType.Vacation, LeaveDayDirection.Credit, 2);
-        await fixture.Service.RecordWeekendRaceAsync(3, "Otra persona", Saturday);
+        const string note = "Ajuste de período\nDetalle <sintético>";
+        await fixture.Service.RecordMovementAsync(2, LeaveDayType.Vacation, LeaveDayDirection.Credit, 2, note);
+        await fixture.Service.RecordWeekendRaceAsync(3, "Otra persona", Saturday, "Nota de otra persona");
         var own = fixture.ForPerson(2);
         var owner = fixture.Absences(2);
         var admin = fixture.Absences(1);
@@ -44,6 +45,7 @@ public sealed class LeaveDayServiceTests
         Assert.Equal(3, ledger.Requests.Count);
         var original = new[] { new RequestedLeaveDay(friday, 2), new RequestedLeaveDay(monday, 3) };
         Assert.All(ledger.Requests.Values, request => Assert.Equal(original, request.Days));
+        Assert.All(ledger.Movements.Where(m => ledger.Requests.ContainsKey(m.Id)), movement => Assert.Null(movement.Note));
         var refundMovement = Assert.Single(ledger.Movements, m => m.AbsenceReturnId == refund.Id);
         Assert.Equal(friday, ledger.Requests[refundMovement.Id].MovementDate);
         Assert.DoesNotContain(ledger.Movements.Single(m => m.WeekAbsenceId == null && m.AbsenceReturnId == null).Id, ledger.Requests.Keys);
@@ -52,9 +54,13 @@ public sealed class LeaveDayServiceTests
 
         await using var services = new ServiceCollection().AddLogging().AddSingleton(own).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
-        var html = System.Net.WebUtility.HtmlDecode(await renderer.Dispatcher.InvokeAsync(async () =>
-            (await renderer.RenderComponentAsync<LeaveDayForm>()).ToHtmlString()));
+        var rawHtml = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<LeaveDayForm>()).ToHtmlString());
+        var html = System.Net.WebUtility.HtmlDecode(rawHtml);
         Assert.Contains("Fecha de registro", html);
+        Assert.Matches("<th\\b[^>]*>Fechas de ausencia</th>\\s*<th\\b[^>]*>Nota</th>\\s*</tr>", html);
+        Assert.Contains(note, html);
+        Assert.DoesNotContain("<sintético>", rawHtml);
         Assert.Contains("04/12/2026, 07/12/2026", html);
         Assert.Contains("04/12/2026 · 2 h", html);
         Assert.Contains("07/12/2026 · 3 h", html);
@@ -63,6 +69,7 @@ public sealed class LeaveDayServiceTests
         Assert.Contains("−0.375", html);
         Assert.DoesNotContain("Registrar movimiento", html);
         Assert.DoesNotContain("Otra persona", html);
+        Assert.DoesNotContain("Nota de otra persona", html);
     }
 
     [Theory]
@@ -73,8 +80,10 @@ public sealed class LeaveDayServiceTests
     {
         await using var fixture = await Fixture.CreateAsync();
 
-        await fixture.Service.RecordMovementAsync(2, type, LeaveDayDirection.Credit, 2.50m);
-        await fixture.Service.RecordMovementAsync(2, type, LeaveDayDirection.Used, 0.75m);
+        const string credit = " Ajuste de período, edición 2\n Segunda línea ";
+        const string used = "Uso parcial: mañana";
+        await fixture.Service.RecordMovementAsync(2, type, LeaveDayDirection.Credit, 2.50m, credit);
+        await fixture.Service.RecordMovementAsync(2, type, LeaveDayDirection.Used, 0.75m, used);
         var ledger = await fixture.Service.ReadAsync(2);
 
         Assert.Equal(1.75m, ledger.Balances[type]);
@@ -82,6 +91,8 @@ public sealed class LeaveDayServiceTests
         Assert.Collection(ledger.Movements,
             movement => AssertMovement(movement, type, LeaveDayDirection.Used, 0.75m),
             movement => AssertMovement(movement, type, LeaveDayDirection.Credit, 2.50m));
+        Assert.Equal(new[] { used, credit }, ledger.Movements.Select(movement => movement.Note));
+        Assert.Equal(new[] { used, credit }, (await fixture.ForPerson(2).ReadOwnAsync()).Movements.Select(movement => movement.Note));
     }
 
     [Fact]
@@ -91,7 +102,7 @@ public sealed class LeaveDayServiceTests
         Assert.Equal(0m, (await fixture.Service.ReadAsync(2)).Balances[LeaveDayType.Compensatory]);
 
         await fixture.Service.RecordWeekendRaceAsync(2, "Carrera Norte 2026", Saturday);
-        await fixture.Service.RecordWeekendRaceAsync(2, "Carrera Sur 2026", Sunday);
+        await fixture.Service.RecordWeekendRaceAsync(2, "Carrera Sur 2026", Sunday, "Apoyo de fin de semana");
         var ledger = await fixture.Service.ReadAsync(2);
 
         Assert.Equal(3.00m, ledger.Balances[LeaveDayType.Compensatory]);
@@ -101,13 +112,34 @@ public sealed class LeaveDayServiceTests
                 AssertMovement(movement, LeaveDayType.Compensatory, LeaveDayDirection.Credit, 1.50m);
                 Assert.Equal("Carrera Sur 2026", movement.RaceReference);
                 Assert.Equal(Sunday, movement.RaceWorkDate);
+                Assert.Equal("Apoyo de fin de semana", movement.Note);
             },
             movement =>
             {
                 AssertMovement(movement, LeaveDayType.Compensatory, LeaveDayDirection.Credit, 1.50m);
                 Assert.Equal("Carrera Norte 2026", movement.RaceReference);
                 Assert.Equal(Saturday, movement.RaceWorkDate);
+                Assert.Null(movement.Note);
             });
+    }
+
+    [Fact]
+    public async Task Notes_are_optional_and_reject_text_beyond_the_storage_limit()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var atLimit = new string('ñ', LeaveDayService.MaxNoteLength);
+        var beyondLimit = atLimit + "x";
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Service.RecordMovementAsync(2, LeaveDayType.Sick, LeaveDayDirection.Credit, 1, beyondLimit));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Service.RecordWeekendRaceAsync(2, "Carrera Norte 2026", Saturday, beyondLimit));
+        Assert.Empty((await fixture.Service.ReadAsync(2)).Movements);
+
+        await fixture.Service.RecordMovementAsync(2, LeaveDayType.Sick, LeaveDayDirection.Credit, 2, " \t\r\n");
+        await fixture.Service.RecordWeekendRaceAsync(2, "Carrera Norte 2026", Saturday, atLimit);
+        var ledger = await fixture.Service.ReadAsync(2);
+        Assert.Null(Assert.Single(ledger.Movements, movement => movement.Type == LeaveDayType.Sick).Note);
+        Assert.Equal(atLimit, Assert.Single(ledger.Movements, movement => movement.Type == LeaveDayType.Compensatory).Note);
     }
 
     [Fact]

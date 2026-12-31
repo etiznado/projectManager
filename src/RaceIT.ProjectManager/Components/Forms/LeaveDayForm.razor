@@ -76,6 +76,9 @@ else
                         <InputDate @bind-Value="movement.WorkDate" />
                     </label>
                 }
+                <label class="leave-day-note-field">Nota
+                    <InputTextArea @bind-Value="movement.Note" maxlength="@LeaveDayService.MaxNoteLength" />
+                </label>
             </fieldset>
             <ValidationSummary />
             <button type="submit" disabled="@IsBusy">Registrar movimiento</button>
@@ -92,7 +95,7 @@ else
         <div class="leave-day-history">
             <table aria-label="Historial de días libres">
                 <thead>
-                    <tr><th scope="col">Fecha de registro</th><th scope="col">Tipo de día</th><th scope="col">Movimiento</th><th scope="col">Días</th><th scope="col">Fechas de ausencia</th><th scope="col">Carrera</th></tr>
+                    <tr><th scope="col">Fecha de registro</th><th scope="col">Tipo de día</th><th scope="col">Movimiento</th><th scope="col">Días</th><th scope="col">Fechas de ausencia</th><th scope="col">Nota</th></tr>
                 </thead>
                 <tbody>
                 @foreach (var row in ledger.Movements)
@@ -127,10 +130,14 @@ else
                                 <span class="muted">—</span>
                             }
                         </td>
-                        <td>
+                        <td class="leave-day-note-cell">
+                            @if (row.Note is { } note)
+                            {
+                                <div class="leave-day-note">@note</div>
+                            }
                             @if (row.RaceWorkDate is { } workDate)
                             {
-                                @row.RaceReference <span class="muted">· @workDate.ToString("dd/MM/yyyy", DisplayCulture)</span>
+                                <small class="muted">Carrera · @row.RaceReference · @workDate.ToString("dd/MM/yyyy", DisplayCulture)</small>
                             }
                         </td>
                     </tr>
@@ -199,7 +206,7 @@ else
         {
             if (IsRaceMovement)
             {
-                await LeaveDays.RecordWeekendRaceAsync(id, movement.RaceReference, movement.WorkDate);
+                await LeaveDays.RecordWeekendRaceAsync(id, movement.RaceReference, movement.WorkDate, movement.Note);
             }
             else
             {
@@ -208,7 +215,7 @@ else
                 if (!LeaveDayDisplay.TryParseDays(movement.Days, out var days))
                     throw new ArgumentException("Captura una cantidad de días con punto decimal y hasta dos decimales.");
 
-                await LeaveDays.RecordMovementAsync(id, movement.Type.Value, movement.Direction, days);
+                await LeaveDays.RecordMovementAsync(id, movement.Type.Value, movement.Direction, days, movement.Note);
             }
 
             movement = new();
@@ -232,6 +239,7 @@ else
         public LeaveDayType? Type { get; set; }
         public LeaveDayDirection Direction { get; set; } = LeaveDayDirection.Credit;
         public string? Days { get; set; }
+        public string? Note { get; set; }
         public bool IsWorkedRace { get; set; }
         public string? RaceReference { get; set; }
         public DateOnly? WorkDate { get; set; }

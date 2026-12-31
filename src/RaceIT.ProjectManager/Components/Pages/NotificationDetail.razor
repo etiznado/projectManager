@@ -63,6 +63,10 @@ else
             <dl>
                 <dt>Tipo</dt><dd>@credit.Type</dd>
                 <dt>Abono</dt><dd>@credit.Days</dd>
+                @if (credit.Note is { } note)
+                {
+                    <dt>Nota</dt><dd class="work-description">@note</dd>
+                }
             </dl>
             <a href="/mis-dias-libres">Mis días libres</a>
         }

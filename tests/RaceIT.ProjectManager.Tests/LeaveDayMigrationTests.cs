@@ -11,6 +11,31 @@ namespace RaceIT.ProjectManager.Tests;
 public sealed class LeaveDayMigrationTests
 {
     [Fact]
+    public void Movement_note_is_nullable_and_rollback_requires_preserving_stored_notes()
+    {
+        using var db = new ProjectManagerDbContext(new DbContextOptionsBuilder<ProjectManagerDbContext>()
+            .UseSqlServer("Server=unused.invalid;Database=Feat057OfflineOnly;Integrated Security=True;Encrypt=True")
+            .AddInterceptors(new RejectConnection()).Options);
+        var migrations = db.GetService<IMigrationsAssembly>();
+        var migration = migrations.CreateMigration(migrations.Migrations["20261231204316_LeaveDayMovementNotes"],
+            "Microsoft.EntityFrameworkCore.SqlServer");
+
+        var column = Assert.IsType<AddColumnOperation>(Assert.Single(migration.UpOperations));
+        Assert.Equal(("LeaveDayMovements", "Note", "nvarchar(2000)"), (column.Table, column.Name, column.ColumnType));
+        Assert.True(column.IsNullable);
+        Assert.Null(column.DefaultValue);
+        Assert.Null(column.DefaultValueSql);
+        Assert.Collection(migration.DownOperations,
+            operation => Assert.Contains("WHERE [Note] IS NOT NULL", Assert.IsType<SqlOperation>(operation).Sql),
+            operation =>
+            {
+                var drop = Assert.IsType<DropColumnOperation>(operation);
+                Assert.Equal((column.Table, column.Name), (drop.Table, drop.Name));
+            });
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
     public void Credit_references_widen_and_absence_positions_are_nullable_with_safe_rollback()
     {
         using var db = new ProjectManagerDbContext(new DbContextOptionsBuilder<ProjectManagerDbContext>()

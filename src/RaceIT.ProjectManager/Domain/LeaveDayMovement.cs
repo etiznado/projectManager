@@ -30,6 +30,7 @@ public sealed class LeaveDayMovement
         init => days = value;
     }
     public DateTime RecordedAtUtc { get; init; }
+    public string? Note { get; init; }
     public string? RaceReference { get; init; }
     public string? RaceReferenceKey { get; init; }
     public DateOnly? RaceWorkDate { get; init; }

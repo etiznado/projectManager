@@ -233,9 +233,9 @@ Desde el detalle, el titular puede cambiar el título o quitar la actividad pers
 
 En **Administración → Personas → Días libres**, el administrador consulta por persona el saldo y el historial de Enfermedad, Vacaciones y Días pendientes. Cada abono o uso admite hasta dos decimales y afecta el saldo de su propio tipo. Los usos se restan aunque dejen el saldo por debajo de cero. Las cantidades se muestran con punto decimal y sin ceros finales. El historial muestra la fecha de registro en Colorado.
 
-En **Registrar movimiento**, se elige entre días a favor y días usados. Al abonar Días pendientes, se puede indicar que se trabajó una carrera y capturar su edición y una fecha de trabajo en sábado o domingo. El sistema agrega 1.5 días una vez por persona y edición, aunque la persona haya trabajado los dos días. El historial conserva la referencia y la fecha de trabajo.
+En **Registrar movimiento**, se elige entre días a favor y días usados. Ambos admiten una **Nota** opcional de texto libre. Al abonar Días pendientes, se puede indicar que se trabajó una carrera y capturar su edición y una fecha de trabajo en sábado o domingo. El sistema agrega 1.5 días una vez por persona y edición, aunque la persona haya trabajado los dos días. La última columna del historial, **Nota**, muestra el texto de cada movimiento. En las filas de carrera también aparecen la referencia y la fecha de trabajo.
 
-Desde el menú de su nombre, **Mis días libres** permite a cada persona consultar sus tres saldos y su propia bitácora. Los movimientos vinculados a una ausencia muestran la fecha de registro y, por separado, las fechas y horas solicitadas originalmente. «A favor» y «Devolución» aparecen en verde con signo positivo. «Usados» aparece en ámbar con signo negativo.
+Desde el menú de su nombre, **Mis días libres** permite a cada persona consultar sus tres saldos y su propia bitácora, con las mismas notas de sus movimientos. Los movimientos vinculados a una ausencia muestran la fecha de registro y, por separado, las fechas y horas solicitadas originalmente. «A favor» y «Devolución» aparecen en verde con signo positivo. «Usados» aparece en ámbar con signo negativo.
 
 ### Solicitar ausencias desde Mi semana
 
