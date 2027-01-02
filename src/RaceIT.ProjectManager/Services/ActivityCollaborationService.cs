@@ -10,6 +10,7 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
     public sealed record Comment(int Id, string Author, DateTime CreatedAtUtc, string Body, bool CanEdit, int? ReplyToId);
     public sealed record Photo(int Id, string Uploader, bool CanDelete, byte[] Thumbnail);
     public sealed record Detail(IReadOnlyList<Comment> Comments, IReadOnlyList<Photo> Photos);
+    internal sealed record PhotoSummary(int Id, string Uploader, bool CanDelete);
 
     public async Task<Detail> GetAsync(int activityId, CancellationToken cancellationToken = default)
     {
@@ -17,16 +18,20 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
 
-        var comments = await db.ActivityComments.AsNoTracking().Where(x => x.ActivityId == activityId)
-            .OrderByDescending(x => x.Id)
-            .Select(x => new Comment(x.Id, x.Author.Name, x.CreatedAtUtc, x.Body, actor.Admin || x.AuthorId == actor.Id, x.ReplyToId))
-            .ToListAsync(cancellationToken);
-        var photos = await db.ActivityPhotos.AsNoTracking().Where(x => x.ActivityId == activityId)
-            .OrderByDescending(x => x.Id)
+        var comments = await Comments(db, activityId, actor).ToListAsync(cancellationToken);
+        var photos = await Photos(db, activityId)
             .Select(x => new Photo(x.Id, x.Uploader.Name, actor.Admin || x.UploaderId == actor.Id, x.Thumbnail))
             .ToListAsync(cancellationToken);
         return new(comments, photos);
     }
+
+    internal Task<List<Comment>> ListCommentsForJarvisAsync(int activityId, CancellationToken cancellationToken) =>
+        ReadForJarvisAsync(activityId, (db, actor) => Comments(db, activityId, actor).ToListAsync(cancellationToken), cancellationToken);
+
+    internal Task<List<PhotoSummary>> ListPhotosForJarvisAsync(int activityId, CancellationToken cancellationToken) =>
+        ReadForJarvisAsync(activityId, (db, actor) => Photos(db, activityId)
+            .Select(x => new PhotoSummary(x.Id, x.Uploader.Name, actor.Admin || x.UploaderId == actor.Id))
+            .ToListAsync(cancellationToken), cancellationToken);
 
     public async Task<IReadOnlyList<MentionOption>> MentionOptionsAsync(int activityId, CancellationToken cancellationToken = default)
     {
@@ -118,22 +123,51 @@ public sealed class ActivityCollaborationService(IDbContextFactory<ProjectManage
         var actor = await GetActorAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
-        return await db.ActivityPhotos.AsNoTracking().Where(x => x.ActivityId == activityId && x.Id == photoId)
-            .Select(x => x.Image).SingleOrDefaultAsync(cancellationToken)
+        return await PhotoBytesAsync(db, activityId, photoId, cancellationToken)
             ?? throw new InvalidOperationException("La foto ya no está disponible.");
     }
 
+    internal Task<byte[]> GetPhotoForJarvisAsync(int activityId, int photoId, CancellationToken cancellationToken) =>
+        ReadForJarvisAsync(activityId, async (db, _) => await PhotoBytesAsync(db, activityId, photoId, cancellationToken)
+            ?? throw new KeyNotFoundException(), cancellationToken);
+
     public async Task DeletePhotoAsync(int activityId, int photoId, CancellationToken cancellationToken = default)
     {
-        var actor = await GetActorAsync();
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = access.JarvisRequest is null ? null :
+            await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var actor = await GetActorAsync(db, cancellationToken);
         await RequireActivityAsync(db, actor, activityId, cancellationToken);
         var photo = await db.ActivityPhotos.SingleOrDefaultAsync(
             x => x.ActivityId == activityId && x.Id == photoId && (actor.Admin || x.UploaderId == actor.Id), cancellationToken)
             ?? throw new UnauthorizedAccessException("No puedes borrar esta foto.");
         db.ActivityPhotos.Remove(photo);
         await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
     }
+
+    private async Task<T> ReadForJarvisAsync<T>(int activityId,
+        Func<ProjectManagerDbContext, (int Id, bool Admin), Task<T>> read, CancellationToken cancellationToken)
+    {
+        if (access.JarvisRequest is null) throw new UnauthorizedAccessException();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var actor = await GetActorAsync(db, cancellationToken);
+        await RequireActivityAsync(db, actor, activityId, cancellationToken);
+        return await read(db, actor);
+    }
+
+    private static IQueryable<Comment> Comments(ProjectManagerDbContext db, int activityId, (int Id, bool Admin) actor) =>
+        db.ActivityComments.AsNoTracking().Where(x => x.ActivityId == activityId).OrderByDescending(x => x.Id)
+            .Select(x => new Comment(x.Id, x.Author.Name, x.CreatedAtUtc, x.Body, actor.Admin || x.AuthorId == actor.Id, x.ReplyToId));
+
+    private static IOrderedQueryable<ActivityPhoto> Photos(ProjectManagerDbContext db, int activityId) =>
+        db.ActivityPhotos.AsNoTracking().Where(x => x.ActivityId == activityId).OrderByDescending(x => x.Id);
+
+    private static Task<byte[]?> PhotoBytesAsync(ProjectManagerDbContext db, int activityId, int photoId,
+        CancellationToken cancellationToken) =>
+        db.ActivityPhotos.AsNoTracking().Where(x => x.ActivityId == activityId && x.Id == photoId)
+            .Select(x => x.Image).SingleOrDefaultAsync(cancellationToken);
 
     private async Task<(int Id, bool Admin)> GetActorAsync(ProjectManagerDbContext? db = null,
         CancellationToken cancellationToken = default)

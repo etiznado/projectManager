@@ -29,7 +29,7 @@ internal sealed class JarvisMcpTool<TInput, TService> : McpServerTool
 
     internal JarvisMcpTool(string name, string method, string route, string description,
         Func<TService, ClaimsPrincipal, JarvisMcpRouteValues, TInput, CancellationToken, Task<IResult>> call,
-        bool extendedOperation)
+        bool extendedOperation, bool hasRestRoute = true)
     {
         this.call = call;
         this.extendedOperation = extendedOperation;
@@ -47,7 +47,7 @@ internal sealed class JarvisMcpTool<TInput, TService> : McpServerTool
                 IdempotentHint = readOnly,
                 OpenWorldHint = false
             },
-            Meta = new JsonObject { ["raceit.dev/rest"] = method + " " + JarvisPlanningEndpoints.Prefix + route }
+            Meta = hasRestRoute ? new JsonObject { ["raceit.dev/rest"] = method + " " + JarvisPlanningEndpoints.Prefix + route } : null
         };
     }
 
@@ -112,6 +112,7 @@ internal sealed class JarvisMcpTool<TInput, TService> : McpServerTool
                 OpenFrontUnavailableException => (404, "front_unavailable"),
                 PlanningUnavailableException => (404, "item_unavailable"),
                 KeyNotFoundException => (404, "not_found"),
+                ActivityChecklistRequiredException => (409, "checklist_required"),
                 OpenFrontIssueManagedException => (409, "issue_managed"),
                 OpenFrontConflictException or PlanningConflictException or DbUpdateConcurrencyException =>
                     (409, "revision_conflict"),

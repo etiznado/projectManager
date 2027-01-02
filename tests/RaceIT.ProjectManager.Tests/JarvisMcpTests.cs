@@ -44,12 +44,23 @@ public sealed class JarvisMcpTests
             .Where(x => x.RoutePattern.RawText?.StartsWith(JarvisPlanningEndpoints.Prefix, StringComparison.Ordinal) == true)
             .Select(x => x.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Single() + " " + x.RoutePattern.RawText!.TrimEnd('/'))
             .Order().ToArray();
-        Assert.Equal(50, tools.Count);
-        Assert.Equal(50, tools.Select(tool => tool.Name).Distinct().Count());
-        Assert.Equal(routes, tools.Select(tool => tool.ProtocolTool.Meta!["raceit.dev/rest"]!.GetValue<string>()).Order());
-        Assert.All(tools, tool => Assert.Equal(
+        Assert.Equal(59, tools.Count);
+        Assert.Equal(59, tools.Select(tool => tool.Name).Distinct().Count());
+        var restTools = tools.Where(tool => tool.ProtocolTool.Meta?["raceit.dev/rest"] is not null).ToArray();
+        Assert.Equal(50, restTools.Length);
+        Assert.Equal(routes, restTools.Select(tool => tool.ProtocolTool.Meta!["raceit.dev/rest"]!.GetValue<string>()).Order());
+        Assert.All(restTools, tool => Assert.Equal(
             tool.ProtocolTool.Meta!["raceit.dev/rest"]!.GetValue<string>().StartsWith("GET ", StringComparison.Ordinal),
             tool.ProtocolTool.Annotations!.ReadOnlyHint));
+        var mcpOnlyTools = tools.Except(restTools).ToDictionary(tool => tool.Name);
+        string[] readOnly = ["planning_activity_get_checklist", "planning_activity_list_comments", "planning_activity_list_photos",
+            "planning_activity_get_photo", "planning_project_get_activity_order"];
+        string[] writes = ["planning_activity_create_checklist", "planning_activity_add_checklist_item",
+            "planning_activity_set_checklist_item_completed", "planning_activity_delete_photo"];
+        Assert.Equal(readOnly.Concat(writes).Order(), mcpOnlyTools.Keys.Order());
+        Assert.All(readOnly, name => Assert.True(mcpOnlyTools[name].ProtocolTool.Annotations!.ReadOnlyHint));
+        Assert.All(writes, name => Assert.False(mcpOnlyTools[name].ProtocolTool.Annotations!.ReadOnlyHint));
+        Assert.True(mcpOnlyTools["planning_activity_delete_photo"].ProtocolTool.Annotations!.DestructiveHint);
 
         var result = AssertSuccess(await mcp.CallToolAsync("radar_front_list"), 200);
         var rest = await fixture.Client.GetFromJsonAsync<JsonElement>(JarvisOpenFrontEndpoints.Prefix);
@@ -152,6 +163,198 @@ public sealed class JarvisMcpTests
         Assert.Empty(await db.PlanBlocks.ToListAsync());
     }
 
+    [Fact]
+    public async Task ChecklistToolsShareActivityStorageAndEnforceOwnershipAndItemBoundaries()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        (await db.Activities.FindAsync(1))!.Description = "Separate description";
+        db.Activities.AddRange(new Activity { Id = 2, PersonId = 2, Title = "Second own activity" },
+            new Activity { Id = 3, PersonId = 1, Title = "Foreign activity" });
+        db.ActivityChecklists.Add(new ActivityChecklist { ActivityId = 2 });
+        db.ActivityChecklistItems.Add(new ActivityChecklistItem { Id = 10, ActivityId = 2, Text = "Original", IsCompleted = true });
+        await db.SaveChangesAsync();
+        await using var mcp = await fixture.ConnectAsync();
+
+        var own = Args(("id", 1));
+        var absent = AssertSuccess(await mcp.CallToolAsync("planning_activity_get_checklist", own), 200);
+        Assert.False(absent.GetProperty("exists").GetBoolean());
+        Assert.Empty(absent.GetProperty("items").EnumerateArray());
+        AssertFailure(await mcp.CallToolAsync("planning_activity_add_checklist_item", Args(("id", 1), ("text", "Too early"))),
+            409, "checklist_required");
+        Assert.False(await db.ActivityChecklists.AnyAsync(x => x.ActivityId == 1));
+        AssertSuccess(await mcp.CallToolAsync("planning_activity_create_checklist", own), 204);
+        var empty = AssertSuccess(await mcp.CallToolAsync("planning_activity_get_checklist", own), 200);
+        Assert.True(empty.GetProperty("exists").GetBoolean());
+        Assert.Empty(empty.GetProperty("items").EnumerateArray());
+        var browserAccess = new WorkAccess(new SyntheticBrowserSession(), fixture.Factory);
+        var browserChecklist = new ActivityChecklistService(fixture.Factory, browserAccess, new WeeklyPlanService(fixture.Factory, browserAccess));
+        Assert.True((await browserChecklist.GetAsync(1, new ActivityChecklistContext.OwnWeek())).Exists);
+        Assert.Equal("Separate description", await db.Activities.Where(x => x.Id == 1).Select(x => x.Description).SingleAsync());
+
+        var foreignOperations = new[]
+        {
+            ("planning_activity_get_checklist", Args(("id", 3))),
+            ("planning_activity_create_checklist", Args(("id", 3))),
+            ("planning_activity_add_checklist_item", Args(("id", 3), ("text", "Denied"))),
+            ("planning_activity_set_checklist_item_completed", Args(("id", 3), ("itemId", 10), ("isCompleted", false)))
+        };
+        foreach (var (name, args) in foreignOperations)
+            AssertFailure(await mcp.CallToolAsync(name, args), 404, "not_found");
+        Assert.False(await db.ActivityChecklists.AnyAsync(x => x.ActivityId == 3));
+
+        (await db.People.FindAsync(2))!.Role = PersonRole.Admin;
+        (await db.Activities.FindAsync(2))!.PersonId = 1;
+        await db.SaveChangesAsync();
+        foreach (var invalid in new[] { " \t ", new string('x', 201) })
+            AssertFailure(await mcp.CallToolAsync("planning_activity_add_checklist_item", Args(("id", 2), ("text", invalid))),
+                400, "invalid_input");
+        AssertFailure(await mcp.CallToolAsync("planning_activity_set_checklist_item_completed",
+            Args(("id", 1), ("itemId", 10), ("isCompleted", false))), 404, "not_found");
+        AssertSuccess(await mcp.CallToolAsync("planning_activity_add_checklist_item", Args(("id", 2), ("text", "  Appended  "))), 204);
+        var second = Args(("id", 2));
+        var items = AssertSuccess(await mcp.CallToolAsync("planning_activity_get_checklist", second), 200)
+            .GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, items.Length);
+        Assert.Equal(10, items[0].GetProperty("id").GetInt32());
+        Assert.Equal("Original", items[0].GetProperty("text").GetString());
+        Assert.True(items[0].GetProperty("isCompleted").GetBoolean());
+        Assert.Equal("Appended", items[1].GetProperty("text").GetString());
+        Assert.False(items[1].GetProperty("isCompleted").GetBoolean());
+        var itemId = items[1].GetProperty("id").GetInt32();
+        AssertFailure(await mcp.CallToolAsync("planning_activity_set_checklist_item_completed", Args(("id", 2), ("itemId", itemId))),
+            400, "invalid_input");
+        foreach (var completed in new[] { true, false })
+        {
+            AssertSuccess(await mcp.CallToolAsync("planning_activity_set_checklist_item_completed",
+                Args(("id", 2), ("itemId", itemId), ("isCompleted", completed))), 204);
+            var changed = AssertSuccess(await mcp.CallToolAsync("planning_activity_get_checklist", second), 200).GetProperty("items");
+            Assert.Equal(completed, changed[1].GetProperty("isCompleted").GetBoolean());
+            Assert.True(changed[0].GetProperty("isCompleted").GetBoolean());
+        }
+        AssertSuccess(await mcp.CallToolAsync("planning_activity_create_checklist", second), 204);
+        var finalItems = AssertSuccess(await mcp.CallToolAsync("planning_activity_get_checklist", second), 200).GetProperty("items");
+        Assert.Equal(new[] { 10, itemId }, finalItems.EnumerateArray().Select(x => x.GetProperty("id").GetInt32()));
+    }
+
+    [Fact]
+    public async Task ActivityCommentAndPhotoToolsReadRealContentAndDeleteOnlyTheAuthorizedPhoto()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        db.Activities.Add(new Activity { Id = 2, PersonId = 1, Title = "Foreign activity" });
+        var timestamp = new DateTime(2026, 12, 31, 13, 28, 0, DateTimeKind.Utc);
+        db.ActivityComments.AddRange(
+            new ActivityComment { Id = 1, ActivityId = 1, AuthorId = 2, Body = "Parent", CreatedAtUtc = timestamp },
+            new ActivityComment { Id = 2, ActivityId = 1, AuthorId = 1, Body = "Reply", CreatedAtUtc = timestamp, ReplyToId = 1 },
+            new ActivityComment { Id = 3, ActivityId = 2, AuthorId = 1, Body = "Foreign", CreatedAtUtc = timestamp });
+        using var ownImage = new MagickImage(MagickColors.Green, 7, 5);
+        using var otherImage = new MagickImage(MagickColors.Blue, 8, 6);
+        using var foreignImage = new MagickImage(MagickColors.Red, 9, 4);
+        db.ActivityPhotos.AddRange(
+            new ActivityPhoto { Id = 1, ActivityId = 1, UploaderId = 2, Image = ownImage.ToByteArray(MagickFormat.WebP), Width = 7, Height = 5 },
+            new ActivityPhoto { Id = 2, ActivityId = 1, UploaderId = 1, Image = otherImage.ToByteArray(MagickFormat.WebP), Width = 8, Height = 6 },
+            new ActivityPhoto { Id = 3, ActivityId = 2, UploaderId = 1, Image = foreignImage.ToByteArray(MagickFormat.WebP), Width = 9, Height = 4 });
+        await db.SaveChangesAsync();
+        await using var mcp = await fixture.ConnectAsync();
+
+        var own = Args(("id", 1));
+        var comments = AssertSuccess(await mcp.CallToolAsync("planning_activity_list_comments", own), 200).EnumerateArray().ToArray();
+        Assert.Equal(new[] { 2, 1 }, comments.Select(x => x.GetProperty("id").GetInt32()));
+        var reply = comments[0];
+        Assert.Equal("Reply", reply.GetProperty("body").GetString());
+        Assert.Equal((await db.People.FindAsync(1))!.Name, reply.GetProperty("author").GetString());
+        Assert.Equal(timestamp, reply.GetProperty("createdAtUtc").GetDateTime());
+        Assert.Equal(DateTimeKind.Utc, reply.GetProperty("createdAtUtc").GetDateTime().Kind);
+        Assert.Equal(1, reply.GetProperty("replyToId").GetInt32());
+        Assert.Equal("Parent", comments[1].GetProperty("body").GetString());
+        Assert.Equal(JsonValueKind.Null, comments[1].GetProperty("replyToId").ValueKind);
+
+        var summaries = AssertSuccess(await mcp.CallToolAsync("planning_activity_list_photos", own), 200).EnumerateArray().ToArray();
+        Assert.Equal(new[] { 2, 1 }, summaries.Select(x => x.GetProperty("id").GetInt32()));
+        Assert.False(summaries[0].GetProperty("canDelete").GetBoolean());
+        Assert.True(summaries[1].GetProperty("canDelete").GetBoolean());
+        Assert.Equal("Synthetic owner", summaries[1].GetProperty("uploader").GetString());
+        Assert.All(summaries, summary => Assert.False(summary.TryGetProperty("thumbnail", out _)));
+        var selectedPhoto = Args(("id", 1), ("photoId", 2));
+        var image = AssertSuccess(await mcp.CallToolAsync("planning_activity_get_photo", selectedPhoto), 200);
+        Assert.Equal("image/webp", image.GetProperty("contentType").GetString());
+        using var decoded = new MagickImage(Convert.FromBase64String(image.GetProperty("base64").GetString()!));
+        Assert.Equal(MagickFormat.WebP, decoded.Format);
+        Assert.Equal((8u, 6u), (decoded.Width, decoded.Height));
+        Assert.Equal(3, await db.ActivityPhotos.CountAsync());
+        Assert.Equal(3, await db.ActivityComments.CountAsync());
+
+        var foreign = Args(("id", 2));
+        var foreignPhoto = Args(("id", 2), ("photoId", 3));
+        AssertFailure(await mcp.CallToolAsync("planning_activity_list_comments", foreign), 404, "not_found");
+        AssertFailure(await mcp.CallToolAsync("planning_activity_list_photos", foreign), 404, "not_found");
+        AssertFailure(await mcp.CallToolAsync("planning_activity_get_photo", foreignPhoto), 404, "not_found");
+        AssertFailure(await mcp.CallToolAsync("planning_activity_delete_photo", foreignPhoto), 404, "not_found");
+        AssertFailure(await mcp.CallToolAsync("planning_activity_delete_photo", selectedPhoto), 403, "forbidden");
+        var ownPhoto = Args(("id", 1), ("photoId", 1));
+        AssertSuccess(await mcp.CallToolAsync("planning_activity_delete_photo", ownPhoto), 204);
+        AssertFailure(await mcp.CallToolAsync("planning_activity_get_photo", ownPhoto), 404, "not_found");
+        Assert.Equal(2, Assert.Single(AssertSuccess(await mcp.CallToolAsync("planning_activity_list_photos", own), 200)
+            .EnumerateArray()).GetProperty("id").GetInt32());
+
+        (await db.People.FindAsync(2))!.Role = PersonRole.Admin;
+        await db.SaveChangesAsync();
+        var wrongActivity = Args(("id", 1), ("photoId", 3));
+        AssertFailure(await mcp.CallToolAsync("planning_activity_get_photo", wrongActivity), 404, "not_found");
+        AssertFailure(await mcp.CallToolAsync("planning_activity_delete_photo", wrongActivity), 403, "forbidden");
+        AssertSuccess(await mcp.CallToolAsync("planning_activity_delete_photo", selectedPhoto), 204);
+        Assert.Empty(AssertSuccess(await mcp.CallToolAsync("planning_activity_list_photos", own), 200).EnumerateArray());
+        AssertSuccess(await mcp.CallToolAsync("planning_activity_get_photo", foreignPhoto), 200);
+        Assert.Equal(3, Assert.Single(await db.ActivityPhotos.AsNoTracking().ToListAsync()).Id);
+    }
+
+    [Fact]
+    public async Task ActivityOrderToolReturnsOnlyOwnIdsWithTheExistingMovePrecondition()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        await using var db = await fixture.Factory.CreateDbContextAsync();
+        db.Projects.AddRange(new Project { Id = 2, PersonId = 2, Name = "Own project" },
+            new Project { Id = 3, PersonId = 2, Name = "Empty project" });
+        var created = DateTimeOffset.Parse("2026-12-31T14:00:00Z");
+        db.Activities.AddRange(
+            new Activity { Id = 2, PersonId = 2, ProjectId = 2, Title = "Second saved", CreatedAt = created },
+            new Activity { Id = 3, PersonId = 2, ProjectId = 2, Title = "Unpositioned", CreatedAt = created },
+            new Activity { Id = 4, PersonId = 2, ProjectId = 2, Title = "First saved", CreatedAt = created },
+            new Activity { Id = 5, PersonId = 1, ProjectId = 2, Title = "Other owner", CreatedAt = created },
+            new Activity { Id = 6, PersonId = 2, ProjectId = 2, Title = "Also unpositioned", CreatedAt = created });
+        db.InitiativeActivityPositions.AddRange(
+            new InitiativeActivityPosition { PersonId = 2, ProjectId = 2, ActivityId = 4, Position = 0 },
+            new InitiativeActivityPosition { PersonId = 2, ProjectId = 2, ActivityId = 2, Position = 1 },
+            new InitiativeActivityPosition { PersonId = 1, ProjectId = 2, ActivityId = 5, Position = 0 });
+        await db.SaveChangesAsync();
+        await using var mcp = await fixture.ConnectAsync();
+
+        async Task<int[]> ReadOrderAsync(int projectId) => AssertSuccess(await mcp.CallToolAsync("planning_project_get_activity_order",
+            Args(("id", projectId))), 200).GetProperty("observedOrder").Deserialize<int[]>()!;
+
+        var observed = await ReadOrderAsync(2);
+        Assert.Equal(new[] { 4, 2, 3, 6 }, observed);
+        Assert.Equal(observed, await ReadOrderAsync(2));
+        Assert.Equal(new[] { 4, 2 }, await db.InitiativeActivityPositions.AsNoTracking().Where(x => x.PersonId == 2)
+            .OrderBy(x => x.Position).Select(x => x.ActivityId).ToArrayAsync());
+        Assert.Empty(await ReadOrderAsync(3));
+        AssertFailure(await mcp.CallToolAsync("planning_project_get_activity_order", Args(("id", 1))), 404, "not_found");
+
+        var move = Args(("id", 2), ("activityId", 3), ("targetId", 4), ("insertAfter", false), ("observedOrder", observed));
+        AssertSuccess(await mcp.CallToolAsync("planning_project_move_activity", move), 204);
+        var updated = await ReadOrderAsync(2);
+        Assert.Equal(new[] { 3, 4, 2, 6 }, updated);
+        AssertFailure(await mcp.CallToolAsync("planning_project_move_activity", move), 409, "revision_conflict");
+        Assert.Equal(updated, await ReadOrderAsync(2));
+        Assert.Equal(0, (await db.InitiativeActivityPositions.AsNoTracking().SingleAsync(x => x.PersonId == 1)).Position);
+
+        (await db.People.FindAsync(2))!.Role = PersonRole.Admin;
+        await db.SaveChangesAsync();
+        Assert.Equal(new[] { 1 }, await ReadOrderAsync(1));
+        Assert.Equal(updated, await ReadOrderAsync(2));
+    }
+
     private static Dictionary<string, object?> Args(params (string Key, object? Value)[] pairs) =>
         pairs.ToDictionary(x => x.Key, x => x.Value);
 
@@ -250,6 +453,8 @@ public sealed class JarvisMcpTests
             builder.Services.AddScoped<OpenFrontService>();
             builder.Services.AddScoped<ProjectService>();
             builder.Services.AddScoped<ActivityCollaborationService>();
+            builder.Services.AddScoped<ActivityChecklistService>();
+            builder.Services.AddScoped<InitiativeDeliveryService>();
             builder.Services.AddScoped<WeeklyPlanService>();
             var app = builder.Build();
             app.UseJarvisMcpTransport();
@@ -294,6 +499,12 @@ public sealed class JarvisMcpTests
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => throw new InvalidOperationException(
             "Jarvis operations must not resolve the interactive session.");
+    }
+
+    private sealed class SyntheticBrowserSession : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim("PersonId", "2"), new Claim("auth_source", "selector")], "Cookies"))));
     }
 
     private sealed class CapturedLogs : ILoggerProvider
