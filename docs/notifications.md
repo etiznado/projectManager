@@ -8,7 +8,7 @@ En cuentas de usuario, la lista principal muestra los avisos informativos sin le
 
 Los administradores con acceso a la semana del solicitante reciben los avisos de una solicitud de ausencia, una solicitud de devolución o una actividad personal nueva. Cada solicitud agrupada genera un aviso por destinatario. El aviso de acción sigue disponible mientras la solicitud está pendiente, aunque se haya leído. Al resolverla se retira de la bandeja y del contador de todos sus destinatarios. El solicitante recibe un aviso de resultado cuando se aprueba o rechaza la solicitud. El detalle de una actividad personal ajena muestra el intervalo ocupado y conserva privados su título personalizado y su descripción.
 
-El abono manual de días libres y el abono por una carrera trabajada generan un aviso para la persona activa que los recibe de otra cuenta. La campana y el detalle muestran el tipo y la cantidad del movimiento guardado. Las devoluciones de horas aprobadas mantienen su aviso de resultado.
+El abono manual de días libres y el abono por una carrera trabajada generan un aviso para la persona activa que los recibe de otra cuenta. La campana y el detalle muestran el tipo, la cantidad y la nota del movimiento guardado cuando incluye una. Las devoluciones de horas aprobadas mantienen su aviso de resultado.
 
 Una asignación efectiva avisa al nuevo responsable. Editar una actividad conservando su responsable o mover su planificación semanal conserva la bandeja del responsable. Los comentarios de Radar y de actividades usan `@` y selección de una persona con acceso al hilo. Responder a un comentario avisa al autor si había mencionado a quien responde. Una respuesta que también menciona al autor genera un solo aviso para él. Quien realiza la acción queda excluido.
 

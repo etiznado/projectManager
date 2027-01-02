@@ -12,11 +12,11 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
     private const int PageSize = 20;
     private static readonly NotificationKind[] ActionKinds = [NotificationKind.AbsenceRequested, NotificationKind.ReturnRequested];
 
-    public sealed record Item(long Id, string Text, DateTime CreatedAtUtc, bool IsRead, bool CanHide);
+    public sealed record Item(long Id, string Text, DateTime CreatedAtUtc, bool IsRead, bool CanHide, string? Note = null);
     public sealed record Page(IReadOnlyList<Item> Items, long? MoreBefore, bool CanViewRecent);
     public sealed record Target(NotificationKind Kind, long ResourceId, int? CommentId, string Text,
         PersonalCalendarItem? Personal = null, RequestDetails? Request = null, LeaveCreditDetails? LeaveCredit = null);
-    public sealed record LeaveCreditDetails(string Type, string Days);
+    public sealed record LeaveCreditDetails(string Type, string Days, string? Note = null);
     public sealed record RequestDetails(int PersonId, string Requester, IReadOnlyList<WeekAbsence> Days,
         int BlockId, AbsenceReturn? Return, bool CanDecide, bool CanWithdraw);
 
@@ -47,7 +47,7 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
         {
             var target = await ResolveAsync(db, recipient, row, cancellationToken);
             items.Add(new(row.Id, target?.Text ?? Unavailable, row.CreatedAtUtc, row.ReadAtUtc.HasValue,
-                !recent && !recipient.IsAdmin && !ActionKinds.Contains(row.Kind)));
+                !recent && !recipient.IsAdmin && !ActionKinds.Contains(row.Kind), target?.LeaveCredit?.Note));
         }
         return new(items, rows.Count > PageSize ? items[^1].Id : null, !recipient.IsAdmin);
     }
@@ -151,7 +151,7 @@ public sealed class NotificationService(IDbContextFactory<ProjectManagerDbContex
             var type = LeaveDayLedger.DisplayType(credit.Type);
             var amount = LeaveDayLedger.DisplayMovement(credit);
             var days = $"{amount} {(amount == "1" ? "día" : "días")}";
-            return new(row.Kind, credit.Id, null, $"Días a favor · {days} de {type}", LeaveCredit: new(type, days));
+            return new(row.Kind, credit.Id, null, $"Días a favor · {days} de {type}", LeaveCredit: new(type, days, credit.Note));
         }
         if (row.TargetId is <= 0 or > int.MaxValue) return null;
         var id = (int)row.TargetId;

@@ -27,6 +27,7 @@
 .hide-notice { flex: 0 0 auto; margin: 0; padding: .35rem .65rem; font-size: 1.05rem; }
 .notice-item span, .notice-item small { display: block; }
 .notice-item small { color: var(--muted); }
+.notice-item .notice-note { white-space: pre-wrap; font-weight: normal; }
 .notice-item.unread { border-inline-start: 3px solid var(--accent); font-weight: 700; }
 @media (max-width: 760px) {
     .notification-bell { position: static; }

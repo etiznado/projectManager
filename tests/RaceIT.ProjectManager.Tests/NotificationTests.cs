@@ -437,32 +437,61 @@ public sealed class NotificationTests
     {
         await using var fixture = await Fixture.CreateAsync();
         var administrator = new LeaveDayService(fixture, fixture.Access(Admin));
+        const string creditNote = "Revisión de período\nSegunda línea";
         await using (var db = fixture.CreateDbContext())
         {
             db.LeaveDayMovements.Add(new LeaveDayMovement { Id = int.MaxValue, PersonId = Ana,
                 Type = LeaveDayType.Vacation, Direction = LeaveDayDirection.Credit, Days = 2 });
+            var inactive = await db.People.SingleAsync(person => person.Id == Clara);
+            inactive.IsActive = false;
             await db.SaveChangesAsync();
         }
         await Assert.ThrowsAsync<ArgumentException>(() => administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Credit, 0));
-        await administrator.RecordMovementAsync(Admin, LeaveDayType.Vacation, LeaveDayDirection.Credit, 5);
-        await administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Used, 1);
-        await administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Credit, 5);
+        await administrator.RecordMovementAsync(Admin, LeaveDayType.Vacation, LeaveDayDirection.Credit, 5, "Abono propio");
+        await administrator.RecordMovementAsync(Clara, LeaveDayType.Vacation, LeaveDayDirection.Credit, 5, "Abono inactivo");
+        await administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Used, 1, "Días usados");
+        await administrator.RecordMovementAsync(Ana, LeaveDayType.Vacation, LeaveDayDirection.Credit, 5, creditNote);
 
         var owner = fixture.Inbox(Ana);
         var notice = Assert.Single((await owner.ListAsync()).Items);
         Assert.False(notice.IsRead);
         Assert.Equal("Días a favor · 5 días de Vacaciones", notice.Text);
+        Assert.Equal(creditNote, notice.Note);
         Assert.Empty((await fixture.Inbox(Admin).ListAsync()).Items);
         Assert.Null(await fixture.Inbox(Admin).OpenAsync(notice.Id));
+        Assert.Null(await fixture.Inbox(Bruno).FindTargetAsync(notice.Id));
         Assert.Equal($"/avisos/{notice.Id}", await owner.OpenAsync(notice.Id));
         var target = (await owner.FindTargetAsync(notice.Id))!;
         var ledger = await new LeaveDayService(fixture, fixture.Access(Ana)).ReadOwnAsync();
         Assert.Equal(6m, ledger.Balances[LeaveDayType.Vacation]);
         Assert.True(target.ResourceId > int.MaxValue);
-        Assert.Contains(ledger.Movements, movement => movement.Id == target.ResourceId && movement.Days == 5);
-        Assert.Equal(new NotificationService.LeaveCreditDetails("Vacaciones", "5 días"), target.LeaveCredit);
+        Assert.Contains(ledger.Movements, movement => movement.Id == target.ResourceId && movement.Days == 5 && movement.Note == creditNote);
+        Assert.Contains(ledger.Movements, movement => movement.Direction == LeaveDayDirection.Used && movement.Note == "Días usados");
+        Assert.Equal(new NotificationService.LeaveCreditDetails("Vacaciones", "5 días", creditNote), target.LeaveCredit);
         Assert.Empty((await owner.ListAsync()).Items);
-        Assert.True(Assert.Single((await owner.ListRecentAsync()).Items).IsRead);
+        var recent = Assert.Single((await owner.ListRecentAsync()).Items);
+        Assert.True(recent.IsRead);
+        Assert.Equal(creditNote, recent.Note);
+        await using var verified = fixture.CreateDbContext();
+        Assert.Equal(notice.Id, Assert.Single(await verified.Notifications.ToListAsync()).Id);
+        Assert.Equal("Abono propio", (await verified.LeaveDayMovements.SingleAsync(movement => movement.PersonId == Admin)).Note);
+        Assert.Equal("Abono inactivo", (await verified.LeaveDayMovements.SingleAsync(movement => movement.PersonId == Clara)).Note);
+    }
+
+    [Fact]
+    public async Task Worked_race_notice_displays_the_note_from_its_credit()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var administrator = new LeaveDayService(fixture, fixture.Access(Admin));
+        const string note = "Apoyo de fin de semana";
+        await administrator.RecordWeekendRaceAsync(Ana, "Carrera sintética", Monday.AddDays(5), note);
+
+        var owner = fixture.Inbox(Ana);
+        var item = Assert.Single((await owner.ListAsync()).Items);
+        Assert.Equal("Días a favor · 1.5 días de Días pendientes", item.Text);
+        Assert.Equal(note, item.Note);
+        var detail = Assert.IsType<NotificationService.LeaveCreditDetails>((await owner.FindTargetAsync(item.Id))?.LeaveCredit);
+        Assert.Equal(new NotificationService.LeaveCreditDetails("Días pendientes", "1.5 días", note), detail);
     }
 
     [Fact]

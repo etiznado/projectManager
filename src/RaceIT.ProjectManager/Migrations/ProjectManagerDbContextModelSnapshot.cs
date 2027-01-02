@@ -587,6 +587,10 @@ namespace RaceIT.ProjectManager.Migrations
                     b.Property<long?>("FractionNumerator")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
                     b.Property<int>("PersonId")
                         .HasColumnType("int");
 

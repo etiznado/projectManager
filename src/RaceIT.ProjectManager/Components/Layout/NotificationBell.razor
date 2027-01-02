@@ -46,6 +46,10 @@
                     <button type="button" class="secondary notice-item @(row.IsRead ? null : "unread")" disabled="@busy"
                             @onclick="() => OpenNoticeAsync(row.Id)">
                         <span id="@titleId">@row.Text</span>
+                        @if (row.Note is { } note)
+                        {
+                            <small class="notice-note">@note</small>
+                        }
                         <small>@(row.IsRead ? "Leída" : "Sin leer") · @DateTime.SpecifyKind(row.CreatedAtUtc, DateTimeKind.Utc).ToLocalTime().ToString("dd/MM HH:mm")</small>
                     </button>
                     @if (row.CanHide)

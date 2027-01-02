@@ -94,7 +94,7 @@ Administración usa formularios compartidos de creación/edición y una sección
 
 `LeaveDayService` obtiene el titular de «Mis días libres» de la sesión activa. Consultar el expediente de otra persona o registrar movimientos requiere permisos de administración. La consulta del saldo y la bitácora usa los mismos movimientos. La vista convierte la fecha de registro UTC a la fecha local de `America/Denver`. Para los movimientos vinculados a un bloque o a su devolución, la bitácora recupera las fechas y horas originales de la solicitud.
 
-La migración aditiva `LeaveDayMovements` crea la tabla sin poblarla y restringe el borrado de personas con movimientos. El índice único filtrado por persona y referencia normalizada impide acreditar dos veces la misma edición de una carrera. El rollback se detiene si hay movimientos que perder.
+La migración aditiva `LeaveDayMovements` crea la tabla sin poblarla y restringe el borrado de personas con movimientos. El índice único filtrado por persona y referencia normalizada impide acreditar dos veces la misma edición de una carrera. `LeaveDayMovementNotes` añade una nota opcional de hasta 2000 caracteres y conserva las filas anteriores. Cada reversión se detiene si al aplicarla se perderían movimientos o notas guardadas.
 
 ## Frentes abiertos y API privada
 
