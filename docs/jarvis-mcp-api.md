@@ -14,7 +14,27 @@ En IIS/MonsterASP la aplicación debe recibir el esquema HTTPS en el contexto AS
 
 Por ejemplo, una actualización de estado de Radar recibe `{"frontId":42,"expectedRevision":3,"status":2}`. Una foto usa `{"id":42,"base64":"<imagen codificada>"}` con el mismo límite decodificado de 12 MiB y el procesamiento de imagen de REST. El límite HTTP del endpoint es 30 000 000 bytes, incluido el sobre JSON-RPC, sujeto a límites menores del alojamiento. Usa base64 estándar sin saltos de línea. El servidor valida la autorización de carga antes de decodificar la foto.
 
-Una llamada exitosa lleva `structuredContent` con `{status, data}`. `status` indica el resultado equivalente de REST y `data` contiene su proyección o `null` cuando REST devolvería 204. Los errores de una herramienta llevan `isError: true` y `{status, error}`. La misma información se devuelve como texto JSON para clientes de contenido textual. Los rechazos de autenticación se envían como HTTP 401 antes de ejecutar el protocolo. Los conflictos `409 revision_conflict` requieren recargar el recurso y revisar la intención antes de reintentar.
+Una llamada exitosa lleva `structuredContent` con `{status, data}`. `status` indica el resultado de la operación y `data` contiene su proyección o `null` con 204. Los errores de una herramienta llevan `isError: true` y `{status, error}`. La misma información se devuelve como texto JSON para clientes de contenido textual. Los rechazos de autenticación se envían como HTTP 401 antes de ejecutar el protocolo. Los conflictos `409 revision_conflict` requieren recargar el recurso y revisar la intención antes de reintentar.
+
+## Operaciones exclusivas de MCP
+
+En las operaciones de actividad, `id` identifica la actividad y se requiere que la persona vinculada sea su responsable o administradora. Las operaciones usan el checklist, los comentarios y las fotos que muestra el detalle de la actividad. La descripción se conserva por separado. Los identificadores son enteros positivos.
+
+| Herramienta | Argumentos | Resultado |
+| --- | --- | --- |
+| `planning_activity_get_checklist` | `id` | `200` con `{exists, canEdit, items}`. Cada elemento contiene `{id, text, isCompleted}`. `exists` distingue un checklist ausente de uno vacío. |
+| `planning_activity_create_checklist` | `id` | `204`. Crea un checklist vacío cuando está ausente. Si ya existe, conserva sus elementos. |
+| `planning_activity_add_checklist_item` | `id`, `text` | `204`. Agrega al final un elemento desmarcado. El texto recortado admite de 1 a 200 caracteres. |
+| `planning_activity_set_checklist_item_completed` | `id`, `itemId`, `isCompleted` | `204`. Aplica el valor booleano al elemento de esa actividad. |
+| `planning_activity_list_comments` | `id` | `200` con un arreglo de `{id, author, createdAtUtc, body, replyToId}`. `replyToId` identifica el comentario de origen de una respuesta y es `null` para los demás comentarios. |
+| `planning_activity_list_photos` | `id` | `200` con un arreglo de `{id, uploader, canDelete}`. |
+| `planning_activity_get_photo` | `id`, `photoId` | `200` con `{contentType, base64}`. El contenido es la imagen guardada en `image/webp`, codificada en base64. |
+| `planning_activity_delete_photo` | `id`, `photoId` | `204`. En la actividad seleccionada, su responsable puede borrar las fotos que subió y una persona administradora puede borrar cualquier foto. |
+| `planning_project_get_activity_order` | `id` del proyecto | `200` con `{observedOrder}`. El arreglo contiene solo los IDs de actividades propias de la persona vinculada en el orden de Iniciativas. |
+
+Las operaciones sobre una actividad fuera del alcance devuelven `404 not_found`. El mismo error se devuelve al cambiar el estado de un elemento ausente del checklist o al leer una foto ausente de la actividad. Si la foto solicitada no se puede borrar dentro de la actividad seleccionada, devuelve `403 forbidden`. Agregar un elemento sin haber creado el checklist devuelve `409 checklist_required`.
+
+La consulta de orden aplica la misma visibilidad de proyectos que `planning_project_move_activity`. Devuelve `404 not_found` para proyectos ausentes, cerrados, bajo una iniciativa cerrada o fuera del acceso de la persona vinculada. Un proyecto visible sin actividades propias devuelve un arreglo vacío. La consulta conserva las posiciones guardadas. Envía el arreglo `observedOrder` tal como se recibió al invocar `planning_project_move_activity`. Si alguien cambió el orden desde la lectura, la operación devuelve `409 revision_conflict`.
 
 ## Matriz de operaciones
 

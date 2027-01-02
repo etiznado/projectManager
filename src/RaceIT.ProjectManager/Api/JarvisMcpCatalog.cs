@@ -8,8 +8,10 @@ namespace RaceIT.ProjectManager.Api;
 
 internal static class JarvisMcpCatalog
 {
+    private static readonly ActivityChecklistContext ChecklistContext = new ActivityChecklistContext.Jarvis();
+
     internal static IReadOnlyList<McpServerTool> Tools { get; } =
-        [.. Radar(), .. Planning(), .. PlanningOperations(), .. Administration()];
+        [.. Radar(), .. Planning(), .. PlanningOperations(), .. PlanningMcpOperations(), .. Administration()];
 
     private static IEnumerable<McpServerTool> Radar()
     {
@@ -143,6 +145,53 @@ internal static class JarvisMcpCatalog
             }, extendedOperation: true);
     }
 
+    private static IEnumerable<McpServerTool> PlanningMcpOperations()
+    {
+        const string activity = "/planning/activities/{id:int:min(1)}";
+        const string checklist = activity + "/checklist";
+        const string photo = activity + "/photos/{photoId:int:min(1)}";
+        yield return McpOnlyTool<NoInput, ActivityChecklistService>("planning_activity_get_checklist", "GET", checklist,
+            "Consulta si existe el checklist de la actividad y devuelve sus elementos en orden.",
+            (service, _, route, _, cancellation) => DataAsync(service.GetAsync(route.Number("id"), ChecklistContext, cancellation)));
+        yield return McpOnlyTool<NoInput, ActivityChecklistService>("planning_activity_create_checklist", "POST", checklist,
+            "Crea el checklist de la actividad si todavía no existe y conserva los elementos existentes.",
+            (service, _, route, _, cancellation) => DoneAsync(service.CreateAsync(route.Number("id"), ChecklistContext, cancellation)));
+        yield return McpOnlyTool<ChecklistItem, ActivityChecklistService>("planning_activity_add_checklist_item", "POST", checklist + "/items",
+            "Agrega un elemento desmarcado al final del checklist existente de la actividad.",
+            (service, _, route, input, cancellation) => DoneAsync(service.AddItemAsync(
+                route.Number("id"), ChecklistContext, input.Text, cancellation)));
+        yield return McpOnlyTool<ChecklistCompletion, ActivityChecklistService>("planning_activity_set_checklist_item_completed", "PUT",
+            checklist + "/items/{itemId:int:min(1)}",
+            "Marca o desmarca el elemento indicado del checklist de la actividad.",
+            (service, _, route, input, cancellation) => DoneAsync(service.SetCompletedAsync(
+                route.Number("id"), ChecklistContext, route.Number("itemId"), input.IsCompleted, cancellation)));
+        yield return McpOnlyTool<NoInput, ActivityCollaborationService>("planning_activity_list_comments", "GET", activity + "/comments",
+            "Lista el texto, autor, fecha UTC y referencia de respuesta de los comentarios de la actividad.",
+            async (service, _, route, _, cancellation) => Results.Ok((await service.ListCommentsForJarvisAsync(route.Number("id"), cancellation))
+                .Select(comment => new { comment.Id, comment.Author, CreatedAtUtc = DateTime.SpecifyKind(comment.CreatedAtUtc, DateTimeKind.Utc),
+                    comment.Body, comment.ReplyToId }).ToArray()));
+        yield return McpOnlyTool<NoInput, ActivityCollaborationService>("planning_activity_list_photos", "GET", activity + "/photos",
+            "Lista los identificadores, autores de carga y permiso de borrado de las fotos de la actividad.",
+            (service, _, route, _, cancellation) => DataAsync(service.ListPhotosForJarvisAsync(route.Number("id"), cancellation)));
+        yield return McpOnlyTool<NoInput, ActivityCollaborationService>("planning_activity_get_photo", "GET", photo,
+            "Devuelve la foto seleccionada de la actividad como WebP codificado en base64.",
+            async (service, _, route, _, cancellation) =>
+            {
+                var bytes = await service.GetPhotoForJarvisAsync(route.Number("id"), route.Number("photoId"), cancellation);
+                return Results.Ok(new { contentType = "image/webp", base64 = Convert.ToBase64String(bytes) });
+            });
+        yield return McpOnlyTool<NoInput, ActivityCollaborationService>("planning_activity_delete_photo", "DELETE", photo,
+            "Borra la foto seleccionada de la actividad. Requiere permiso sobre la actividad y autoría de la foto o administración.",
+            (service, _, route, _, cancellation) => DoneAsync(service.DeletePhotoAsync(route.Number("id"), route.Number("photoId"), cancellation)));
+        yield return McpOnlyTool<NoInput, InitiativeDeliveryService>("planning_project_get_activity_order", "GET",
+            "/planning/projects/{id:int:min(1)}/activity-order",
+            "Devuelve el orden observado de tus actividades en el proyecto visible para moverlas en Iniciativas.",
+            async (service, _, route, _, cancellation) => Results.Ok(new
+            {
+                observedOrder = await service.GetOwnActivityOrderForJarvisAsync(route.Number("id"), cancellation)
+            }));
+    }
+
     private static IEnumerable<McpServerTool> Administration()
     {
         const string admin = "/administration";
@@ -207,6 +256,12 @@ internal static class JarvisMcpCatalog
         bool extendedOperation = false) where TInput : class where TService : notnull =>
         new JarvisMcpTool<TInput, TService>(name, method, route, description, call, extendedOperation);
 
+    private static McpServerTool McpOnlyTool<TInput, TService>(string name, string method, string argumentTemplate, string description,
+        Func<TService, ClaimsPrincipal, JarvisMcpRouteValues, TInput, CancellationToken, Task<IResult>> call)
+        where TInput : class where TService : notnull =>
+        new JarvisMcpTool<TInput, TService>(name, method, argumentTemplate, description, call,
+            extendedOperation: true, hasRestRoute: false);
+
     private static async Task<IResult> DataAsync<T>(Task<T> task, int status = 200) =>
         Results.Json(await task, statusCode: status);
 
@@ -218,4 +273,6 @@ internal static class JarvisMcpCatalog
 
     private sealed record NoInput;
     private sealed record PhotoInput(string Base64);
+    private sealed record ChecklistItem(string Text);
+    private sealed record ChecklistCompletion(bool IsCompleted);
 }

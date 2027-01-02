@@ -97,6 +97,22 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         return groups;
     }
 
+    internal async Task<int[]> GetOwnActivityOrderForJarvisAsync(int projectId, CancellationToken cancellationToken)
+    {
+        var request = access.JarvisRequest ?? throw new UnauthorizedAccessException();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        var actor = await request.ResolveAsync(db, cancellationToken);
+        var personId = WorkAccess.PersonIdOf(actor) ?? throw new UnauthorizedAccessException();
+        if (!await VisibleProjects(db, personId, JarvisProjectOwnerView(actor, personId))
+            .AnyAsync(project => project.Id == projectId, cancellationToken))
+            throw new KeyNotFoundException();
+
+        var activities = await OwnProjectActivities(db, personId, projectId).ToListAsync(cancellationToken);
+        var positions = await OwnProjectPositions(db, personId, projectId).AsNoTracking().ToListAsync(cancellationToken);
+        return OrderActivities(activities, positions).Select(activity => activity.Id).ToArray();
+    }
+
     public async Task MoveActivityAsync(int? selectedPersonId, int projectId, int activityId, int targetId,
         bool insertAfter, IReadOnlyList<int> observedOrder, CancellationToken cancellationToken = default)
     {
@@ -108,15 +124,13 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
         if (access.JarvisRequest is { } jarvis)
         {
             var liveActor = await jarvis.ResolveAsync(db, cancellationToken);
-            selectedPersonId = WorkAccess.IsAdmin(liveActor) ? 0 : personId;
+            selectedPersonId = JarvisProjectOwnerView(liveActor, personId);
         }
         if (!await VisibleProjects(db, personId, selectedPersonId).AnyAsync(project => project.Id == projectId, cancellationToken))
             throw new ArgumentException("El proyecto ya no está visible.");
 
-        var activities = await db.Activities.AsNoTracking()
-            .Where(activity => activity.PersonId == personId && activity.ProjectId == projectId).ToListAsync(cancellationToken);
-        var positions = await db.InitiativeActivityPositions
-            .Where(position => position.PersonId == personId && position.ProjectId == projectId)
+        var activities = await OwnProjectActivities(db, personId, projectId).ToListAsync(cancellationToken);
+        var positions = await OwnProjectPositions(db, personId, projectId)
             .ToDictionaryAsync(position => position.ActivityId, cancellationToken);
         var order = OrderActivities(activities, positions.Values).Select(activity => activity.Id).ToList();
         if (activityId == targetId || !order.Contains(activityId) || !order.Contains(targetId))
@@ -173,6 +187,15 @@ public sealed class InitiativeDeliveryService(IDbContextFactory<ProjectManagerDb
                 (state.EntityKind == "project" && state.EntityId == project.Id ||
                  state.EntityKind == "initiative" && state.EntityId == project.InitiativeId)));
     }
+
+    private static int JarvisProjectOwnerView(System.Security.Claims.ClaimsPrincipal actor, int personId) =>
+        WorkAccess.IsAdmin(actor) ? 0 : personId;
+
+    private static IQueryable<Activity> OwnProjectActivities(ProjectManagerDbContext db, int personId, int projectId) =>
+        db.Activities.AsNoTracking().Where(activity => activity.PersonId == personId && activity.ProjectId == projectId);
+
+    private static IQueryable<InitiativeActivityPosition> OwnProjectPositions(ProjectManagerDbContext db, int personId, int projectId) =>
+        db.InitiativeActivityPositions.Where(position => position.PersonId == personId && position.ProjectId == projectId);
 
     private static IOrderedEnumerable<Activity> OrderActivities(IEnumerable<Activity> activities,
         IEnumerable<InitiativeActivityPosition> positions)
